@@ -2,11 +2,12 @@ use crate::filesys::backend::FsBackend;
 use crate::filesys::backend::{DirEntryInfo, FsError};
 use crate::filesys::perms::{self, Attrs, Perms, PERMS_FILE};
 use crate::filesys::fs_ipc::{FsRequest, FsResponse, FS_REQUEST_QUEUE, FS_REQUEST_WAIT, FS_RESPONSE_QUEUE, FS_RESPONSE_WAIT};
-use crate::drivers::virtio::blk::BlkDevice;
+use crate::drivers::{Disk, Partition};
 use crate::println;
 use crate::scheduler::wait::WaitQueue;
 use crate::users::{Uid, ROOT};
 use core::sync::atomic::{AtomicBool, Ordering};
+use alloc::boxed::Box;
 use alloc::string::String;
 
 // Swap which filesystem backend is active by commenting/uncommenting one
@@ -16,7 +17,7 @@ use alloc::string::String;
 //type ActiveFs = crate::filesys::simplefs::FileSystem;
 type ActiveFs = crate::filesys::fatfs_backend::FatFsBackend;
 
-/// The filesystem task. Owns the BlkDevice and the FileSystem exclusively --
+/// The filesystem task. Owns the disk and the FileSystem exclusively --
 /// no other task should touch either. All disk I/O happens here, serialized
 /// one request at a time by construction (the caller blocks on fs_call).
 static READY: AtomicBool = AtomicBool::new(false);
@@ -27,15 +28,61 @@ pub fn wait_until_ready() {
     READY_WAIT.wait_until(|| READY.load(Ordering::Acquire));
 }
 
+/// The disk: virtio-blk under QEMU, the SD card on the Pi 5.
+fn open_disk() -> Option<Disk> {
+    #[cfg(not(feature = "pi5"))]
+    let disk: Disk = Box::new(crate::drivers::virtio::blk::BlkDevice::init()?);
+    #[cfg(feature = "pi5")]
+    let disk: Disk = Box::new(crate::drivers::sdhci::Sdhci::init()?);
+    kos_volume(disk)
+}
+
+/// MBR partition type of KOS's filesystem on a partitioned disk (see
+/// tools/mkdisk, `--sdcard`).
+const KOS_PARTITION: u8 = 0xDA;
+
+/// The part of `disk` KOS's filesystem is on: all of it if it starts with
+/// a FAT boot sector (QEMU's disk.img), or its partition of type 0xDA (an
+/// SD card from `make sdcard`). A blank QEMU disk is used whole, to be
+/// formatted; anything else is left alone, since formatting a real disk
+/// would wipe whatever else is on it.
+fn kos_volume(disk: Disk) -> Option<Disk> {
+    let mut mbr = [0u8; 512];
+    if !disk.read_sector(0, &mut mbr) {
+        log::error!("can't read the disk's first sector");
+        return None;
+    }
+    if matches!(mbr[0], 0xEB | 0xE9) {
+        return Some(disk);  // a FAT boot sector's jump: no partitions
+    }
+    if mbr[510..512] != [0x55, 0xAA] {
+        if cfg!(feature = "pi5") {
+            log::warn!("the SD card has no partition table");
+            return None;
+        }
+        return Some(disk);
+    }
+    for entry in mbr[446..510].chunks(16) {
+        if entry[4] == KOS_PARTITION {
+            let start = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as u64;
+            let sectors = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as u64;
+            log::info!("KOS partition: {} MiB at sector {}", sectors / 2048, start);
+            return Some(Box::new(Partition { disk, start, sectors }));
+        }
+    }
+    log::warn!("the disk has partitions, but none of type {:#x} for KOS", KOS_PARTITION);
+    None
+}
+
 pub extern "C" fn fs_task() -> ! {
-    let mut fs = match BlkDevice::init() {
+    let mut fs = match open_disk() {
         Some(blk) => {
             let fs = ActiveFs::mount_or_format(blk);
             log::info!("filesystem ready");
             Some(fs)
         }
         None => {
-            log::warn!("no block device; every file request will fail");
+            log::warn!("no disk for KOS; every file request will fail");
             None
         }
     };

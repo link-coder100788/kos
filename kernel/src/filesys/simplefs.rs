@@ -24,7 +24,7 @@
 //!   - Not thread-safe / not reentrant: exactly one owner (fs_task) is
 //!     expected to call these methods, one request at a time.
 
-use crate::drivers::virtio::blk::BlkDevice;
+use crate::drivers::Disk;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::convert::TryInto;
@@ -162,14 +162,14 @@ impl Dirent {
 // ---- Filesystem -----------------------------------------------------------
 
 pub struct FileSystem {
-    blk: BlkDevice,
+    blk: Disk,
     sb: Superblock,
     bitmap: Vec<u8>, // cached; bit i corresponds to data block (data_start + i)
 }
 
 impl FileSystem {
     /// Formats a fresh filesystem over the whole device and mounts it.
-    pub fn format(blk: BlkDevice, total_blocks: u32) -> Self {
+    pub fn format(blk: Disk, total_blocks: u32) -> Self {
         let inode_count = DEFAULT_INODE_COUNT;
         let inode_table_blocks =
             ((inode_count as usize * INODE_SIZE) + BLOCK_SIZE - 1) as u32 / BLOCK_SIZE as u32;
@@ -224,7 +224,7 @@ impl FileSystem {
 
     /// Tries to mount an existing filesystem; formats a fresh one if the
     /// superblock magic doesn't match (e.g. first boot on a blank disk).
-    pub fn mount_or_format(blk: BlkDevice) -> Self {
+    pub fn mount_or_format(blk: Disk) -> Self {
         let mut buf = [0u8; BLOCK_SIZE];
         blk.read_sector(0, &mut buf);
         if let Some(sb) = Superblock::from_bytes(&buf) {
@@ -621,7 +621,7 @@ impl FileSystem {
 }
 
 impl crate::filesys::backend::FsBackend for FileSystem {
-    fn mount_or_format(blk: BlkDevice) -> Self {
+    fn mount_or_format(blk: Disk) -> Self {
         FileSystem::mount_or_format(blk)
     }
     

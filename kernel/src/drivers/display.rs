@@ -3,6 +3,12 @@
 //! both are present; ramfb is the fallback. Draw into `pixels()`, then
 //! `flush` what changed (ramfb scans the buffer by itself, virtio-gpu has
 //! to be told). `set_mode` changes the resolution while running.
+//!
+//! On a Raspberry Pi 5 the firmware owns the screen: it hands out a
+//! framebuffer of its own (`mailbox::allocate_framebuffer`) and scans it
+//! out to HDMI. KOS keeps drawing into its own buffer, and `flush` copies
+//! what changed into the firmware's, which it maps uncached so the copy
+//! reaches the screen without cache maintenance.
 
 use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use super::ramfb;
@@ -25,6 +31,7 @@ static FB_PHYS: AtomicUsize = AtomicUsize::new(0);
 const NONE: u8 = 0;
 const RAMFB: u8 = 1;
 const VIRTIO_GPU: u8 = 2;
+const FIRMWARE: u8 = 3;
 static BACKEND: AtomicU8 = AtomicU8::new(NONE);
 
 pub fn width() -> usize {
@@ -58,6 +65,15 @@ fn alloc_framebuffer(width: usize, height: usize) -> Result<usize, &'static str>
 /// Returns the device's name.
 pub fn init(width: usize, height: usize) -> Result<&'static str, &'static str> {
     let phys = alloc_framebuffer(width, height)?;
+    #[cfg(feature = "pi5")]
+    let (backend, name) = match firmware::set_mode(width, height) {
+        Ok(()) => (FIRMWARE, "the firmware's framebuffer"),
+        Err(e) => {
+            free_framebuffer(phys, width, height);
+            return Err(e);
+        }
+    };
+    #[cfg(not(feature = "pi5"))]
     let (backend, name) = match gpu::init(phys, width as u32, height as u32) {
         Ok(()) => (VIRTIO_GPU, "virtio-gpu"),
         Err(gpu_err) => match ramfb::init(phys, width as u32, height as u32, (width * BPP) as u32) {
@@ -93,6 +109,8 @@ pub fn set_mode(width: usize, height: usize) -> Result<(), &'static str> {
     let switched = match BACKEND.load(Ordering::Acquire) {
         VIRTIO_GPU => gpu::set_mode(phys, width as u32, height as u32),
         RAMFB => ramfb::init(phys, width as u32, height as u32, (width * BPP) as u32),
+        #[cfg(feature = "pi5")]
+        FIRMWARE => firmware::set_mode(width, height),
         _ => Err("no display"),
     };
     if let Err(e) = switched {
@@ -119,16 +137,92 @@ pub fn pixels() -> &'static mut [u32] {
 
 /// Puts the given part of the framebuffer on screen.
 pub fn flush(x: usize, y: usize, w: usize, h: usize) {
-    if BACKEND.load(Ordering::Acquire) == VIRTIO_GPU && w > 0 && h > 0 {
-        gpu::flush(x as u32, y as u32, w as u32, h as u32, stride() as u32);
+    match BACKEND.load(Ordering::Acquire) {
+        VIRTIO_GPU if w > 0 && h > 0 => gpu::flush(x as u32, y as u32, w as u32, h as u32, stride() as u32),
+        #[cfg(feature = "pi5")]
+        FIRMWARE => firmware::copy(x, y, w, h),
+        _ => {}
     }
 }
 
 /// Puts the whole framebuffer on screen from a fault handler: gives up
 /// instead of waiting if the display is busy.
 pub fn flush_for_panic() {
-    if BACKEND.load(Ordering::Acquire) == VIRTIO_GPU {
-        gpu::try_flush(0, 0, width() as u32, height() as u32, stride() as u32);
+    match BACKEND.load(Ordering::Acquire) {
+        VIRTIO_GPU => gpu::try_flush(0, 0, width() as u32, height() as u32, stride() as u32),
+        #[cfg(feature = "pi5")]
+        FIRMWARE => firmware::copy(0, 0, width(), height()),
+        _ => {}
+    }
+}
+
+/// The Pi's firmware framebuffer, which `flush` copies KOS's into.
+#[cfg(feature = "pi5")]
+mod firmware {
+    use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use crate::arch::mmu::MapFlags;
+    use crate::drivers::mailbox;
+    use crate::mm::layout::{phys_to_virt, RAM_START};
+
+    const BLOCK: usize = 2 * 1024 * 1024;
+    /// Its kernel address (0 = none yet), row pitch, and whether its
+    /// pixels have red and blue swapped from KOS's.
+    static VIRT: AtomicUsize = AtomicUsize::new(0);
+    static PITCH: AtomicUsize = AtomicUsize::new(0);
+    static SWAP: AtomicBool = AtomicBool::new(false);
+    /// Which 2 MiB blocks of the first GiB are mapped already: a new mode's
+    /// buffer may land on some of the old one's.
+    static MAPPED: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+
+    /// Gets a `width` x `height` screen from the firmware in place of the
+    /// current one.
+    pub fn set_mode(width: usize, height: usize) -> Result<(), &'static str> {
+        if VIRT.swap(0, Ordering::AcqRel) != 0 {
+            mailbox::release_framebuffer();
+        }
+        let fb = mailbox::allocate_framebuffer(width, height)?;
+        if fb.phys + fb.size > RAM_START || fb.pitch < width * super::BPP {
+            mailbox::release_framebuffer();
+            return Err("the firmware's framebuffer is somewhere KOS can't use");
+        }
+        let mut block = fb.phys & !(BLOCK - 1);
+        while block < fb.phys + fb.size {
+            let (word, bit) = (block / BLOCK / 64, 1u64 << (block / BLOCK % 64));
+            if MAPPED[word].fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+                crate::mm::vm::map_kernel(block, block + BLOCK, MapFlags::UNCACHED, "firmware framebuffer");
+            }
+            block += BLOCK;
+        }
+        PITCH.store(fb.pitch, Ordering::Release);
+        SWAP.store(fb.rgb, Ordering::Release);
+        VIRT.store(phys_to_virt(fb.phys), Ordering::Release);
+        Ok(())
+    }
+
+    /// Copies part of KOS's framebuffer to the screen.
+    pub fn copy(x: usize, y: usize, w: usize, h: usize) {
+        let (width, height) = (super::width(), super::height());
+        let dst = VIRT.load(Ordering::Acquire);
+        if dst == 0 || x >= width || y >= height {
+            return;
+        }
+        let (w, h) = (w.min(width - x), h.min(height - y));
+        let (pitch, swap) = (PITCH.load(Ordering::Acquire), SWAP.load(Ordering::Acquire));
+        let src = super::pixels();
+        for row in y..y + h {
+            let from = &src[row * width + x..][..w];
+            let to = (dst + row * pitch + x * super::BPP) as *mut u32;
+            unsafe {
+                if swap {
+                    for (i, &p) in from.iter().enumerate() {
+                        let p = p & 0xFF00 | (p >> 16) & 0xFF | (p & 0xFF) << 16;
+                        to.add(i).write_volatile(p);
+                    }
+                } else {
+                    core::ptr::copy_nonoverlapping(from.as_ptr(), to, w);
+                }
+            }
+        }
     }
 }
 

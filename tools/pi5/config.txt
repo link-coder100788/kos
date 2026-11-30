@@ -1,0 +1,21 @@
+# Raspberry Pi 5 firmware settings for KOS (the boot partition of
+# build/kos-sd.img; see `make sdcard`).
+
+# KOS's bootloader, at the address it's linked for.
+kernel=kos-pi5.img
+kernel_address=0x80000
+arm_64bit=1
+# KOS isn't Linux: don't refuse it for lacking Linux's Pi 5 support marker.
+os_check=0
+
+# Serial console: the UART on GPIO 14/15 (header pins 8 and 10), set up by
+# the firmware at 115200 baud and left switched on (RP1, which has it, sits
+# behind PCIe). The debug connector's UART also carries the firmware's own
+# log.
+enable_uart=1
+uart_2ndstage=1
+enable_rp1_uart=1
+pciex4_reset=0
+
+# Draw to HDMI even if the monitor was off at boot.
+hdmi_force_hotplug=1

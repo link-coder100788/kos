@@ -26,6 +26,12 @@
 #                   (into /programs), the system commands (into /bin), the
 #                   games (into /games) and tcc, discarding anything written to
 #                   it from inside KOS
+#   make pi         build KOS for a Raspberry Pi 5: build/kos-pi5.img
+#                   (PI_UART=debug for the debug connector's UART instead
+#                   of GPIO 14/15's)
+#   make sdcard     build build/kos-sd.img, a whole SD card for the Pi 5
+#                   (boot files + a fresh KOS disk), to flash with
+#                   Raspberry Pi Imager
 #   make kai-setup  create K-AI's Python venv with PyTorch (once)
 #   make kai-train  regenerate K-AI's data, train and export the model, and
 #                   check KOS's Rust copy gives the same results as PyTorch
@@ -94,6 +100,13 @@ BOOT_FEATURES ?=
 PI_UART     ?= gpio
 PI_FEATURES := pi5$(if $(filter debug,$(PI_UART)), pi5-debug-uart)
 PI_BIN      := $(BUILD)/kos-pi5.img
+PI_DIR      := $(BUILD)/pi5
+SD_IMG      := $(BUILD)/kos-sd.img
+# The Pi 5's device tree, which its firmware wants on the boot partition,
+# from this release of Raspberry Pi's firmware (checked against the hash).
+PI_FIRMWARE   := 1.20260824
+PI_DTB        := $(PI_DIR)/bcm2712-rpi-5-b.dtb
+PI_DTB_SHA256 := b703e435087883cf2f332d4e49754bc3a4874a1aa1927128059595d1b89d5579
 
 # KOS's own QEMU (make qemu), if it's been built, else the one on the PATH.
 # Only KOS's has the kos-gl device, which gl.h needs: run-gui and debug
@@ -126,6 +139,21 @@ kos: $(KOS_BIN)
 # build/kernel.bin with the QEMU build, so the next `make kos` rebuilds it.
 pi:
 	$(MAKE) kos FEATURES="$(strip $(FEATURES) $(PI_FEATURES))" BOOT_FEATURES="$(PI_FEATURES)" KOS_BIN=$(PI_BIN)
+
+# A whole SD card for the Pi 5: a boot partition (tools/pi5/config.txt,
+# KOS, the device tree) and a fresh KOS disk as partition 2. Flash it with
+# Raspberry Pi Imager (Use custom) or dd.
+sdcard: pi $(PI_DTB)
+	$(MAKE) disk DISK=$(PI_DIR)/disk.img
+	rm -rf $(PI_DIR)/boot && mkdir -p $(PI_DIR)/boot
+	cp tools/pi5/config.txt $(PI_BIN) $(PI_DTB) $(PI_DIR)/boot/
+	cargo run -q --release -p kos-mkdisk -- --sdcard $(SD_IMG) $(PI_DIR)/boot $(PI_DIR)/disk.img
+
+$(PI_DTB):
+	@mkdir -p $(PI_DIR)
+	curl -sfL -o $@.tmp https://raw.githubusercontent.com/raspberrypi/firmware/$(PI_FIRMWARE)/boot/bcm2712-rpi-5-b.dtb
+	echo "$(PI_DTB_SHA256)  $@.tmp" | shasum -a 256 -c -
+	mv $@.tmp $@
 
 # Cargo tracks its own dependencies, so always ask it; it's a no-op when
 # nothing changed.

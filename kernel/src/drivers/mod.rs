@@ -1,8 +1,47 @@
+//! Device drivers.
+
 pub mod display;
 pub mod fw_cfg;
 pub mod input;
+#[cfg(feature = "pi5")]
+pub mod mailbox;
 pub mod panic_screen;
 pub mod ramfb;
 pub mod rtc;
 pub mod uart;
 pub mod virtio;
+#[cfg(feature = "pi5")]
+pub mod sdhci;
+
+/// A disk: something that reads and writes 512-byte sectors.
+pub trait BlockDevice: Send {
+    fn read_sector(&self, sector: u64, buf: &mut [u8; 512]) -> bool;
+    fn write_sector(&self, sector: u64, buf: &[u8; 512]) -> bool;
+    fn capacity_sectors(&self) -> u64;
+}
+
+/// The disk the filesystem is on (fs_task owns it).
+pub type Disk = alloc::boxed::Box<dyn BlockDevice>;
+
+impl BlockDevice for virtio::blk::BlkDevice {
+    fn read_sector(&self, sector: u64, buf: &mut [u8; 512]) -> bool { self.read_sector(sector, buf) }
+    fn write_sector(&self, sector: u64, buf: &[u8; 512]) -> bool { self.write_sector(sector, buf) }
+    fn capacity_sectors(&self) -> u64 { self.capacity_sectors() }
+}
+
+/// Part of a disk, e.g. one partition of an SD card.
+pub struct Partition {
+    pub disk: Disk,
+    pub start: u64,
+    pub sectors: u64,
+}
+
+impl BlockDevice for Partition {
+    fn read_sector(&self, sector: u64, buf: &mut [u8; 512]) -> bool {
+        sector < self.sectors && self.disk.read_sector(self.start + sector, buf)
+    }
+    fn write_sector(&self, sector: u64, buf: &[u8; 512]) -> bool {
+        sector < self.sectors && self.disk.write_sector(self.start + sector, buf)
+    }
+    fn capacity_sectors(&self) -> u64 { self.sectors }
+}

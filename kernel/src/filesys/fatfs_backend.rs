@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use fatfs::{IoBase, IoError, Read as FatRead, Seek as FatSeek, SeekFrom, Write as FatWrite};
 use crate::filesys::backend::{join_path, DirEntryInfo, FsBackend, FsError};
 use crate::println;
-use crate::drivers::virtio::blk::BlkDevice;
+use crate::drivers::Disk;
 
 #[derive(Debug)]
 pub struct BlkIoError;
@@ -24,13 +24,13 @@ pub struct BlkIoError;
 /// byte-range Read/Write/Seek that fatfs expects, tracking a byte cursor
 /// and doing read-modify-write for any access that isn't sector-aligned.
 pub struct BlkStorage {
-    blk: BlkDevice,
+    blk: Disk,
     pos: u64,
     capacity_bytes: u64,
 }
 
 impl BlkStorage {
-    pub fn new(blk: BlkDevice) -> Self {
+    pub fn new(blk: Disk) -> Self {
         let capacity_bytes = blk.capacity_sectors() * 512;
         Self { blk, pos: 0, capacity_bytes }
     }
@@ -135,7 +135,7 @@ impl FatFsBackend {
 }
 
 impl FsBackend for FatFsBackend {
-    fn mount_or_format(blk: BlkDevice) -> Self {
+    fn mount_or_format(blk: Disk) -> Self {
         let looks_formatted = {
             let mut sector0 = [0u8; 512];
             blk.read_sector(0, &mut sector0);

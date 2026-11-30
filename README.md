@@ -65,6 +65,35 @@ Options are passed as make variables:
 | `AUDIO`    | `coreaudio` / `pa` | QEMU audio backend for the sound device: your speakers on macOS / Linux. `AUDIO=none` for silence, `AUDIO="wav,path=out.wav"` to record. `make test` always records to `build/test.wav`. |
 | `FWD`      | (empty)           | Ports on your computer passed through to KOS, as QEMU `hostfwd` rules separated by spaces: `FWD="tcp::8080-:80"` makes your computer's `localhost:8080` reach KOS's port 80. |
 
+### On a Raspberry Pi 5
+
+KOS also runs on a real Raspberry Pi 5 (any model with 2 GB of RAM or more). For now that means the serial console, the desktop on HDMI, and KOS's disk on the SD card. There's no USB keyboard or mouse yet, and no network, sound or GPU drawing.
+
+```sh
+make sdcard     # build/kos-sd.img: a whole SD card (boot files + a fresh KOS disk)
+make pi         # just KOS for the Pi: build/kos-pi5.img
+```
+
+1. Flash `build/kos-sd.img` with Raspberry Pi Imager (Choose OS > Use custom) or `dd`. This erases the card.
+2. Wire a 3.3 V USB-serial adapter to the GPIO header: its RX to pin 8 (GPIO 14, the Pi's TX), its TX to pin 10 (GPIO 15), and GND to pin 6. For a Flipper Zero's USB-UART bridge, that's Flipper pin 13 (TX) to Pi pin 10, Flipper pin 14 (RX) to Pi pin 8, and GND to GND.
+3. Open the serial port at 115200 baud, e.g. `screen /dev/tty.usbmodem* 115200`, then power the Pi on. The kernel shell runs there, including the first-boot account setup.
+
+To use the 3-pin debug connector between the HDMI ports instead, build with `make sdcard PI_UART=debug`. That UART also shows the firmware's own boot messages.
+
+The card has two partitions:
+- a FAT boot partition holding `config.txt` (from `tools/pi5/`), `kos-pi5.img` and the Pi 5's device tree, which `make sdcard` downloads from Raspberry Pi's firmware releases and checks against a hash;
+- KOS's disk, partition type `0xDA`.
+
+KOS only uses a disk's partition of type `0xDA` and never formats anything else, so the boot files are safe.
+
+How KOS gets the hardware going:
+- The firmware loads KOS at `0x80000` and starts it at EL2. The bootloader drops to EL1.
+- KOS uses RAM from 1 GiB to 2 GiB and leaves the first GiB to the firmware.
+- The screen is a framebuffer the firmware hands out through its mailbox (`drivers/mailbox.rs`).
+- The SD card is picked up where the firmware left it (`drivers/sdhci.rs`).
+
+`make pi` and `make kos` share `build/kernel.bin`, so each rebuilds it after the other.
+
 ## Using KOS
 
 ### The desktop

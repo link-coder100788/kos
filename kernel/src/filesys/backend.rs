@@ -14,7 +14,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::drivers::virtio::blk::BlkDevice;
+use crate::drivers::Disk;
 
 #[derive(Debug, Clone, Copy)]
 pub enum FsError {
@@ -55,7 +55,7 @@ pub struct DirEntryInfo {
 }
 
 pub trait FsBackend {
-    fn mount_or_format(blk: BlkDevice) -> Self
+    fn mount_or_format(blk: Disk) -> Self
     where
         Self: Sized;
 
