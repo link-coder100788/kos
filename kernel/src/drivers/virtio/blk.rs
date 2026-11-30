@@ -73,6 +73,9 @@ fn mmio_read(base: usize, off: usize) -> u32 {
 }
 
 pub fn find_blk_device() -> Option<usize> {
+    if cfg!(feature = "pi5") {
+        return None;  // no virtio on real hardware
+    }
     for slot in 0..VIRTIO_MMIO_SLOTS {
         let base = VIRTIO_MMIO_BASE + slot * VIRTIO_MMIO_STRIDE;
         let magic = mmio_read(base, reg::MAGIC_VALUE);

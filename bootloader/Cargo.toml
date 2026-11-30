@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+
+[features]
+# Build for a Raspberry Pi 5 (see the kernel's feature of the same name).
+pi5 = []
+pi5-debug-uart = ["pi5"]

@@ -32,6 +32,9 @@ struct FwCfgFile {
 /// is the first access to an item; omit it to continue reading/writing
 /// at the current offset of the already-selected item.
 fn dma_transfer(control: u32, length: u32, address: u64) -> Result<(), ()> {
+    if cfg!(feature = "pi5") {
+        return Err(());  // QEMU only
+    }
     let mut desc = FwCfgDmaAccess {
         control: control.to_be(),
         length: length.to_be(),

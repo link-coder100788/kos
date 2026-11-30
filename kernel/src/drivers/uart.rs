@@ -8,6 +8,12 @@
 //! Ctrl+C (byte 0x03) is caught as it arrives: with a foreground program
 //! running, it kills the program, even one that isn't reading input. At
 //! the shell prompt it cancels the line being typed.
+//!
+//! On a Raspberry Pi 5 the console is the PL011 on GPIO 14/15 (RP1's
+//! uart0; header pins 8 and 10), or with the `pi5-debug-uart` feature the
+//! one on the 3-pin debug connector. The firmware has already set either
+//! to 115200 baud. RP1's interrupts only reach the GIC through PCIe, so
+//! there the timer tick polls for input instead (`poll_rx`).
 
 use core::fmt;
 use core::fmt::Write;
@@ -22,7 +28,15 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use crate::mm::layout::phys_to_virt;
 
-const UART0_BASE: usize = phys_to_virt(0x0900_0000);
+/// The UART's registers, physically.
+#[cfg(not(feature = "pi5"))]
+pub const BASE: usize = 0x0900_0000;
+#[cfg(all(feature = "pi5", not(feature = "pi5-debug-uart")))]
+pub const BASE: usize = 0x1f_0003_0000;
+#[cfg(feature = "pi5-debug-uart")]
+pub const BASE: usize = 0x10_7d00_1000;
+
+const UART0_BASE: usize = phys_to_virt(BASE);
 const UART0_DR: *mut u32 = UART0_BASE as *mut u32;
 const UART0_FR: *mut u32 = (UART0_BASE + 0x18) as *mut u32;
 const UART0_IMSC: *mut u32 = (UART0_BASE + 0x38) as *mut u32;
@@ -38,13 +52,30 @@ static RX: SpscQueue<u8, 1024> = SpscQueue::new();
 static TERMINAL_RX: SpscQueue<u8, 256> = SpscQueue::new();
 static RX_WAIT: WaitQueue = WaitQueue::new();
 
-/// Turns on receive interrupts. Until then nothing reads the UART.
+/// Turns on receive interrupts (or, on the Pi, polling from the timer
+/// tick). Until then nothing reads the UART.
 pub fn init_irq() {
+    #[cfg(not(feature = "pi5"))]
     unsafe {
         write_volatile(UART0_ICR, 0x7ff);
         write_volatile(UART0_IMSC, INT_RX);
+        crate::arch::gic::register(crate::arch::gic::UART_IRQ, uart_irq);
     }
-    crate::arch::gic::register(crate::arch::gic::UART_IRQ, uart_irq);
+    #[cfg(feature = "pi5")]
+    POLLING.store(true, Ordering::Release);
+}
+
+#[cfg(feature = "pi5")]
+static POLLING: AtomicBool = AtomicBool::new(false);
+
+/// Takes whatever has arrived. Core 0's timer tick only (RX has one
+/// producer); 100 ticks a second empty the 32-byte FIFO well before it
+/// fills at 115200 baud.
+#[cfg(feature = "pi5")]
+pub fn poll_rx() {
+    if POLLING.load(Ordering::Acquire) && unsafe { read_volatile(UART0_FR) } & FR_RXFE == 0 {
+        uart_irq();
+    }
 }
 
 fn uart_irq() {

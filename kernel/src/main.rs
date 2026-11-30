@@ -63,7 +63,7 @@ use sections::_end;
 #[cfg(not(feature = "test_exec"))]
 #[cfg(not(feature = "test_alloc_overflow"))]
 pub extern "C" fn rust_main() -> ! {
-    unsafe { write_volatile(mm::layout::phys_to_virt(0x0900_0000) as *mut u32, b'@' as u32); }
+    unsafe { write_volatile(mm::layout::phys_to_virt(drivers::uart::BASE) as *mut u32, b'@' as u32); }
     id_println!("--- Kernel Start ---");
     unsafe { init::early(); }
     unsafe { init::middle(); }
@@ -75,7 +75,7 @@ pub extern "C" fn rust_main() -> ! {
 #[unsafe(no_mangle)]
 #[cfg(feature = "test_exec")]
 pub extern "C" fn rust_main() -> ! {
-    unsafe { write_volatile(mm::layout::phys_to_virt(0x0900_0000) as *mut u32, b'!' as u32); }
+    unsafe { write_volatile(mm::layout::phys_to_virt(drivers::uart::BASE) as *mut u32, b'!' as u32); }
     init::calls::r_zero_bss();
     println!("--- Kernel Start --- !TESTING__EXEC!");
     let el: u64;
@@ -93,7 +93,7 @@ pub extern "C" fn rust_main() -> ! {
 #[unsafe(no_mangle)]
 #[cfg(feature = "test_alloc_overflow")]
 pub extern "C" fn rust_main() -> ! {
-    unsafe { write_volatile(mm::layout::phys_to_virt(0x0900_0000) as *mut u32, b'!' as u32); }
+    unsafe { write_volatile(mm::layout::phys_to_virt(drivers::uart::BASE) as *mut u32, b'!' as u32); }
     init::calls::r_zero_bss();
     println!("--- Kernel Start --- !TESTING__ALLOC_OVERFLOW!");
     let el: u64;

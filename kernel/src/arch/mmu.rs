@@ -56,30 +56,36 @@ pub struct MapFlags {
     pub writable: bool,
     pub executable: bool,
     pub user: bool,
+    /// Normal memory the CPU doesn't cache, for memory another bus master
+    /// reads behind its back (the Pi's firmware framebuffer).
+    pub uncached: bool,
 }
 
 impl core::fmt::Display for MapFlags {
     /// e.g. `mem r-x`, `dev rw-`, `usr rwx`.
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-        let kind = if self.device { "dev" } else if self.user { "usr" } else { "mem" };
+        let kind = if self.device { "dev" } else if self.uncached { "unc" } else if self.user { "usr" } else { "mem" };
         write!(f, "{} r{}{}", kind, if self.writable { 'w' } else { '-' }, if self.executable { 'x' } else { '-' })
     }
 }
 
 impl MapFlags {
-    pub const KERNEL_RX: Self = Self { device: false, writable: false, executable: true, user: false };
-    pub const KERNEL_RO: Self = Self { device: false, writable: false, executable: false, user: false };
-    pub const KERNEL_RW: Self = Self { device: false, writable: true, executable: false, user: false };
-    pub const KERNEL_RWX: Self = Self { device: false, writable: true, executable: true, user: false };
-    pub const DEVICE: Self = Self { device: true, writable: true, executable: false, user: false };
-    pub const USER_RWX: Self = Self { device: false, writable: true, executable: true, user: true };
-    pub const USER_RW: Self = Self { device: false, writable: true, executable: false, user: true };
+    pub const KERNEL_RX: Self = Self { device: false, writable: false, executable: true, user: false, uncached: false };
+    pub const KERNEL_RO: Self = Self { device: false, writable: false, executable: false, user: false, uncached: false };
+    pub const KERNEL_RW: Self = Self { device: false, writable: true, executable: false, user: false, uncached: false };
+    pub const KERNEL_RWX: Self = Self { device: false, writable: true, executable: true, user: false, uncached: false };
+    pub const DEVICE: Self = Self { device: true, writable: true, executable: false, user: false, uncached: false };
+    pub const USER_RWX: Self = Self { device: false, writable: true, executable: true, user: true, uncached: false };
+    pub const USER_RW: Self = Self { device: false, writable: true, executable: false, user: true, uncached: false };
+    pub const UNCACHED: Self = Self { device: false, writable: true, executable: false, user: false, uncached: true };
 
     /// Attribute bits shared by block and page descriptors.
     fn bits(self) -> u64 {
         let mut bits = AF;
         if self.device {
             bits |= attr_index(MAIR_DEVICE);
+        } else if self.uncached {
+            bits |= attr_index(MAIR_NORMAL_NC) | SH_INNER;
         } else {
             bits |= attr_index(MAIR_NORMAL) | SH_INNER;
         }

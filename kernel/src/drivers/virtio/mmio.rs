@@ -111,7 +111,9 @@ impl Device {
 
 /// Every modern virtio-mmio device with the given device id.
 pub fn find_devices(device_id: u32) -> impl Iterator<Item = Device> {
-    (0..MMIO_SLOTS).map(|slot| Device { base: MMIO_BASE + slot * MMIO_STRIDE }).filter(move |dev| {
+    // No virtio on real hardware: nothing to scan.
+    let slots = if cfg!(feature = "pi5") { 0 } else { MMIO_SLOTS };
+    (0..slots).map(|slot| Device { base: MMIO_BASE + slot * MMIO_STRIDE }).filter(move |dev| {
         dev.read(reg::MAGIC_VALUE) == MAGIC && dev.read(reg::VERSION) == 2 && dev.read(reg::DEVICE_ID) == device_id
     })
 }

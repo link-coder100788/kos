@@ -43,8 +43,11 @@ use self::task::TrapFrame;
 const STACK_SIZE: usize = 64 * 1024;
 const IDLE_STACK_SIZE: usize = 16 * 1024;
 pub const MAX_CORES: usize = 5;
-/// The cores that run programs, if QEMU has them.
-pub const PROGRAM_CORES: [usize; 2] = [3, 4];
+/// The cores that run programs, if the board has them.
+#[cfg(not(feature = "pi5"))]
+pub const PROGRAM_CORES: &[usize] = &[3, 4];
+#[cfg(feature = "pi5")]
+pub const PROGRAM_CORES: &[usize] = &[3];
 
 pub type TaskId = u64;
 

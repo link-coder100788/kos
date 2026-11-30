@@ -77,6 +77,9 @@ const VIRTIO_MMIO_SLOTS: usize = 32;
 /// Scan the same virtio-mmio bank virtio_blk.rs scans, looking for a
 /// network device (DEVICE_ID == 1) in modern (version 2) mode.
 pub fn find_net_device() -> Option<usize> {
+    if cfg!(feature = "pi5") {
+        return None;  // no virtio on real hardware
+    }
     for slot in 0..VIRTIO_MMIO_SLOTS {
         let base = VIRTIO_MMIO_BASE + slot * VIRTIO_MMIO_STRIDE;
         let magic = unsafe { mmio_read32(base as *mut u8, reg::MAGIC_VALUE) };

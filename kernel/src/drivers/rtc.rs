@@ -40,6 +40,11 @@ pub fn is_present() -> bool {
     match PRESENT.load(Ordering::Relaxed) {
         1 => true,
         2 => false,
+        _ if cfg!(feature = "pi5") => {
+            // Not on the Pi; its clock is the firmware's, not yet used.
+            PRESENT.store(2, Ordering::Relaxed);
+            false
+        }
         _ => {
             let id = [0xff0, 0xff4, 0xff8, 0xffc].map(|o| reg(o) as u8);
             let found = id == PCELL_ID && reg(0xfe0) as u8 == PERIPH_ID0;

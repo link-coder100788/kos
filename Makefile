@@ -86,6 +86,14 @@ TEST_HOST_PORT := 47321
 
 KERNEL_BIN := $(BUILD)/kernel.bin
 KOS_BIN    := $(BUILD)/kos.bin
+# Bootloader cargo features (make pi sets them).
+BOOT_FEATURES ?=
+
+# Raspberry Pi 5 (make pi, make sdcard). PI_UART=gpio is the UART on
+# GPIO 14/15 (header pins 8 and 10); PI_UART=debug the 3-pin connector.
+PI_UART     ?= gpio
+PI_FEATURES := pi5$(if $(filter debug,$(PI_UART)), pi5-debug-uart)
+PI_BIN      := $(BUILD)/kos-pi5.img
 
 # KOS's own QEMU (make qemu), if it's been built, else the one on the PATH.
 # Only KOS's has the kos-gl device, which gl.h needs: run-gui and debug
@@ -107,12 +115,17 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos run run-gui debug lldb test doc package qemu user libc games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu user libc games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload clean FORCE
 
 all: kos
 
 kernel: $(KERNEL_BIN)
 kos: $(KOS_BIN)
+
+# The same kernel and bootloader, built for the Pi 5. They share
+# build/kernel.bin with the QEMU build, so the next `make kos` rebuilds it.
+pi:
+	$(MAKE) kos FEATURES="$(strip $(FEATURES) $(PI_FEATURES))" BOOT_FEATURES="$(PI_FEATURES)" KOS_BIN=$(PI_BIN)
 
 # Cargo tracks its own dependencies, so always ask it; it's a no-op when
 # nothing changed.
@@ -121,7 +134,7 @@ $(KERNEL_BIN): FORCE | $(BUILD)
 	rust-objcopy $(TARGET)/kos-kernel -O binary $@
 
 $(KOS_BIN): $(KERNEL_BIN) FORCE
-	cd bootloader && cargo build --release
+	cd bootloader && cargo build --release --features "$(BOOT_FEATURES)"
 	rust-objcopy $(TARGET)/kos-bootloader -O binary $@
 
 run: kos | $(DISK)

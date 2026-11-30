@@ -106,6 +106,10 @@ pub fn on_tick() {
     TICKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     crate::scheduler::account_tick();
     set_cntv_tval(read_cntfrq() / TICK_HZ);
+    #[cfg(feature = "pi5")]
+    if crate::arch::psci::get_core_id() == 0 {
+        crate::drivers::uart::poll_rx();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

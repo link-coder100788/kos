@@ -118,3 +118,7 @@ test_exec = []
 test_alloc_overflow = []
 test = []
 restart_secondary = []
+# Build for a Raspberry Pi 5 instead of QEMU's virt board (`make pi`).
+pi5 = []
+# On the Pi 5, use the 3-pin debug connector's UART, not GPIO 14/15's.
+pi5-debug-uart = ["pi5"]

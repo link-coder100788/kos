@@ -47,7 +47,7 @@ fn gic_timer() {
 fn cpu_info() {
     let (el, id): (u64, u64);
     unsafe { asm!("mrs {0}, CurrentEL", "mrs {1}, mpidr_el1", out(reg) el, out(reg) id) }
-    log::debug!("running at EL{} on core {}", (el >> 2) & 3, id & 0xff);
+    log::debug!("running at EL{} on core {} (MPIDR {:#x})", (el >> 2) & 3, psci::get_core_id(), id);
     log::debug!(
         "kernel sections: initcall/syscall tables {:#x}..{:#x}, secondary entry {:#x}, tertiary entry {:#x}",
         addr_of!(___fn_section_start) as usize, addr_of!(___fn_section_end) as usize,
@@ -87,10 +87,9 @@ fn test_box() {
 #[initcall(level = InitLevel::middle, priority = 3)]
 fn wake_secondary_cores() {
     log::debug!("waking secondary cores");
-    // The bootloader knows how to route cores 1..=4 (see smp.rs).
-    for core_id in 1..=4 {
-        let bootloader_entry = 0x0;
-        let ret = unsafe { psci::psci_cpu_on(core_id, bootloader_entry, 0) };
+    // The bootloader knows how to route each core (see smp.rs).
+    for core_id in 1..mm::layout::CORES as u64 {
+        let ret = unsafe { psci::psci_cpu_on(core_id, mm::layout::BOOT_ENTRY as u64, 0) };
         if ret != 0 {
             // INVALID_PARAMETERS (-2) means there's no such core: QEMU was
             // started with fewer CPUs.
@@ -108,7 +107,7 @@ fn wake_secondary_cores() {
     }
     // Core 1 runs std::thread tasks, core 2 async tasks and cores 3-4
     // programs (see arch::smp). Core 0 does any of it that's missing.
-    log::info!("{} of 5 cores online", (0..5).filter(|&c| smp::is_online(c)).count());
+    log::info!("{} of {} cores online", (0..mm::layout::CORES as u64).filter(|&c| smp::is_online(c)).count(), mm::layout::CORES);
     if crate::rand::available() {
         log::info!("rand: ChaCha20 seeded by the RNDR hardware RNG, sample {:#018x}", crate::rand::u64());
     } else {

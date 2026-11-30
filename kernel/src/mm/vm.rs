@@ -42,7 +42,11 @@ pub fn init() {
 
     let mut kernel = AddressSpace::new();
     log::debug!("kernel address space (TTBR1):");
-    linear(&mut kernel, MMIO_START, MMIO_END, MapFlags::DEVICE, "mmio");
+    for &(start, end) in MMIO {
+        linear(&mut kernel, start, end, MapFlags::DEVICE, "mmio");
+    }
+    #[cfg(feature = "pi5")]
+    linear(&mut kernel, MAILBOX_PAGE, MAILBOX_PAGE + PAGE_SIZE, MapFlags::DEVICE, "firmware mailbox page");
     linear(&mut kernel, RAM_START, text_start, MapFlags::KERNEL_RW, "dtb + boot stacks");
     linear(&mut kernel, text_start, text_end, MapFlags::KERNEL_RX, "kernel text");
     linear(&mut kernel, rodata_start, rodata_end, MapFlags::KERNEL_RO, "kernel rodata");
@@ -58,6 +62,15 @@ pub fn init() {
     *KERNEL_SPACE.lock() = Some(kernel);
     *USER_SPACE.lock() = Some(user);
     log::info!("MMU on: kernel in the higher half, {} page frames used for tables", crate::mm::frame::stats().1 - crate::mm::frame::stats().0);
+}
+
+/// Maps physical `start..end` into the kernel half after boot, e.g. a
+/// framebuffer the firmware hands out.
+pub fn map_kernel(start: usize, end: usize, flags: MapFlags, what: &str) {
+    let mut space = KERNEL_SPACE.lock();
+    let space = space.as_mut().expect("map_kernel before vm::init");
+    linear(space, start, end, flags, what);
+    unsafe { core::arch::asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb") };
 }
 
 /// Software walk of whichever half `va` belongs to.

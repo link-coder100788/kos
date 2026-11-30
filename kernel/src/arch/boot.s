@@ -9,6 +9,8 @@
 // boot_l1 maps the first 2 GiB twice: identity through TTBR0 (so the next
 // instruction after enabling the MMU still fetches) and at KERNEL_OFFSET
 // through TTBR1. mm::vm::init later replaces it with fine-grained tables.
+// On the Pi 5 (PI5 is set by arch/mod.rs) it also maps the GiBs holding
+// the UARTs, so the first prints work.
 
 .equ KERNEL_OFFSET, 0xFFFFFF8000000000
 
@@ -62,7 +64,11 @@ restart_trampoline:
     bic x0, x0, #(1 << 12)
     msr sctlr_el1, x0
     isb
+.ifdef PI5
+    mov x0, #0x80000            // mm::layout::BOOT_ENTRY
+.else
     mov x0, #0
+.endif
     br x0
 .ltorg
 
@@ -91,4 +97,12 @@ tertiary_stub:
 boot_l1:
     .quad 0x0000000000000401    // 0-1 GiB: flash + MMIO, Device-nGnRE, AF
     .quad 0x0000000040000705    // 1-2 GiB: RAM, Normal WB, inner shareable, AF
+.ifdef PI5
+    .fill 63, 8, 0
+    .quad 0x0000001040000401    // GiB 65: debug UART, GIC, mailbox
+    .fill 58, 8, 0
+    .quad 0x0000001f00000401    // GiB 124: RP1 (the GPIO 14/15 UART)
+    .fill 387, 8, 0
+.else
     .fill 510, 8, 0
+.endif

@@ -33,7 +33,7 @@ impl App for About {
         let (heap_size, heap_used) = ALLOCATOR.heap_size();
         let (frames_free, _) = frame::stats();
         let mib = |bytes: usize| bytes / (1024 * 1024);
-        let cores = (0..5).filter(|&c| smp::is_online(c)).count();
+        let cores = (0..crate::mm::layout::CORES as u64).filter(|&c| smp::is_online(c)).count();
         let up = timer::uptime_ms() / 1000;
         let lines = [
             format!("Uptime     {:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60),

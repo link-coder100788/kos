@@ -7,16 +7,24 @@
 //! routes device interrupts; a GICv3 swaps the GICv2's memory-mapped CPU
 //! interface for system registers, and gives each core a "redistributor"
 //! for its own interrupts (the timer, and kicks from other cores).
+//!
+//! The Raspberry Pi 5 has a GIC-400, a GICv2.
 
 use core::arch::asm;
 use core::ptr::read_volatile;
 use core::ptr::write_volatile;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use crate::println;
 use crate::mm::layout::phys_to_virt;
 
+#[cfg(not(feature = "pi5"))]
 const GICD_BASE: usize = phys_to_virt(0x0800_0000);
+#[cfg(not(feature = "pi5"))]
 const GICC_BASE: usize = phys_to_virt(0x0801_0000);
+#[cfg(feature = "pi5")]
+const GICD_BASE: usize = phys_to_virt(0x10_7fff_9000);
+#[cfg(feature = "pi5")]
+const GICC_BASE: usize = phys_to_virt(0x10_7fff_a000);
 
 const GICD_CTLR: usize = GICD_BASE + 0x000;
 const GICD_ISENABLER: usize = GICD_BASE + 0x100;
@@ -64,6 +72,11 @@ pub const UART_IRQ: u32 = 33;
 /// virtio-mmio slot n raises interrupt `VIRTIO_IRQ_BASE + n`.
 pub const VIRTIO_IRQ_BASE: u32 = 48;
 
+/// Each core's GICv2 CPU interface, as a target bitmap (GICD_ITARGETSR,
+/// GICD_SGIR). Usually core n is interface n, but the GIC doesn't promise
+/// it, so each core reads its own when it turns its interface on.
+static CPU_MASKS: [AtomicU8; crate::scheduler::MAX_CORES] = [const { AtomicU8::new(0) }; crate::scheduler::MAX_CORES];
+
 /// Handler function pointers, indexed by interrupt id (0 = none).
 static HANDLERS: [AtomicUsize; MAX_IRQS] = [const { AtomicUsize::new(0) }; MAX_IRQS];
 
@@ -79,9 +92,7 @@ unsafe fn write_byte_reg(bank: usize, irq: u32, value: u32) {
 }
 
 fn this_core() -> usize {
-    let mpidr: u64;
-    unsafe { asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack)) };
-    (mpidr & 0xFF) as usize
+    crate::arch::psci::get_core_id() as usize
 }
 
 /// This core's redistributor (GICv3).
@@ -133,6 +144,10 @@ fn init_cpu_interface() {
         } else {
             mmio_write(GICC_CTLR, 1);
             mmio_write(GICC_PMR, 0xFF);
+            // The first ITARGETSR bytes are read-only and banked: they
+            // hold the reading core's own interface.
+            let mask = (mmio_read(GICD_ITARGETSR) & 0xFF) as u8;
+            CPU_MASKS[this_core()].store(if mask != 0 { mask } else { 1 << this_core() }, Ordering::Relaxed);
         }
     }
 }
@@ -163,6 +178,15 @@ pub fn init_this_core() {
     }
 }
 
+/// `core`'s GICv2 CPU interface bitmap, or the usual guess if it hasn't
+/// turned its interface on yet.
+fn cpu_mask(core: usize) -> u8 {
+    match CPU_MASKS[core].load(Ordering::Relaxed) {
+        0 => 1 << core,
+        mask => mask,
+    }
+}
+
 /// Interrupts `core` with `KICK_SGI`, so it reschedules: say, because a
 /// task of its was just woken.
 pub fn kick(core: usize) {
@@ -175,7 +199,7 @@ pub fn kick(core: usize) {
             // affinity 0.0.0.n).
             asm!("msr s3_0_c12_c11_5, {}", "isb", in(reg) ((KICK_SGI as u64) << 24) | (1u64 << core));
         } else {
-            mmio_write(GICD_SGIR, (1 << (16 + core)) | KICK_SGI);
+            mmio_write(GICD_SGIR, ((cpu_mask(core) as u32) << 16) | KICK_SGI);
         }
     }
 }
@@ -199,7 +223,7 @@ pub fn register(irq: u32, handler: fn()) {
             mmio_write(group, mmio_read(group) | 1 << (irq % 32));
             write_volatile((GICD_IROUTER + irq as usize * 8) as *mut u64, 0);
         } else {
-            write_byte_reg(GICD_ITARGETSR, irq, 1);
+            write_byte_reg(GICD_ITARGETSR, irq, cpu_mask(0) as u32);
         }
         let cfg = GICD_ICFGR + (irq as usize / 16) * 4;
         let shift = (irq as usize % 16) * 2;
