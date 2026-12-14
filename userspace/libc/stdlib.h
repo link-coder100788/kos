@@ -15,6 +15,15 @@ void* calloc(size_t n, size_t size);
 // Resizes an allocation, moving it if need be. realloc(NULL, n) is
 // malloc(n); realloc(p, 0) frees p and returns NULL.
 void* realloc(void* ptr, size_t size);
+// Memory whose address is a multiple of `alignment` (a power of two, at
+// least sizeof(void*)), into *out; free() gives it back. Returns 0, EINVAL
+// for a bad alignment, or ENOMEM. The heap only hands out 16-byte-aligned
+// memory, and free() needs the address the heap gave, so alignments above
+// 16 are EINVAL. (Embedded Swift allocates through this.)
+int posix_memalign(void** out, size_t alignment, size_t size);
+// Fills buf with len random bytes from the hardware (random_bytes in
+// sys.h). Can't fail.
+void arc4random_buf(void* buf, size_t len);
 
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1

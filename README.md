@@ -688,6 +688,28 @@ A `.c` file in `userspace/cmd/` is a system command instead: `make disk` puts it
 
 `ports/` holds software from elsewhere, built unchanged against KOS's C library, as the yardstick for how much of POSIX and standard C it has. Each folder's `KOS.md` says where it came from. The first is Lua 5.4.7 (`ports/lua/`): `lua script.lua` runs a script. Strings, tables, coroutines, `io` files, `os.time`/`os.date` and the whole `math` library work; `os.execute` doesn't yet, since KOS has no shell that runs a command line without a window.
 
+### In Swift
+
+Programs can be written in Swift, with [Embedded Swift](https://www.swift.org/documentation/embedded/) (Swift without its runtime, for machines with no OS underneath). That needs the swift.org toolchain (`swiftly install latest`): Xcode's has no Embedded standard library for KOS's target. Without it, `make disk` leaves the Swift programs out.
+
+Each folder in `userspace/swift/` is a program in `/bin`, named after the folder; its `.swift` files are built together, starting at the type marked `@main`:
+
+```swift
+import KOSFoundation
+
+@main struct Greet {
+    static func main() {
+        let args = ProcessInfo.processInfo.arguments
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: "/")) ?? []
+        print("hello \(args.count > 1 ? args[1] : "there"): / has \(names.count) things")
+    }
+}
+```
+
+The APIs come as frameworks, after macOS's: each folder in `userspace/frameworks/` with a `Sources/` is one, built into `build/frameworks/<Name>.framework` (its `.swiftmodule` and a `lib<Name>.a`). KOS has no dynamic linker yet, so programs link a framework's code in. The first is **KOSFoundation**: `Data`, `FileManager`, `FileHandle`, `ProcessInfo`, `Date`, `Thread.sleep` and String helpers (`components(separatedBy:)`, `replacingOccurrences`, `contains`), with Apple Foundation's names. Like Foundation re-exports Darwin, it re-exports the C library as the module `KOSC` (`userspace/frameworks/KOSC`), so `exit()`, `canvas_open()` and the rest are there too. Embedded Swift leaves out reflection, `Codable`, `any Protocol` values and untyped `throws`, so everything that can fail throws one type: `throws(KOSError)`. `swiftcheck` tries each part of it on KOS (`make test` runs it).
+
+For editor completion, `make swift-lsp` writes `compile_commands.json` for sourcekit-lsp (Zed, VS Code): run it again after adding or removing a Swift file, and have the editor use the swift.org toolchain's `sourcekit-lsp` (swiftly's, on the PATH).
+
 ### In K
 
 K is a small statically typed language compiled to AArch64 by a compiler built into the kernel (`kernel/src/k/`).
@@ -750,6 +772,8 @@ userspace/
   libc/                the C library: syscalls (sys.h), printf (print/print.h), canvases (canvas.h), maths (math.h), OpenGL (gl.h)
   prog/                programs; every .c / .s file here is built and put on the disk
   cmd/                 system commands, in /bin
+  swift/               Swift programs, one per folder, in /bin
+  frameworks/          Swift frameworks (KOSFoundation) and the C library as a Swift module (KOSC)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)

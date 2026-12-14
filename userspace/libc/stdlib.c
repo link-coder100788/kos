@@ -30,6 +30,18 @@ void* realloc(void* ptr, size_t size) {
     return bigger;
 }
 
+int posix_memalign(void** out, size_t alignment, size_t size) {
+    if (alignment < sizeof(void*) || (alignment & (alignment - 1)) || alignment > 16) return EINVAL;
+    void* p = alloc(size ? size : 1);
+    if (!p) return ENOMEM;
+    *out = p;
+    return 0;
+}
+
+void arc4random_buf(void* buf, size_t len) {
+    random_bytes(buf, len);
+}
+
 int abs(int x) { return x < 0 ? -x : x; }
 long labs(long x) { return x < 0 ? -x : x; }
 long long llabs(long long x) { return x < 0 ? -x : x; }

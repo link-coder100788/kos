@@ -128,7 +128,7 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu user libc games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift-lsp clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu user libc games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
 
 all: kos
 
@@ -462,31 +462,113 @@ tcc-disk: $(TCC_KOS) $(TCC_LIBS) $(TCC_CRT)
 
 FORCE:
 
+# ---- Swift ----------------------------------------------------------------
+# KOS programs can be written in Swift, with Embedded Swift (Swift without
+# its runtime, for machines with no OS underneath). That needs the swift.org
+# toolchain: Xcode's has no Embedded standard library for KOS's target. If
+# it isn't installed, Swift programs are left out of the disk.
+#
+# Frameworks, after macOS's: each folder in userspace/frameworks with a
+# Sources/ is one, built into
+#   build/frameworks/<Name>.framework/Modules/<Name>.swiftmodule  (its API)
+#   build/frameworks/<Name>.framework/lib<Name>.a                 (its code)
+# KOS has no dynamic linker yet, so programs link a framework's code in.
+# userspace/frameworks/KOSC (no Sources/) is the C library as a module.
+#
+# Programs: each folder in userspace/swift is one, named after the folder;
+# its .swift files are built together (one with @main is where it starts)
+# and it goes in /bin like the system commands.
+
+SWIFT_TOOLCHAIN ?= $(firstword $(wildcard $(HOME)/Library/Developer/Toolchains/swift-latest.xctoolchain /Library/Developer/Toolchains/swift-latest.xctoolchain))
+SWIFTC          := $(SWIFT_TOOLCHAIN)/usr/bin/swiftc
+# The Embedded Swift libraries for KOS's target (Unicode tables for String).
+SWIFT_RT        := $(SWIFT_TOOLCHAIN)/usr/lib/swift/embedded/aarch64-none-none-elf/libswiftUnicodeDataTables.a
+# In build order: a framework may import the ones before it.
+FRAMEWORKS      := KOSFoundation
+FW_OUT          := $(BUILD)/frameworks
+FW_LIBS         := $(foreach f,$(FRAMEWORKS),$(FW_OUT)/$(f).framework/lib$(f).a)
+KOSC_FILES      := $(wildcard userspace/frameworks/KOSC/*)
+# -Xcc flags go to the clang that reads the C headers. No stack protector:
+# the libc has no __stack_chk_guard. -g for lldb, as for C programs.
+SWIFT_FLAGS     := -target aarch64-none-none-elf -enable-experimental-feature Embedded \
+	-wmo -Osize -g -parse-as-library -Xfrontend -disable-stack-protector \
+	-I userspace/frameworks/KOSC -I userspace/libc $(foreach f,$(FRAMEWORKS),-I $(FW_OUT)/$(f).framework/Modules) \
+	-Xcc -ffreestanding -Xcc -fPIE
+
+SWIFT_OUT       := $(USER_OUT)/swift
+SWIFT_DIRS      := $(patsubst %/,%,$(wildcard userspace/swift/*/))
+SWIFT_PROGS     := $(patsubst userspace/swift/%,$(SWIFT_OUT)/%.elf,$(SWIFT_DIRS))
+SWIFT_B64       := $(patsubst userspace/swift/%,$(SWIFT_OUT)/disk/bin/%.elf.b64,$(SWIFT_DIRS))
+
+ifeq ($(SWIFT_TOOLCHAIN),)
+swift:
+	@echo "No swift.org toolchain (swift-latest.xctoolchain): Swift programs left out."
+else
+swift: $(SWIFT_PROGS) $(SWIFT_B64)
+endif
+
+# One rule per framework, depending on its sources and the frameworks
+# before it.
+define FRAMEWORK_RULE
+$(FW_OUT)/$(1).framework/lib$(1).a: $(wildcard userspace/frameworks/$(1)/Sources/*.swift) $(KOSC_FILES) $(LIBC_H) $(2)
+	@mkdir -p $$(@D)/Modules
+	$$(SWIFTC) $$(SWIFT_FLAGS) -module-name $(1) \
+		-emit-module -emit-module-path $$(@D)/Modules/$(1).swiftmodule \
+		-c $$(filter %.swift,$$^) -o $$(@D)/$(1).o
+	rm -f $$@
+	rust-ar rcs $$@ $$(@D)/$(1).o
+endef
+FW_BEFORE :=
+$(foreach f,$(FRAMEWORKS),$(eval $(call FRAMEWORK_RULE,$(f),$(FW_BEFORE)))$(eval FW_BEFORE += $(FW_OUT)/$(f).framework/lib$(f).a))
+
+$(SWIFT_OUT)/%.elf: $$(wildcard userspace/swift/$$*/*.swift) $(FW_LIBS) $(LIBC_A)
+	@mkdir -p $(@D)
+	$(SWIFTC) $(SWIFT_FLAGS) -module-name $* -c $(filter %.swift,$^) -o $@.o
+	$(USER_CC) -o $@ $@.o $(FW_LIBS) $(LIBC_A) $(SWIFT_RT)
+
+$(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
+	@mkdir -p $(@D)
+	rust-objcopy --strip-debug $< $@.tmp
+	base64 < $@.tmp | tr -d '\n' > $@
+	rm $@.tmp
+
 # ---- Swift editor support ------------------------------------------------
 # make swift-lsp writes compile_commands.json, which sourcekit-lsp (Zed,
 # VS Code...) reads to know how each Swift file is built: one entry per
-# file of each framework in userspace/frameworks/<Name>/Sources, with every
-# file of that module listed so completion sees the whole module, and
-# KOSC (the libc) importable. Run it again after adding or removing a
-# Swift file. It checks against the Mac's Swift (Xcode's has no Embedded
-# Swift), so it won't flag what Embedded Swift forbids (Codable, any P...).
-# -sdk is needed: sourcekit-lsp doesn't add it the way xcrun swiftc does,
-# and without it can't load the standard library (so no completion).
+# file of each framework and each program in userspace/swift, with every
+# file of its module listed so completion sees the whole module. Run it
+# again after adding or removing a Swift file.
+#
+# With the swift.org toolchain, the entries use the real build's flags (so
+# the editor flags what Embedded Swift forbids too), the frameworks are
+# built first (programs' completion reads their .swiftmodule), and the
+# editor must run that toolchain's sourcekit-lsp: swiftly's, on the PATH.
+# Without it, files are checked as Mac Swift by Xcode's sourcekit-lsp,
+# which needs -sdk (it doesn't add it the way xcrun swiftc does), and
+# programs can't see the frameworks.
 
+ifeq ($(SWIFT_TOOLCHAIN),)
 SWIFT_LSP_FLAGS := -sdk $(shell xcrun --show-sdk-path 2>/dev/null) -parse-as-library -I userspace/frameworks/KOSC -I userspace/libc -Xcc -ffreestanding
+SWIFT_LSP_DEPS  :=
+else
+SWIFT_LSP_FLAGS := $(SWIFT_FLAGS)
+SWIFT_LSP_DEPS  := $(FW_LIBS)
+endif
 
-swift-lsp:
+# The entries for module $(1), whose files are $(2).
+define LSP_ENTRIES
+	for f in $(2); do \
+		printf '%s\n  {"directory": "%s", "file": "%s", "arguments": ["swiftc", "-module-name", "%s"' "$$sep" "$(CURDIR)" "$$f" "$(1)"; \
+		for a in $(SWIFT_LSP_FLAGS) $(2); do printf ', "%s"' "$$a"; done; \
+		printf ']}'; sep=,; \
+	done;
+endef
+
+swift-lsp: $(SWIFT_LSP_DEPS)
 	@{ sep=; printf '['; \
-	for dir in userspace/frameworks/*/Sources; do \
-		name=$$(basename $$(dirname $$dir)); \
-		files=$$(ls $$dir/*.swift 2>/dev/null) || continue; \
-		args=; for f in $$files; do args="$$args, \"$$f\""; done; \
-		for f in $$files; do \
-			printf '%s\n  {"directory": "%s", "file": "%s", "arguments": ["swiftc", "-module-name", "%s"' "$$sep" "$(CURDIR)" "$$f" "$$name"; \
-			for a in $(SWIFT_LSP_FLAGS); do printf ', "%s"' "$$a"; done; \
-			printf '%s]}' "$$args"; sep=,; \
-		done; \
-	done; printf '\n]\n'; } > compile_commands.json
+	$(foreach d,$(wildcard userspace/frameworks/*/Sources),$(call LSP_ENTRIES,$(notdir $(patsubst %/Sources,%,$(d))),$(wildcard $(d)/*.swift))) \
+	$(foreach d,$(SWIFT_DIRS),$(call LSP_ENTRIES,$(notdir $(d)),$(wildcard $(d)/*.swift))) \
+	printf '\n]\n'; } > compile_commands.json
 	@echo "wrote compile_commands.json"
 
 # ---- disk ---------------------------------------------------------------
@@ -498,10 +580,11 @@ DISK_MIB := 32
 $(DISK):
 	$(MAKE) disk
 
-disk: user games tcc-disk
+disk: user games swift tcc-disk
 	@# Leave out programs whose sources were deleted.
-	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(GAME_ELFS),$(wildcard $(USER_OUT)/disk/programs/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/*))
-	cargo run -q --release -p kos-mkdisk -- $(DISK) $(DISK_MIB) disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(TCC_DISK)
+	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(GAME_ELFS) $(SWIFT_B64),$(wildcard $(USER_OUT)/disk/programs/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
+	@mkdir -p $(SWIFT_OUT)/disk
+	cargo run -q --release -p kos-mkdisk -- $(DISK) $(DISK_MIB) disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK)
 
 # ---- K-AI ---------------------------------------------------------------
 # Training runs on this computer (see tools/assistant/README.md); the model

@@ -38,4 +38,14 @@
 #include "../../libc/render3d.h"
 #include "../../libc/gl.h"
 
+// ---- for Swift --------------------------------------------------------
+// Swift can't call C functions that take `...`, so these give it the
+// ones it needs with fixed arguments.
+
+// open() without the (ignored) mode argument.
+static inline int kosc_open(const char* path, int flags) { return open(path, flags, 0); }
+
+// stat(), which Swift can't name: `stat` there is the struct.
+static inline int kosc_stat(const char* path, struct stat* st) { return stat(path, st); }
+
 #endif // KOSC_H

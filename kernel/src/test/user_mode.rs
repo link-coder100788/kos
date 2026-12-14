@@ -737,6 +737,20 @@ print(table.concat(t, " ", 1, 3), next({}), utf8.char(72, 228))
     assert_eq!(printed, expected);
 }
 
+/// A Swift program (userspace/swift/swiftcheck) runs, and each part of
+/// KOSFoundation it checks works on KOS. A disk built without the swift.org
+/// toolchain has no /bin/swiftcheck, and the test is skipped.
+fn test_swift_program_runs() {
+    const PROGRAM: &str = "/bin/swiftcheck.elf.b64";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: Swift test skipped (make disk without the swift.org toolchain)", PROGRAM);
+        return;
+    }
+    let (status, printed) = run_program(PROGRAM, "", 10_000);
+    assert_eq!(status, 0, "swiftcheck failed:\n{}", printed);
+    assert!(printed.ends_with(" 0 failed\n"), "swiftcheck said:\n{}", printed);
+}
+
 pub fn run() {
     // The loader task reaps finished programs; let boot settle first.
     sleep_ms(200);
@@ -774,5 +788,6 @@ pub fn run() {
         &test_posix_file_calls,
         &test_programs_can_start_at_main,
         &test_lua_runs_a_script,
+        &test_swift_program_runs,
     ]);
 }
