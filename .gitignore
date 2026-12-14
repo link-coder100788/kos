@@ -16,3 +16,5 @@ __pycache__/
 !tools/qemu/**/*.img
 # meson lock file the QEMU build makes
 tools/qemu/subprojects/.wraplock
+# sourcekit-lsp's compile database (make swift-lsp)
+/compile_commands.json

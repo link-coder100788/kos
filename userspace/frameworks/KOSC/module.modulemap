@@ -1,0 +1,11 @@
+// KOSC: the KOS C library (userspace/libc), as a module Swift can import.
+//
+//     import KOSC
+//
+// Build with -I userspace/frameworks/KOSC (finds this file) and
+// -I userspace/libc (the headers' own #includes, like <stdint.h>, are
+// found there). [system] keeps the libc's warnings out of Swift builds.
+module KOSC [system] {
+    umbrella header "KOSC.h"
+    export *
+}

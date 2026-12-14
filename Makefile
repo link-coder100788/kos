@@ -128,7 +128,7 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu user libc games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu user libc games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift-lsp clean FORCE
 
 all: kos
 
@@ -461,6 +461,33 @@ tcc-disk: $(TCC_KOS) $(TCC_LIBS) $(TCC_CRT)
 	cp $(TCC_LIBS) $(TCC_CRT) $(TCC_DISK)/.kos/lib/tcc/
 
 FORCE:
+
+# ---- Swift editor support ------------------------------------------------
+# make swift-lsp writes compile_commands.json, which sourcekit-lsp (Zed,
+# VS Code...) reads to know how each Swift file is built: one entry per
+# file of each framework in userspace/frameworks/<Name>/Sources, with every
+# file of that module listed so completion sees the whole module, and
+# KOSC (the libc) importable. Run it again after adding or removing a
+# Swift file. It checks against the Mac's Swift (Xcode's has no Embedded
+# Swift), so it won't flag what Embedded Swift forbids (Codable, any P...).
+# -sdk is needed: sourcekit-lsp doesn't add it the way xcrun swiftc does,
+# and without it can't load the standard library (so no completion).
+
+SWIFT_LSP_FLAGS := -sdk $(shell xcrun --show-sdk-path 2>/dev/null) -parse-as-library -I userspace/frameworks/KOSC -I userspace/libc -Xcc -ffreestanding
+
+swift-lsp:
+	@{ sep=; printf '['; \
+	for dir in userspace/frameworks/*/Sources; do \
+		name=$$(basename $$(dirname $$dir)); \
+		files=$$(ls $$dir/*.swift 2>/dev/null) || continue; \
+		args=; for f in $$files; do args="$$args, \"$$f\""; done; \
+		for f in $$files; do \
+			printf '%s\n  {"directory": "%s", "file": "%s", "arguments": ["swiftc", "-module-name", "%s"' "$$sep" "$(CURDIR)" "$$f" "$$name"; \
+			for a in $(SWIFT_LSP_FLAGS); do printf ', "%s"' "$$a"; done; \
+			printf '%s]}' "$$args"; sep=,; \
+		done; \
+	done; printf '\n]\n'; } > compile_commands.json
+	@echo "wrote compile_commands.json"
 
 # ---- disk ---------------------------------------------------------------
 # disk.img is only created when missing, so `make run` never wipes what you
