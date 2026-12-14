@@ -267,25 +267,9 @@ USER_OUT    := $(BUILD)/user
 USER_SRC    := $(wildcard userspace/prog/*.c userspace/prog/*.s)
 USER_PROGS  := $(patsubst userspace/prog/%,$(USER_OUT)/%.elf,$(basename $(USER_SRC)))
 USER_B64    := $(patsubst $(USER_OUT)/%,$(USER_OUT)/disk/programs/%.b64,$(USER_PROGS))
-# Every .c file in userspace/cmd is a system command (grep, ...): it goes in
-# /bin on the disk instead of /programs, so it isn't in the Programs window,
-# and the shell runs it when you type its name.
-CMD_SRC     := $(wildcard userspace/cmd/*.c)
+# The system commands in userspace/cmd (/bin on the disk) are built further
+# down, after Swift, since they can be written in it: see "system commands".
 CMD_OUT     := $(USER_OUT)/cmd
-CMD_PROGS   := $(patsubst userspace/cmd/%.c,$(CMD_OUT)/%.elf,$(CMD_SRC))
-# Laid out as the disk will be: build/user/cmd/disk/bin/<name>.elf.b64.
-CMD_B64     := $(patsubst $(CMD_OUT)/%,$(CMD_OUT)/disk/bin/%.b64,$(CMD_PROGS))
-
-# Ports: software from elsewhere, built unchanged against the libc (see
-# each folder's KOS.md). They go in /bin like the system commands.
-LUA_SRC     := $(filter-out ports/lua/src/luac.c,$(wildcard ports/lua/src/*.c))
-CMD_PROGS   += $(CMD_OUT)/lua.elf
-CMD_B64     += $(CMD_OUT)/disk/bin/lua.elf.b64
-
-user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64)
-
-$(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(LIBC_SRC) $(LIBC_H) | $(CMD_OUT)
-	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(filter %.c %.S,$(LIBC_SRC))
 
 $(USER_OUT)/%.elf: userspace/prog/%.c $(LIBC_SRC) $(LIBC_H) | $(USER_OUT)
 	$(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.S,$^)
@@ -297,9 +281,6 @@ $(USER_OUT)/disk/programs/%.elf.b64: $(USER_OUT)/%.elf | $(USER_OUT)/disk/progra
 	rust-objcopy --strip-debug $< $@.tmp
 	base64 < $@.tmp | tr -d '\n' > $@
 	rm $@.tmp
-
-$(CMD_OUT)/%.elf: userspace/cmd/%.c $(LIBC_SRC) $(LIBC_H) | $(CMD_OUT)
-	$(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.S,$^)
 
 $(CMD_OUT)/disk/bin/%.elf.b64: $(CMD_OUT)/%.elf | $(CMD_OUT)/disk/bin
 	rust-objcopy --strip-debug $< $@.tmp
@@ -502,7 +483,7 @@ SWIFT_B64       := $(patsubst userspace/swift/%,$(SWIFT_OUT)/disk/bin/%.elf.b64,
 
 ifeq ($(SWIFT_TOOLCHAIN),)
 swift:
-	@echo "No swift.org toolchain (swift-latest.xctoolchain): Swift programs left out."
+	@echo "No swift.org toolchain (swift-latest.xctoolchain): Swift programs and commands left out."
 else
 swift: $(SWIFT_PROGS) $(SWIFT_B64)
 endif
@@ -531,6 +512,85 @@ $(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
 	rust-objcopy --strip-debug $< $@.tmp
 	base64 < $@.tmp | tr -d '\n' > $@
 	rm $@.tmp
+
+# ---- system commands ----------------------------------------------------
+# Everything in userspace/cmd is a system command (grep, ...): it goes in
+# /bin on the disk instead of /programs, so it isn't in the Programs window,
+# and the shell runs it when you type its name. A command is one file,
+# userspace/cmd/<name>.<ext>, or a folder, userspace/cmd/<name>/, whose
+# files are built together into one program. Its files' extensions say
+# what language it's in:
+#   .c .s .S  C and assembly, linked with the libc, like userspace/prog.
+#   .swift    Embedded Swift, with the frameworks, like userspace/swift (a
+#             folder's files are one module). Left out without the
+#             swift.org toolchain.
+#   .rs       Rust: #![no_std] and #![no_main], with a panic handler and
+#             either `#[unsafe(no_mangle)] extern "C" fn main(argc: i32,
+#             argv: *const *const u8) -> i32`, which the libc's _start
+#             calls, or a _start of its own. Linked with build/libc.a at
+#             USER_BASE, like games/voxel (Rust's prebuilt core isn't
+#             position-independent). A folder's crate root is main.rs; it
+#             can't have dependencies (a game folder with a Cargo.toml can).
+# One language per command. Another language is three lines: its
+# extensions in CMD_EXTS, a CMD_LANG_.<ext> for each, and its CMD_DEPS_<lang>
+# and CMD_BUILD_<lang> (the recipe, making $@ from $^).
+
+CMD_EXTS     := c s S swift rs
+CMD_LANG_.c  := c
+CMD_LANG_.s  := c
+CMD_LANG_.S  := c
+CMD_LANG_.swift := swift
+CMD_LANG_.rs := rust
+
+CMD_DEPS_c   := $(LIBC_SRC) $(LIBC_H)
+CMD_BUILD_c   = $(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^)
+
+CMD_DEPS_swift := $(FW_LIBS) $(LIBC_A)
+define CMD_BUILD_swift
+$(SWIFTC) $(SWIFT_FLAGS) -module-name $(basename $(@F)) -c $(filter %.swift,$^) -o $@.o
+$(USER_CC) -o $@ $@.o $(FW_LIBS) $(LIBC_A) $(SWIFT_RT)
+endef
+
+# The crate root: a folder's main.rs, or the one file.
+CMD_DEPS_rust := $(LIBC_A)
+CMD_BUILD_rust = rustc --edition 2024 --target aarch64-unknown-none -C opt-level=2 -g \
+	--crate-type bin --crate-name $(subst -,_,$(basename $(@F))) \
+	-L native=$(BUILD) -l static=c -C link-arg=--image-base=0x50000000 -C link-arg=-e_start \
+	-o $@ $(or $(filter %/main.rs,$^),$(filter %.rs,$^))
+
+# A command's sources (its file, or its folder's files), and its language.
+CMD_SRCS_OF   = $(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/$(1).$(e) userspace/cmd/$(1)/*.$(e)))
+CMD_LANG_OF   = $(sort $(foreach f,$(call CMD_SRCS_OF,$(1)),$(CMD_LANG_$(suffix $(f)))))
+CMD_NAMES    := $(sort $(basename $(notdir $(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/*.$(e))))) \
+	$(notdir $(patsubst %/,%,$(wildcard userspace/cmd/*/))))
+# (A folder with nothing to build in it isn't a command.)
+CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(call CMD_SRCS_OF,$(n)),$(n)))
+$(foreach n,$(CMD_NAMES),$(if $(word 2,$(call CMD_LANG_OF,$(n))),\
+	$(error userspace/cmd: $(n) mixes languages ($(call CMD_LANG_OF,$(n))): one language per command)))
+ifeq ($(SWIFT_TOOLCHAIN),)
+CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter swift,$(call CMD_LANG_OF,$(n))),,$(n)))
+endif
+
+CMD_PROGS    := $(patsubst %,$(CMD_OUT)/%.elf,$(CMD_NAMES))
+# Laid out as the disk will be: build/user/cmd/disk/bin/<name>.elf.b64.
+CMD_B64      := $(patsubst $(CMD_OUT)/%,$(CMD_OUT)/disk/bin/%.b64,$(CMD_PROGS))
+
+define CMD_RULE
+$(CMD_OUT)/$(1).elf: $(call CMD_SRCS_OF,$(1)) $$(CMD_DEPS_$(2)) | $(CMD_OUT)
+	$$(CMD_BUILD_$(2))
+endef
+$(foreach n,$(CMD_NAMES),$(eval $(call CMD_RULE,$(n),$(call CMD_LANG_OF,$(n)))))
+
+# Ports: software from elsewhere, built unchanged against the libc (see
+# each folder's KOS.md). They go in /bin like the system commands.
+LUA_SRC     := $(filter-out ports/lua/src/luac.c,$(wildcard ports/lua/src/*.c))
+CMD_PROGS   += $(CMD_OUT)/lua.elf
+CMD_B64     += $(CMD_OUT)/disk/bin/lua.elf.b64
+
+$(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(LIBC_SRC) $(LIBC_H) | $(CMD_OUT)
+	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(filter %.c %.S,$(LIBC_SRC))
+
+user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64)
 
 # ---- Swift editor support ------------------------------------------------
 # make swift-lsp writes compile_commands.json, which sourcekit-lsp (Zed,
