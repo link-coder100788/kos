@@ -710,6 +710,10 @@ The APIs come as frameworks, after macOS's: each folder in `userspace/frameworks
 
 For editor completion, `make swift-lsp` writes `compile_commands.json` for sourcekit-lsp (Zed, VS Code): run it again after adding or removing a Swift file, and have the editor use the swift.org toolchain's `sourcekit-lsp` (swiftly's, on the PATH).
 
+### In V
+
+A command in `userspace/cmd/` can be a [V](https://vlang.io) file (`<name>.v`, or a folder of them), with V's standard library: `os.args`, `os.read_file`, `strings`, `math`... `v` turns it into C, which is built against KOS's C library plus `userspace/v/` (what V's C wants that the libc lacks: pthreads for one thread, `poll`). It runs without a garbage collector (`-gc none`): memory goes back when the program exits. `v` must be on the PATH (or give `V=`); without it, `make disk` leaves the V commands out. `userspace/cmd/seq.v` is the first: `seq [-s sep] [first [step]] last`.
+
 ### In K
 
 K is a small statically typed language compiled to AArch64 by a compiler built into the kernel (`kernel/src/k/`).

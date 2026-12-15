@@ -751,6 +751,28 @@ fn test_swift_program_runs() {
     assert!(printed.ends_with(" 0 failed\n"), "swiftcheck said:\n{}", printed);
 }
 
+/// A V command (userspace/cmd/seq.v) runs: V's runtime starts on the libc,
+/// os.args sees the arguments, and numbers and strings print. A disk built
+/// without `v` has no /bin/seq, and the test is skipped.
+fn test_v_command_runs() {
+    const PROGRAM: &str = "/bin/seq.elf.b64";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: V test skipped (make disk without v)", PROGRAM);
+        return;
+    }
+    for (args, expected) in [
+        ("3", "1\n2\n3\n"),
+        ("-s , 10 -3 1", "10,7,4,1\n"),
+        ("-1 0.25 -0.5", "-1.00\n-0.75\n-0.50\n"),
+    ] {
+        let (status, printed) = run_program(PROGRAM, args, 10_000);
+        assert_eq!(status, 0, "seq {} failed: {}", args, printed);
+        assert_eq!(printed, expected, "seq {}", args);
+    }
+    let (status, _) = run_program(PROGRAM, "x", 10_000);
+    assert_eq!(status, 1, "seq x should fail");
+}
+
 pub fn run() {
     // The loader task reaps finished programs; let boot settle first.
     sleep_ms(200);
@@ -789,5 +811,6 @@ pub fn run() {
         &test_programs_can_start_at_main,
         &test_lua_runs_a_script,
         &test_swift_program_runs,
+        &test_v_command_runs,
     ]);
 }

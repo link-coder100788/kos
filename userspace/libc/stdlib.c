@@ -38,6 +38,12 @@ int posix_memalign(void** out, size_t alignment, size_t size) {
     return 0;
 }
 
+void* aligned_alloc(size_t alignment, size_t size) {
+    void* p;
+    if (alignment < sizeof(void*)) alignment = sizeof(void*);
+    return posix_memalign(&p, alignment, size) ? NULL : p;
+}
+
 void arc4random_buf(void* buf, size_t len) {
     random_bytes(buf, len);
 }
@@ -189,9 +195,72 @@ int raise(int sig) {
     return 0;
 }
 
+// "name=value" strings, each its own allocation.
+static char** env;
+static size_t env_len, env_cap;
+
+static size_t env_find(const char* name, size_t n) {
+    for (size_t i = 0; i < env_len; i++)
+        if (!strncmp(env[i], name, n) && env[i][n] == '=') return i;
+    return env_len;
+}
+
+static int env_name_ok(const char* name) {
+    return name && *name && !strchr(name, '=');
+}
+
 char* getenv(const char* name) {
-    (void)name;
-    return NULL;
+    if (!env_name_ok(name)) return NULL;
+    size_t n = strlen(name), i = env_find(name, n);
+    return i < env_len ? env[i] + n + 1 : NULL;
+}
+
+int setenv(const char* name, const char* value, int overwrite) {
+    if (!env_name_ok(name)) {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t n = strlen(name), i = env_find(name, n);
+    if (i < env_len && !overwrite) return 0;
+    size_t vn = strlen(value);
+    char* s = malloc(n + vn + 2);
+    if (!s) goto nomem;
+    memcpy(s, name, n);
+    s[n] = '=';
+    memcpy(s + n + 1, value, vn + 1);
+    if (i < env_len) {
+        free(env[i]);
+        env[i] = s;
+        return 0;
+    }
+    if (env_len == env_cap) {
+        size_t cap = env_cap ? env_cap * 2 : 8;
+        char** bigger = realloc(env, cap * sizeof *env);
+        if (!bigger) {
+            free(s);
+            goto nomem;
+        }
+        env = bigger;
+        env_cap = cap;
+    }
+    env[env_len++] = s;
+    return 0;
+nomem:
+    errno = ENOMEM;
+    return -1;
+}
+
+int unsetenv(const char* name) {
+    if (!env_name_ok(name)) {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t i = env_find(name, strlen(name));
+    if (i < env_len) {
+        free(env[i]);
+        env[i] = env[--env_len];
+    }
+    return 0;
 }
 
 char* realpath(const char* path, char* resolved) {

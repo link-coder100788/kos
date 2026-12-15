@@ -65,7 +65,7 @@ pub extern "C" fn rust_sync_handler(frame: &mut TrapFrame) -> *mut TrapFrame {
         return frame;
     }
     if scheduler::is_user_fault(frame) {
-        log::error!("program fault: {} (ec={:#x}) at pc {:#x}, address {:#x}; killing the program", ec_name(ec), ec, frame.elr, far);
+        log::error!("program fault: {} (ec={:#x}) at pc {:#x} (lr {:#x}), address {:#x}; killing the program", ec_name(ec), ec, frame.elr, frame.regs[30], far);
         crate::stats::inc(&crate::stats::PROGRAMS_KILLED);
         crate::sound::ui_bonk();
         crate::process::set_exit_status(crate::process::STATUS_FAULTED);

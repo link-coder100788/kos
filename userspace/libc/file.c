@@ -109,6 +109,10 @@ int pipe(int fds[2]) {
     return fd_pipe(fds) < 0 ? failed() : 0;
 }
 
+pid_t getpid(void) {
+    return (pid_t)proc_self();
+}
+
 int isatty(int fd) {
     if (fd_isatty(fd)) return 1;
     errno = ENOTTY;

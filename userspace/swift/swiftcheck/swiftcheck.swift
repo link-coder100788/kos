@@ -77,7 +77,7 @@ struct SwiftCheck {
 
         // The program and the time
         let info = ProcessInfo.processInfo
-        check("arguments", info.arguments.first == "program")
+        check("arguments", info.arguments.isEmpty)
         check("processIdentifier", info.processIdentifier > 0)
         check("userName", !info.userName.isEmpty)
         let start = Date()

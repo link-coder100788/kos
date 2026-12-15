@@ -21,6 +21,8 @@ void* realloc(void* ptr, size_t size);
 // memory, and free() needs the address the heap gave, so alignments above
 // 16 are EINVAL. (Embedded Swift allocates through this.)
 int posix_memalign(void** out, size_t alignment, size_t size);
+// C11's: posix_memalign, returning the memory (or NULL).
+void* aligned_alloc(size_t alignment, size_t size);
 // Fills buf with len random bytes from the hardware (random_bytes in
 // sys.h). Can't fail.
 void arc4random_buf(void* buf, size_t len);
@@ -60,8 +62,13 @@ int atoi(const char* s);
 long atol(const char* s);
 double atof(const char* s);
 
-// KOS has no environment variables: always NULL.
+// Environment variables. KOS doesn't pass any to a program, so it starts
+// with none; these are the ones it set itself.
 char* getenv(const char* name);
+// Sets name to value (keeping an existing one if !overwrite). 0, or -1
+// with errno EINVAL (bad name) or ENOMEM.
+int setenv(const char* name, const char* value, int overwrite);
+int unsetenv(const char* name);
 // KOS paths have no links to resolve, so this copies `path` into
 // `resolved` (PATH_MAX bytes), or into fresh memory if that's NULL.
 char* realpath(const char* path, char* resolved);

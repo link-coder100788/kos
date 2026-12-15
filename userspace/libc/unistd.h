@@ -33,6 +33,8 @@ int dup2(int fd, int to);
 // fds[1] writes into the pipe, fds[0] reads from it.
 int pipe(int fds[2]);
 int isatty(int fd);
+// This program's process id (sys.h's proc_self).
+pid_t getpid(void);
 int unlink(const char* path);
 // Removes an empty folder.
 int rmdir(const char* path);

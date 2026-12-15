@@ -531,16 +531,23 @@ $(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
 #             USER_BASE, like games/voxel (Rust's prebuilt core isn't
 #             position-independent). A folder's crate root is main.rs; it
 #             can't have dependencies (a game folder with a Cargo.toml can).
+#   .v        V, with its standard library (os, strings, ...): v makes C,
+#             which is built against the libc, plus userspace/v (what V's C
+#             wants that the libc hasn't got: one-thread pthreads, poll).
+#             No garbage collector (-gc none): memory is freed at exit. A
+#             folder's files are one module, main. Left out without `v` on
+#             the PATH (or V=).
 # One language per command. Another language is three lines: its
 # extensions in CMD_EXTS, a CMD_LANG_.<ext> for each, and its CMD_DEPS_<lang>
 # and CMD_BUILD_<lang> (the recipe, making $@ from $^).
 
-CMD_EXTS     := c s S swift rs
+CMD_EXTS     := c s S swift rs v
 CMD_LANG_.c  := c
 CMD_LANG_.s  := c
 CMD_LANG_.S  := c
 CMD_LANG_.swift := swift
 CMD_LANG_.rs := rust
+CMD_LANG_.v  := v
 
 CMD_DEPS_c   := $(LIBC_SRC) $(LIBC_H)
 CMD_BUILD_c   = $(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^)
@@ -558,6 +565,21 @@ CMD_BUILD_rust = rustc --edition 2024 --target aarch64-unknown-none -C opt-level
 	-L native=$(BUILD) -l static=c -C link-arg=--image-base=0x50000000 -C link-arg=-e_start \
 	-o $@ $(or $(filter %/main.rs,$^),$(filter %.rs,$^))
 
+# -target-libc-headers: V's C includes the libc's headers instead of
+# restating Linux's structs. -os linux picks V's Unix code paths.
+V            ?= $(shell command -v v 2>/dev/null)
+V_FLAGS      := -gc none -os linux -target-libc-headers -d no_segfault_handler -d no_backtrace
+V_RT_SRC     := userspace/v/kos_v.c
+V_RT_H       := $(wildcard userspace/v/include/*.h userspace/v/include/*/*.h)
+CMD_DEPS_v   := $(LIBC_A) $(V_RT_SRC) $(V_RT_H)
+# A folder is given to v as the folder, one file as the file. V's C is
+# full of unused things, so no warnings.
+define CMD_BUILD_v
+$(V) $(V_FLAGS) -o $@.c $(if $(word 2,$(filter %.v,$^)),$(dir $(firstword $(filter %.v,$^))),$(filter %.v,$^))
+$(USER_CC) -ffreestanding -g -O2 -w -include userspace/v/include/kos_v.h -I userspace/v/include -I userspace/libc \
+	-o $@ $@.c $(V_RT_SRC) $(LIBC_A)
+endef
+
 # A command's sources (its file, or its folder's files), and its language.
 CMD_SRCS_OF   = $(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/$(1).$(e) userspace/cmd/$(1)/*.$(e)))
 CMD_LANG_OF   = $(sort $(foreach f,$(call CMD_SRCS_OF,$(1)),$(CMD_LANG_$(suffix $(f)))))
@@ -571,6 +593,9 @@ $(foreach n,$(CMD_NAMES),$(if $(word 2,$(call CMD_LANG_OF,$(n))),\
 CMD_SWIFT    := $(foreach n,$(CMD_NAMES),$(if $(filter swift,$(call CMD_LANG_OF,$(n))),$(n)))
 ifeq ($(SWIFT_TOOLCHAIN),)
 CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter swift,$(call CMD_LANG_OF,$(n))),,$(n)))
+endif
+ifeq ($(V),)
+CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter v,$(call CMD_LANG_OF,$(n))),,$(n)))
 endif
 
 CMD_PROGS    := $(patsubst %,$(CMD_OUT)/%.elf,$(CMD_NAMES))
