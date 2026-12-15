@@ -1,5 +1,4 @@
-// sha256: prints the SHA-256 hash of each file, or of stdin if none is
-// given.
+// sha256: prints the SHA-256 hash of each file, or of stdin if none is given.
 #include "../libc/sys.h"
 #include "../libc/stdio.h"
 #include "../libc/crypto.h"

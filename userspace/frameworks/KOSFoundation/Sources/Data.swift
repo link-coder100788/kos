@@ -23,8 +23,6 @@ public struct Data: Hashable, CustomStringConvertible {
 
     /// The bytes, for passing to a C function, for the time `body` runs.
     public func withUnsafeBytes<R, E: Error>(_ body: (UnsafeRawBufferPointer) throws(E) -> R) throws(E) -> R {
-        // Array's version rethrows an untyped error, which Embedded Swift
-        // can't carry, so the error travels out in a Result.
         let result = inner.withUnsafeBytes { buf in Result { () throws(E) -> R in try body(buf) } }
         return try result.get()
     }
