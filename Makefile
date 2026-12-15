@@ -567,6 +567,8 @@ CMD_NAMES    := $(sort $(basename $(notdir $(wildcard $(foreach e,$(CMD_EXTS),us
 CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(call CMD_SRCS_OF,$(n)),$(n)))
 $(foreach n,$(CMD_NAMES),$(if $(word 2,$(call CMD_LANG_OF,$(n))),\
 	$(error userspace/cmd: $(n) mixes languages ($(call CMD_LANG_OF,$(n))): one language per command)))
+# The Swift ones, for make swift-lsp (built or not).
+CMD_SWIFT    := $(foreach n,$(CMD_NAMES),$(if $(filter swift,$(call CMD_LANG_OF,$(n))),$(n)))
 ifeq ($(SWIFT_TOOLCHAIN),)
 CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter swift,$(call CMD_LANG_OF,$(n))),,$(n)))
 endif
@@ -595,7 +597,8 @@ user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64)
 # ---- Swift editor support ------------------------------------------------
 # make swift-lsp writes compile_commands.json, which sourcekit-lsp (Zed,
 # VS Code...) reads to know how each Swift file is built: one entry per
-# file of each framework and each program in userspace/swift, with every
+# file of each framework, each program in userspace/swift and each Swift
+# command in userspace/cmd, with every
 # file of its module listed so completion sees the whole module. Run it
 # again after adding or removing a Swift file.
 #
@@ -628,6 +631,7 @@ swift-lsp: $(SWIFT_LSP_DEPS)
 	@{ sep=; printf '['; \
 	$(foreach d,$(wildcard userspace/frameworks/*/Sources),$(call LSP_ENTRIES,$(notdir $(patsubst %/Sources,%,$(d))),$(wildcard $(d)/*.swift))) \
 	$(foreach d,$(SWIFT_DIRS),$(call LSP_ENTRIES,$(notdir $(d)),$(wildcard $(d)/*.swift))) \
+	$(foreach n,$(CMD_SWIFT),$(call LSP_ENTRIES,$(n),$(call CMD_SRCS_OF,$(n)))) \
 	printf '\n]\n'; } > compile_commands.json
 	@echo "wrote compile_commands.json"
 
