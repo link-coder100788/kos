@@ -16,7 +16,7 @@ public struct ProcessInfo: Sendable {
     public var arguments: [String] {
         var argv = [UnsafeMutablePointer<CChar>?](repeating: nil, count: 64)
         let n = Int(get_argv(&argv, Int32(argv.count)))
-        var result = ["program"]
+        var result = [String]()
         for i in 0..<n {
             if let arg = argv[i] { result.append(String(cString: arg)) }
         }
