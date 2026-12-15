@@ -47,7 +47,7 @@ fn libc_dir() -> PathBuf {
     dir.canonicalize().unwrap_or(dir)
 }
 
-/// The library's .c and .S files: the folder's own and one level of
+/// The library's .c and .s files: the folder's own and one level of
 /// subfolders, except crt/crti.c and crt/crtn.c (empty start files only tcc
 /// links). crt/crt1.c is in: its weak _start calls main() for a program
 /// with no _start of its own.
@@ -60,7 +60,7 @@ fn libc_sources(dir: &Path) -> Vec<PathBuf> {
     for d in dirs {
         let Ok(entries) = fs::read_dir(&d) else { continue };
         sources.extend(entries.flatten().map(|e| e.path()).filter(|p| {
-            p.extension().is_some_and(|x| x == "c" || x == "S") && !p.ends_with("crt/crti.c") && !p.ends_with("crt/crtn.c")
+            p.extension().is_some_and(|x| x == "c" || x == "s") && !p.ends_with("crt/crti.c") && !p.ends_with("crt/crtn.c")
         }));
     }
     sources.sort();

@@ -2,9 +2,8 @@
 // `svc #nr`. The syscall number is part of the svc instruction itself (the
 // kernel reads it from ESR), so there's one svc per number, picked by
 // comparing. tcc's assembler can't write svc, so each is spelled as its
-// encoding: 0xd4000001 with the number in bits 5..20.
-
-#define SVC(n) .int 0xd4000001 + ((n) << 5)
+// encoding: 0xd4000001 with the number in bits 5..20. (A plain .s, so no
+// C preprocessor: the encoding is written out at each one.)
 
 .text
 .global kos_syscall
@@ -50,41 +49,41 @@ kos_syscall:
     beq 18f
     movn x0, #0      // x0 = -1: no such syscall
     ret
-0:  SVC(0)
+0:  .int 0xd4000001 + (0 << 5)
     ret
-1:  SVC(1)
+1:  .int 0xd4000001 + (1 << 5)
     ret
-2:  SVC(2)
+2:  .int 0xd4000001 + (2 << 5)
     ret
-3:  SVC(3)
+3:  .int 0xd4000001 + (3 << 5)
     ret
-4:  SVC(4)
+4:  .int 0xd4000001 + (4 << 5)
     ret
-5:  SVC(5)
+5:  .int 0xd4000001 + (5 << 5)
     ret
-6:  SVC(6)
+6:  .int 0xd4000001 + (6 << 5)
     ret
-7:  SVC(7)
+7:  .int 0xd4000001 + (7 << 5)
     ret
-8:  SVC(8)
+8:  .int 0xd4000001 + (8 << 5)
     ret
-9:  SVC(9)
+9:  .int 0xd4000001 + (9 << 5)
     ret
-10:  SVC(10)
+10:  .int 0xd4000001 + (10 << 5)
     ret
-11:  SVC(11)
+11:  .int 0xd4000001 + (11 << 5)
     ret
-12:  SVC(12)
+12:  .int 0xd4000001 + (12 << 5)
     ret
-13:  SVC(13)
+13:  .int 0xd4000001 + (13 << 5)
     ret
-14:  SVC(14)
+14:  .int 0xd4000001 + (14 << 5)
     ret
-15:  SVC(15)
+15:  .int 0xd4000001 + (15 << 5)
     ret
-16:  SVC(16)
+16:  .int 0xd4000001 + (16 << 5)
     ret
-17:  SVC(17)
+17:  .int 0xd4000001 + (17 << 5)
     ret
-18:  SVC(18)
+18:  .int 0xd4000001 + (18 << 5)
     ret

@@ -1,6 +1,6 @@
 // Checks the libc's way into the kernel: one call through kos_syscall for
 // each syscall group (except reading a line, windows and dump, which need a
-// person or print a lot), and fp.S's one-instruction maths. Prints a PASS
+// person or print a lot), and fp.s's one-instruction maths. Prints a PASS
 // or FAIL line for each, then how many failed.
 #include "../libc/sys.h"
 #include "../libc/syscall.h"
@@ -78,7 +78,7 @@ void _start(void) {
     // A syscall number kos_syscall doesn't have.
     check("unknown syscall gives -1", (long)KOS_SVC(99, 0, 0, 0, 0, 0, 0) == -1);
 
-    // fp.S, and the INFINITY / NAN / sign bit replacements in stdio and stdlib.
+    // fp.s, and the INFINITY / NAN / sign bit replacements in stdio and stdlib.
     check("sqrt", sqrt(2.0) > 1.41421 && sqrt(2.0) < 1.41422);
     check("floor, ceil", floor(-2.5) == -3.0 && ceil(-2.5) == -2.0);
     check("round, trunc", round(2.5) == 3.0 && round(-2.5) == -3.0 && trunc(-2.7) == -2.0);

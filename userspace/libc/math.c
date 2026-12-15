@@ -219,7 +219,7 @@ double tan(double x) {
     return sin(x) / cos(x);
 }
 
-// sqrt, floor, ceil, round and trunc are one instruction each: see fp.S.
+// sqrt, floor, ceil, round and trunc are one instruction each: see fp.s.
 
 double fabs(double x) {
     bits_t b = { x };

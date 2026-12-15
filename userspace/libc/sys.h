@@ -4,7 +4,7 @@
 // The KOS C library. clang builds it into the programs in userspace/ and
 // build/libc.a; tcc builds it for the programs it compiles, on KOS and in
 // `make tcc-progs`. So its syscalls all go through kos_syscall (syscall.h,
-// syscall.S): tcc can't compile inline asm that does `svc`.
+// syscall.s): tcc can't compile inline asm that does `svc`.
 //
 // A program starts at `int main(int argc, char** argv)` (crt1.c's _start
 // calls it, then exit() with what it returns; argv[0] is "program", since

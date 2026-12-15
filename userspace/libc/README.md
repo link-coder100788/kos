@@ -85,14 +85,14 @@ The headers say each of these where it applies. They're collected here so portin
 | File | What |
 |---|---|
 | `sys.c` | `sys.h`: the syscall wrappers, `exit`/`atexit`, arguments |
-| `syscall.S` | `kos_syscall`: the `svc` instruction (tcc can't do inline asm) |
+| `syscall.s` | `kos_syscall`: the `svc` instruction (tcc can't do inline asm) |
 | `stdio.c` | The `printf` formatter and its front ends |
 | `file.c` | File descriptors, `FILE` streams, `sys/stat.h`, `dirent.h`, `assert` |
 | `stdlib.c` | `malloc` and friends, number parsing, `qsort`, `rand`, the environment, `locale.h` and `signal.h` |
 | `string.c` | `string.h` |
-| `math.c`, `fp.S` | `math.h`. `fp.S` has `sqrt` and rounding as single instructions |
+| `math.c`, `fp.s` | `math.h`. `fp.s` has `sqrt` and rounding as single instructions |
 | `time.c` | `time.h` and `gettimeofday` |
-| `setjmp.S` | `setjmp`, `longjmp` |
+| `setjmp.s` | `setjmp`, `longjmp` |
 | `net.c`, `crypto.c` | `net.h`, `crypto.h` (Curve25519 and base64 are done here; the rest by the kernel) |
 | `canvas.c`, `font8x8.c` | `canvas.h` and its 8x8 font |
 | `render3d.c` | `render3d.h` |

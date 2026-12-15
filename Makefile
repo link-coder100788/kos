@@ -257,10 +257,10 @@ USER_CC     := clang -target aarch64-none-elf -fuse-ld=lld -nostdlib \
 # -g for lldb (`kos prog`): build/user keeps the debug info, the copies on
 # the disk are stripped of it.
 USER_CFLAGS := -ffreestanding -Wall -g -I userspace/libc
-# The C library: every .c, .S and .h in userspace/libc and its subfolders,
+# The C library: every .c, .s and .h in userspace/libc and its subfolders,
 # except crti/crtn (empty start files only /bin/tcc links). crt1.c is in:
 # its weak _start calls main() for a program that has no _start of its own.
-LIBC_SRC    := $(filter-out userspace/libc/crt/crti.c userspace/libc/crt/crtn.c,$(wildcard userspace/libc/*.c userspace/libc/*/*.c userspace/libc/*.S))
+LIBC_SRC    := $(filter-out userspace/libc/crt/crti.c userspace/libc/crt/crtn.c,$(wildcard userspace/libc/*.c userspace/libc/*/*.c userspace/libc/*.s))
 LIBC_H      := $(wildcard userspace/libc/*.h userspace/libc/*/*.h)
 USER_OUT    := $(BUILD)/user
 # Every .c / .s file in userspace/prog is a program. C programs link the libc.
@@ -272,7 +272,7 @@ USER_B64    := $(patsubst $(USER_OUT)/%,$(USER_OUT)/disk/programs/%.b64,$(USER_P
 CMD_OUT     := $(USER_OUT)/cmd
 
 $(USER_OUT)/%.elf: userspace/prog/%.c $(LIBC_SRC) $(LIBC_H) | $(USER_OUT)
-	$(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.S,$^)
+	$(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s,$^)
 
 $(USER_OUT)/%.elf: userspace/prog/%.s | $(USER_OUT)
 	$(USER_CC) -o $@ $<
@@ -305,7 +305,7 @@ $(LIBC_OUT)/%.o: userspace/libc/%.c $(LIBC_H)
 	@mkdir -p $(@D)
 	$(LIBC_CC) $(USER_CFLAGS) -c $< -o $@
 
-$(LIBC_OUT)/%.o: userspace/libc/%.S
+$(LIBC_OUT)/%.o: userspace/libc/%.s
 	@mkdir -p $(@D)
 	$(LIBC_CC) -c $< -o $@
 
@@ -356,7 +356,7 @@ TCC_X     := $(TCC_DIR)/arm64-tcc
 TCC_OUT   := $(BUILD)/tcc-libs
 # KOS's headers, then tcc's (stdarg.h, stddef.h...), none of this computer's.
 TCC_INC   := -nostdinc -I userspace/libc -I $(TCC_DIR)/include
-TCC_LIBC_SRC := $(filter-out userspace/libc/crt/%,$(wildcard userspace/libc/*.c userspace/libc/*/*.c userspace/libc/*.S))
+TCC_LIBC_SRC := $(filter-out userspace/libc/crt/%,$(wildcard userspace/libc/*.c userspace/libc/*/*.c userspace/libc/*.s))
 TCC_LIBC_H   := $(wildcard userspace/libc/*.h userspace/libc/*/*.h)
 TCC_LIBC_OBJS := $(patsubst userspace/libc/%,$(TCC_OUT)/obj/%.o,$(basename $(TCC_LIBC_SRC)))
 TCC_CRT    := $(TCC_OUT)/crt1.o $(TCC_OUT)/crti.o $(TCC_OUT)/crtn.o
@@ -379,7 +379,7 @@ $(TCC_OUT)/obj/%.o: userspace/libc/%.c $(TCC_LIBC_H) $(TCC_X)
 	@mkdir -p $(@D)
 	$(TCC_X) $(TCC_INC) -Wall -c $< -o $@
 
-$(TCC_OUT)/obj/%.o: userspace/libc/%.S $(TCC_X)
+$(TCC_OUT)/obj/%.o: userspace/libc/%.s $(TCC_X)
 	@mkdir -p $(@D)
 	$(TCC_X) -c $< -o $@
 
@@ -615,7 +615,7 @@ CMD_PROGS   += $(CMD_OUT)/lua.elf
 CMD_B64     += $(CMD_OUT)/disk/bin/lua.elf.b64
 
 $(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(LIBC_SRC) $(LIBC_H) | $(CMD_OUT)
-	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(filter %.c %.S,$(LIBC_SRC))
+	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(filter %.c %.s,$(LIBC_SRC))
 
 user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64)
 
