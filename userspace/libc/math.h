@@ -9,6 +9,9 @@
 #define M_PI 3.14159265358979323846
 #define M_E  2.71828182845904523536
 
+// Domain errors give NaN and overflows infinity; errno isn't set. NaN in
+// gives NaN out (except where noted).
+
 // e^x.
 double exp(double x);
 
@@ -57,10 +60,12 @@ double modf(double x, double* whole);
 // ldexp, in double precision.
 long double ldexpl(long double x, int e);
 
-// The remainder of x / y, with x's sign.
+// The remainder of x / y, with x's sign. NaN if y is 0 or x is infinite.
 double fmod(double x, double y);
 
+// |x|.
 double fabs(double x);
+// The smaller / bigger of a and b; if one is NaN, the other.
 double fmin(double a, double b);
 double fmax(double a, double b);
 
@@ -83,6 +88,8 @@ double fmax(double a, double b);
 #define HUGE_VAL ((double)INFINITY)
 #define HUGE_VALF ((float)INFINITY)
 #define HUGE_VALL ((long double)INFINITY)
+// Whether x is NaN / infinite / neither, and whether its sign bit is set
+// (true for -0.0 too).
 static inline int isnan(double x) { return x != x; }
 static inline int isinf(double x) { return x == INFINITY || x == -INFINITY; }
 static inline int isfinite(double x) { return !isnan(x) && !isinf(x); }

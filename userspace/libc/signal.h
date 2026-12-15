@@ -39,9 +39,14 @@ typedef void (*sighandler_t)(int);
 #define NSIG 32
 
 // Sets what signal `sig` does: a function to call, SIG_DFL or SIG_IGN.
-// Returns what it did before, or SIG_ERR (SIGKILL and SIGSTOP can't change).
+// Returns what it did before, or SIG_ERR with errno EINVAL (a bad number,
+// or SIGKILL and SIGSTOP, which can't change).
 sighandler_t signal(int sig, sighandler_t handler);
-// Sends `sig` to this program. 0, or -1 for a bad signal number.
+// Sends `sig` to this program, now: its handler runs before raise
+// returns (and goes back to SIG_DFL first, as with Unix's signal()); an
+// ignored signal does nothing; a default one ends the program with status
+// 128 + sig (SIGCHLD, SIGWINCH and SIGCONT are ignored by default). 0, or
+// -1 with errno EINVAL for a bad signal number.
 int raise(int sig);
 
 #endif //C_SIGNAL_H

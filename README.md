@@ -326,7 +326,7 @@ void _start(void) {
 }
 ```
 
-Programs are freestanding and use KOS's own C library in `userspace/libc` (on the include path, so `#include "stdio.h"` works). clang builds it into the programs here, and `tcc` builds the same library for the programs it compiles on KOS. A program starts at `int main(int argc, char** argv)`, as anywhere else, or at its own `void _start(void)`, which must call `exit(status)` (0 for success; returning from `_start` is `exit(0)`); `crt1.c`'s `_start`, which calls `main`, is only used when a program has none of its own. Each header documents its part:
+Programs are freestanding and use KOS's own C library in `userspace/libc` (on the include path, so `#include "stdio.h"` works). clang builds it into the programs here, and `tcc` builds the same library for the programs it compiles on KOS. A program starts at `int main(int argc, char** argv)`, as anywhere else, or at its own `void _start(void)`, which must call `exit(status)` (0 for success; returning from `_start` is `exit(0)`); `crt1.c`'s `_start`, which calls `main`, is only used when a program has none of its own. Each header documents its part, and [`userspace/libc/README.md`](userspace/libc/README.md) is the index, with how KOS differs from standard C and POSIX:
 
 | Header | What's in it |
 |---|---|

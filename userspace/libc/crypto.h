@@ -11,11 +11,14 @@
 #define SHA256_LEN 32
 #define SHA512_LEN 64
 
+// The SHA-256 / SHA-512 hash of len bytes of data, into out. Returns 0,
+// or -1 (a bad buffer).
 long sha256(const void* data, size_t len, uint8_t out[SHA256_LEN]);
 long sha512(const void* data, size_t len, uint8_t out[SHA512_LEN]);
 
 // A message authentication code: proves data came from someone with key.
 // Check one with crypto_equal, not memcmp.
+// HMAC-SHA256 of data with key (any length), into out. Returns 0, or -1.
 long hmac_sha256(const void* key, size_t key_len, const void* data, size_t len, uint8_t out[SHA256_LEN]);
 
 // Whether a and b hold the same len bytes, taking the same time whichever
@@ -57,7 +60,8 @@ long aes_gcm_open(const aead_t* a);
 // string's length, or -1 (if it doesn't fit in max bytes, say; 128 is plenty).
 long argon2id_hash(const char* password, size_t len, char* out, size_t max);
 
-// Whether password (len bytes) is the one phc was made from.
+// Whether password (len bytes) is the one phc was made from: 1 or 0 (0
+// too if phc isn't an Argon2id string).
 int argon2id_verify(const char* password, size_t len, const char* phc);
 
 // ---- Curve25519 ---------------------------------------------------------------
@@ -72,7 +76,7 @@ void x25519(uint8_t q[32], const uint8_t n[32], const uint8_t* p);
 void ed25519_public_key(uint8_t pk[32], const uint8_t seed[32]);
 // Writes seed's 64-byte signature of msg. Returns 0, or -1 (out of memory).
 long ed25519_sign(uint8_t sig[64], const uint8_t seed[32], const void* msg, size_t len);
-// Whether sig is public key pk's signature of msg.
+// Whether sig is public key pk's signature of msg: 1 or 0.
 int ed25519_verify(const uint8_t pk[32], const void* msg, size_t len, const uint8_t sig[64]);
 
 // ---- base64 -------------------------------------------------------------------

@@ -31,7 +31,11 @@ typedef struct {
     size_t body_len;
 } http_request_t;
 
+// Makes the request (http:// or https:// URL) and waits for the whole
+// response. Returns it (http_free it when done), or NULL if there was no
+// response at all; an error status like 404 is still a response.
 http_response_t* http_request(const http_request_t* request);
+// http_request with method GET and no headers or body.
 http_response_t* http_get(const char* url);
 // A POST with a body of the given Content-Type (e.g. "application/json").
 http_response_t* http_post(const char* url, const char* content_type, const void* body, size_t len);
@@ -40,6 +44,7 @@ http_response_t* http_post(const char* url, const char* content_type, const void
 // terminated. Returns 1, or 0 if the response doesn't have it.
 int http_header(const http_response_t* response, const char* name, char* buf, size_t max);
 
+// Frees a response and everything in it. http_free(NULL) does nothing.
 void http_free(http_response_t* response);
 
 // ---- other things ------------------------------------------------------------------
@@ -58,9 +63,10 @@ long net_address(char* buf, size_t max);
 // Connects to host:port. Returns the connection, or -1.
 long tcp_connect(const char* host, int port);
 
-// Sends len bytes. Returns len, or -1.
+// Sends len bytes. Returns len, or -1 (the connection was closed or
+// reset, say).
 long tcp_send(long conn, const void* data, size_t len);
-// Sends a NUL-terminated string.
+// Sends a NUL-terminated string (without the NUL). As tcp_send.
 long tcp_send_str(long conn, const char* s);
 
 // Waits for data and reads up to max bytes. Returns how many, 0 once the
@@ -77,6 +83,8 @@ long tcp_try_recv(long conn, void* buf, size_t max);
 // connection closed first. Lines longer than max - 1 are cut short.
 long tcp_recv_line(long conn, char* buf, size_t max);
 
+// Closes the connection (the other side then reads its end), and frees
+// its number.
 void tcp_close(long conn);
 
 // ---- TCP listening --------------------------------------------------------------
@@ -122,7 +130,7 @@ long udp_open(int port);
 
 // Sends len bytes as one datagram to host:port. Returns 0, or -1.
 long udp_send(long sock, const char* host, int port, const void* data, size_t len);
-// Sends a NUL-terminated string.
+// Sends a NUL-terminated string (without the NUL) as one datagram.
 long udp_send_str(long sock, const char* host, int port, const char* s);
 
 // Waits for a datagram and reads it into buf, cut short at max bytes.
@@ -134,6 +142,7 @@ long udp_recv(long sock, void* buf, size_t max, udp_from_t* from);
 #define UDP_NOTHING_YET (-2)
 long udp_try_recv(long sock, void* buf, size_t max, udp_from_t* from);
 
+// Closes the socket, freeing its port; datagrams waiting are dropped.
 void udp_close(long sock);
 
 #endif //C_NET_H

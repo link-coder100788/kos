@@ -11,13 +11,15 @@
 typedef long time_t;
 #endif
 
-// Processor time used, in CLOCKS_PER_SEC ticks: KOS gives the time since
-// the program started instead, near enough for a program that keeps busy.
+// Processor time used, in CLOCKS_PER_SEC ticks: KOS gives the time that
+// has passed since the program first called clock() (so the first call
+// returns 0), to the millisecond. Near enough for timing a program that
+// keeps busy; the difference of two calls is what matters anyway.
 typedef long clock_t;
 #define CLOCKS_PER_SEC 1000000L
 clock_t clock(void);
 
-// t1 - t0, in seconds.
+// t1 - t0, in seconds, as a double.
 double difftime(time_t t1, time_t t0);
 
 struct tm {
@@ -36,7 +38,9 @@ struct tm {
 // or -1 if there's no clock.
 time_t time(time_t* t);
 
-// Splits t into a date and time: in UTC, or in the local time zone.
+// Splits t into a date and time: in UTC, or in the local time zone (a
+// fixed offset from UTC, sys.h's utc_offset(): the clock.utc_offset setting). Fills
+// and returns *out.
 struct tm* gmtime_r(const time_t* t, struct tm* out);
 struct tm* localtime_r(const time_t* t, struct tm* out);
 // The same, into a static struct shared between calls.
@@ -44,13 +48,19 @@ struct tm* gmtime(const time_t* t);
 struct tm* localtime(const time_t* t);
 
 // The other way: a UTC date / a local date back to seconds since 1970.
-// Out-of-range fields (a 32nd of January) roll over.
+// Out-of-range fields (a 32nd of January) roll over. tm_wday, tm_yday
+// and tm_isdst are ignored, and *tm isn't changed (unlike standard C's
+// mktime, which normalizes it).
 time_t timegm(const struct tm* tm);
 time_t mktime(const struct tm* tm);
 
 // Formats tm into buf (size bytes, NUL-terminated). Returns the length,
-// or 0 if it didn't fit. Conversions: %Y %y %m %d %e %H %I %M %S %p %a %A
-// %b %B %j %F (%Y-%m-%d) %T (%H:%M:%S) %R (%H:%M) %n %t %%.
+// or 0 (and buf "") if it didn't fit. Conversions, in English:
+//   %Y 2026   %y 26     %m 01-12  %d 01-31  %e  1-31 (space-padded)
+//   %H 00-23  %I 01-12  %M 00-59  %S 00-59  %p AM/PM
+//   %a Mon    %A Monday %b Jan    %B January  %j 001-366 (day of the year)
+//   %F %Y-%m-%d  %T %H:%M:%S  %R %H:%M  %n newline  %t tab  %% %
+// Any other conversion is copied as it is.
 size_t strftime(char* buf, size_t size, const char* format, const struct tm* tm);
 
 #endif //C_TIME_H

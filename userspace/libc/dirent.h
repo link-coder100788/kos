@@ -19,10 +19,18 @@ struct dirent {
 
 typedef struct DIR DIR;
 
+// d_ino is the entry's place in the listing (1, 2, ...), not a real
+// inode number; d_type is DT_DIR or DT_REG.
+
+// Opens a folder for reading. NULL with errno (ENOENT, ENOTDIR, EACCES,
+// ENOMEM) if it can't.
 DIR* opendir(const char* path);
 // The next entry (overwritten by the next call), or NULL after the last.
+// The order is the folder's own, not sorted.
 struct dirent* readdir(DIR* dir);
+// Back to the first entry (of the same listing: not read again).
 void rewinddir(DIR* dir);
+// Frees dir. Returns 0.
 int closedir(DIR* dir);
 
 #endif //C_DIRENT_H

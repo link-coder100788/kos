@@ -1,0 +1,100 @@
+# The KOS C library
+
+The C library for KOS programs: standard C and enough of POSIX to port software unchanged (Lua builds against it as it is), plus KOS's own APIs for windows, graphics, the network, sound and cryptography. One library serves both compilers: clang builds it into the programs in `userspace/` (and into `build/libc.a`), and `/bin/tcc` builds the same sources for the programs it compiles on KOS.
+
+The headers are the reference: every function is documented where it's declared, including where KOS differs from the standard. This page is the index.
+
+## Using it
+
+| From | How |
+|---|---|
+| This repo | A `.c` file in `userspace/prog/` (the Programs window), `userspace/cmd/` (`/bin`) or a folder in `games/` is built against it by `make disk`. |
+| Anywhere on your computer | `cargo run --release -p kos-cc -- game.c` (see the main README), or link `build/libc.a` (`make libc`) with `-I userspace/libc`. |
+| Inside KOS | `tcc -o prog.elf prog.c`, then `run prog.elf`. |
+
+`userspace/libc` is on the include path, so headers are `#include "stdio.h"` or `#include <stdio.h>`. clang's own `<stddef.h>`, `<stdarg.h>`, `<stdbool.h>`, `<float.h>` and `<stdatomic.h>` work alongside it.
+
+A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, and `exit()`s with what it returns), or at a `void _start(void)` of its own, which must call `exit()`. KOS doesn't pass a program its own name, so `argv[0]` is `"program"`. Arguments are split at spaces, without quoting.
+
+## The headers
+
+### Standard C
+
+| Header | What's in it |
+|---|---|
+| `stdio.h` | `printf` and family (`snprintf`, `asprintf`, `dprintf`...), and `FILE` streams: `fopen`, `fread`, `fgets`, `fprintf`, `fseek`... |
+| `stdlib.h` | `malloc`/`calloc`/`realloc`/`free`, `strtol`/`strtod`/`atoi`, `qsort`/`bsearch`, `rand`, `getenv`/`setenv`, `exit`/`atexit`/`abort` |
+| `string.h`, `strings.h` | String and memory functions: `memcpy`, `strlen`, `strcmp`, `strstr`, `strtok_r`, `strdup`, `strerror`... |
+| `ctype.h` | `isdigit`, `isalpha`, `toupper`..., for ASCII |
+| `math.h` | `sin cos tan asin acos atan atan2 exp exp2 log log2 log10 pow sqrt hypot floor ceil round trunc fmod`..., written from scratch (`math.c` explains each) |
+| `time.h`, `sys/time.h` | `time`, `localtime`, `gmtime`, `mktime`, `timegm`, `strftime`, `clock`, `gettimeofday` |
+| `setjmp.h` | `setjmp`, `longjmp` |
+| `signal.h` | `signal`, `raise` (only `raise` sends signals so far) |
+| `assert.h`, `errno.h`, `limits.h`, `stdint.h`, `inttypes.h`, `locale.h` | The usual definitions; one locale, `"C"` |
+
+### POSIX
+
+| Header | What's in it |
+|---|---|
+| `unistd.h` | `read`, `write`, `lseek`, `close`, `dup`, `dup2`, `pipe`, `isatty`, `unlink`, `rmdir`, `access`, `getcwd`, `chdir`, `getpid` |
+| `fcntl.h` | `open`, `creat`, `fcntl` |
+| `sys/stat.h` | `stat`, `lstat`, `fstat`, `mkdir`, `chmod`, `umask` |
+| `dirent.h` | `opendir`, `readdir`, `rewinddir`, `closedir` |
+| `sys/types.h` | `ssize_t`, `off_t`, `pid_t`, `uid_t`... |
+
+### KOS
+
+| Header | What's in it |
+|---|---|
+| `sys.h` | The kernel's side: console I/O, memory, whole-file helpers (`fs_read_all`, `fs_write`...), file descriptors (`fd_*`), arguments, starting and waiting for programs (`spawn`, `spawn_io`, `proc_wait`), users, the clock, sound (`beep`, `play`), random numbers, simple windows, `uname`, and `last_error()` |
+| `net.h` | HTTP and HTTPS requests, `ping`, TCP connections (out and listening) and UDP sockets |
+| `crypto.h` | SHA-256/512, HMAC-SHA256, AES-256-GCM, Argon2id passwords, X25519, Ed25519 and base64 |
+| `canvas.h` | Windows you draw pixels into, with mouse and keyboard events |
+| `render3d.h` | A software 3D renderer for canvases: camera, shapes, terrain, lighting, fog |
+| `gl.h` | OpenGL 1.x on the Mac's GPU, with GLSL and HLSL shaders (needs KOS's own QEMU) |
+| `syscall.h` | `kos_syscall`, the one way into the kernel, for syscalls nothing else wraps |
+| `print/print.h` | Old name for `stdio.h`, kept for older programs |
+
+## Errors
+
+There are two conventions, depending on the layer:
+
+- **Standard and POSIX functions** return `-1` (or `NULL`, or `EOF`) and set `errno` to one of Linux's values, which `strerror()` and `perror()` put into words.
+- **KOS's own functions** (`sys.h`, `net.h`, `crypto.h`) return `-1` or `NULL` and leave `errno` alone. `last_error()` returns the kernel's reason as text ("no such file", "permission denied"...), and it stays the same until another call fails.
+
+`gl.h` follows OpenGL: calls set an error for `glGetError()`, and `kgl_error()` has the messages from the `kgl_*` calls and shader compilers.
+
+## How KOS differs
+
+The headers say each of these where it applies. They're collected here so porting is easier to plan.
+
+- **Files are copies in memory.** Opening a file reads all of it; reads, writes and seeks work on the copy, and it's written back when its last descriptor is closed or the program ends. So a write error such as a full disk shows up at `close()` / `fclose()`.
+- **Streams aren't buffered.** Every `fwrite`, `fputc` and `fprintf` goes straight to the descriptor, so there's nothing to flush, and `printf` and `fprintf(stdout, ...)` mix freely. `setvbuf` and `fflush` are no-ops.
+- **Permissions are simpler.** A file has an owner, who may always read and write it, plus two flags saying whether others may read and write it. There are no groups, execute bits, links or file times. `st_mode` is built from those flags, and the `st_*time` fields are 0.
+- **No environment comes in.** A program starts with no environment variables. `setenv` and `getenv` work within the program.
+- **One thread.** There are no pthreads yet (V's runtime gets single-thread stand-ins from `userspace/v/`). There's no thread-local storage, so `TPIDR_EL0` is 0.
+- **Processes start with `spawn`, not `fork`/`exec`.** `system()` fails with `ENOSYS`, since no shell can run a command line without a window yet. Use `spawn` or `run_program` in `sys.h`.
+- **Signals are only raised by the program itself.** Ctrl+C and `kill` end a program outright.
+- **The console only gives input to programs started with `run`.** For any other program, reading stdin from the console gets end-of-file at once. Ctrl+D on an empty line is end-of-file.
+- **Numbers:** `strtol` and friends don't detect overflow (no `ERANGE`). `strtod` has no hex floats. `printf` has no `%n` or `L`. The maths functions don't set `errno`.
+- **Only `"C"`:** there are no other locales, and wide characters aren't supported (`wchar.h` doesn't exist).
+- **Not here yet:** `mmap`, `poll`/`select`, `termios`, BSD sockets (use `net.h`), `fork`, `execve`, `waitpid` and `wchar.h`.
+
+## The sources
+
+| File | What |
+|---|---|
+| `sys.c` | `sys.h`: the syscall wrappers, `exit`/`atexit`, arguments |
+| `syscall.S` | `kos_syscall`: the `svc` instruction (tcc can't do inline asm) |
+| `stdio.c` | The `printf` formatter and its front ends |
+| `file.c` | File descriptors, `FILE` streams, `sys/stat.h`, `dirent.h`, `assert` |
+| `stdlib.c` | `malloc` and friends, number parsing, `qsort`, `rand`, the environment, `locale.h` and `signal.h` |
+| `string.c` | `string.h` |
+| `math.c`, `fp.S` | `math.h`. `fp.S` has `sqrt` and rounding as single instructions |
+| `time.c` | `time.h` and `gettimeofday` |
+| `setjmp.S` | `setjmp`, `longjmp` |
+| `net.c`, `crypto.c` | `net.h`, `crypto.h` (Curve25519 and base64 are done here; the rest by the kernel) |
+| `canvas.c`, `font8x8.c` | `canvas.h` and its 8x8 font |
+| `render3d.c` | `render3d.h` |
+| `gl.c` | `gl.h`: OpenGL's state, kept in the program, sent to the kos-gl device as a command buffer |
+| `crt/` | `crt1.c` (`_start` → `main`); `crti.c` and `crtn.c` are empty start files for tcc |

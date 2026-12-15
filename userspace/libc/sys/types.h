@@ -10,16 +10,16 @@
 typedef long time_t;
 #endif
 
-typedef long ssize_t;
-typedef long off_t;
-typedef unsigned int mode_t;
-typedef unsigned long dev_t;
-typedef unsigned long ino_t;
+typedef long ssize_t;         // a size, or -1 for an error
+typedef long off_t;           // a position in a file
+typedef unsigned int mode_t;  // a file's kind and permission bits (sys/stat.h)
+typedef unsigned long dev_t;  // a device (always 0 on KOS)
+typedef unsigned long ino_t;  // a file's number (not kept by KOS)
 typedef unsigned long nlink_t;
 typedef long blksize_t;
 typedef long blkcnt_t;
-typedef int pid_t;
-typedef unsigned int uid_t;
-typedef unsigned int gid_t;
+typedef int pid_t;            // a process (task) id
+typedef unsigned int uid_t;   // a user id: root is 0, others 1000 and up
+typedef unsigned int gid_t;   // a group id (KOS has no groups)
 
 #endif //C_SYS_TYPES_H

@@ -25,14 +25,21 @@
 // No text/binary difference on KOS.
 #define O_BINARY 0
 
-// Opens `path`, returning a file descriptor or -1 (and errno). A mode
-// argument after O_CREAT is accepted and ignored: KOS files have none.
+// Opens `path` (relative to the current folder), returning the lowest
+// free file descriptor, or -1 with errno: ENOENT (not there, without
+// O_CREAT), EEXIST (there, with O_CREAT | O_EXCL), EISDIR, EACCES (not
+// allowed), EMFILE (too many open). flags is one of O_RDONLY, O_WRONLY
+// and O_RDWR, with any of O_CREAT, O_EXCL, O_TRUNC and O_APPEND (every
+// write then goes at the end). A mode argument after O_CREAT is accepted
+// and ignored: a new file gets KOS's usual permissions (see sys/stat.h).
 int open(const char* path, int flags, ...);
-// open(path, O_WRONLY | O_CREAT | O_TRUNC).
+// open(path, O_WRONLY | O_CREAT | O_TRUNC); the mode is ignored.
 int creat(const char* path, int mode);
 
-// fcntl() commands. F_DUPFD gives the lowest free descriptor >= its
-// argument; the flag commands are accepted, but there's nothing to set.
+// fcntl() commands. F_DUPFD (and F_DUPFD_CLOEXEC) gives a copy of fd on
+// the lowest free descriptor >= its int argument. The flag commands are
+// accepted, but there's nothing to set: F_GETFD gives 0, F_GETFL O_RDWR
+// (whatever fd was opened for), and F_SETFD / F_SETFL change nothing.
 #define F_DUPFD 0
 #define F_GETFD 1
 #define F_SETFD 2
@@ -41,6 +48,8 @@ int creat(const char* path, int mode);
 #define F_DUPFD_CLOEXEC 1030
 #define FD_CLOEXEC 1
 
+// Returns what the command gives (0 for the setters), or -1 with errno
+// (EBADF for a closed fd, EINVAL for another command, EMFILE).
 int fcntl(int fd, int cmd, ...);
 
 #endif //C_FCNTL_H

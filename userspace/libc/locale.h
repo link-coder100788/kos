@@ -33,6 +33,8 @@ struct lconv {
 
 // "C" for NULL, "", "C" or "POSIX"; NULL (not available) for any other.
 char* setlocale(int category, const char* locale);
+// The "C" locale's number formatting: decimal_point ".", the other strings
+// "", and the chars CHAR_MAX (127: not given). Don't change it.
 struct lconv* localeconv(void);
 
 #endif //C_LOCALE_H

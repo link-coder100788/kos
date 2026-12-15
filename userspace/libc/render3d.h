@@ -46,8 +46,13 @@
 #include <stdint.h>
 #include "canvas.h"
 
+// ---- vectors ----------------------------------------------------------------------
+
+// A point or a direction in the world.
 typedef struct { float x, y, z; } r3d_vec;
 
+// The vector (x, y, z); then a + b, a - b, a * s (scaled), the dot product
+// and the cross product (perpendicular to both, by the right-hand rule).
 static inline r3d_vec r3d_v(float x, float y, float z) { return (r3d_vec){ x, y, z }; }
 static inline r3d_vec r3d_add(r3d_vec a, r3d_vec b) { return r3d_v(a.x + b.x, a.y + b.y, a.z + b.z); }
 static inline r3d_vec r3d_sub(r3d_vec a, r3d_vec b) { return r3d_v(a.x - b.x, a.y - b.y, a.z - b.z); }
@@ -56,6 +61,7 @@ static inline float r3d_dot(r3d_vec a, r3d_vec b) { return a.x * b.x + a.y * b.y
 static inline r3d_vec r3d_cross(r3d_vec a, r3d_vec b) {
     return r3d_v(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 }
+// How long a is.
 float r3d_length(r3d_vec a);
 // a scaled to length 1 (or a, if it's all zeros).
 r3d_vec r3d_normalize(r3d_vec a);
@@ -140,10 +146,17 @@ int r3d_visible(r3d_t* r, r3d_vec p, float radius);
 
 // ---- the model transform -----------------------------------------------------------
 
+// Each call changes what's drawn after it, relative to what's already
+// set: r3d_translate then r3d_rotate_y turns a shape where it's been
+// moved to, as in OpenGL.
+
+// Saves the transform (up to R3D_STACK deep; past that, push does nothing).
 void r3d_push(r3d_t* r);
+// Restores the last one pushed (or leaves it alone if none was).
 void r3d_pop(r3d_t* r);
 // Back to no transform.
 void r3d_identity(r3d_t* r);
+// Moves what's drawn after by (x, y, z).
 void r3d_translate(r3d_t* r, float x, float y, float z);
 // Turns +z towards +x (like turning right).
 void r3d_rotate_y(r3d_t* r, float angle);
@@ -151,13 +164,18 @@ void r3d_rotate_y(r3d_t* r, float angle);
 void r3d_rotate_x(r3d_t* r, float angle);
 // Rolls +x up towards +y (like leaning left).
 void r3d_rotate_z(r3d_t* r, float angle);
+// Stretches what's drawn after by x, y and z along each axis (1 is no
+// change; keep them positive, or shapes turn inside out).
 void r3d_scale(r3d_t* r, float x, float y, float z);
 
 // ---- drawing -----------------------------------------------------------------------
 // Flat polygons are seen from both sides. The shapes are solid: only the
 // sides facing the camera are drawn.
 
+// A flat triangle with corners a, b and c, lit by the sun.
 void r3d_triangle(r3d_t* r, r3d_vec a, r3d_vec b, r3d_vec c, uint32_t color);
+// A flat four-sided polygon, corners in order around its edge (keep the
+// four in one plane: it's drawn as one polygon).
 void r3d_quad(r3d_t* r, r3d_vec a, r3d_vec b, r3d_vec c, r3d_vec d, uint32_t color);
 // A flat, convex polygon of up to 32 points, in order around its edge.
 void r3d_polygon(r3d_t* r, const r3d_vec* points, int n, uint32_t color);
@@ -184,6 +202,9 @@ typedef struct {
     const r3d_face* faces;
     int n_faces;
 } r3d_mesh;
+// Draws each face as a flat triangle through the model transform, like
+// r3d_triangle (seen from both sides). A face with an index outside the
+// points is skipped.
 void r3d_draw_mesh(r3d_t* r, const r3d_mesh* mesh);
 
 // Ground: a grid of cols x rows square cells, `cell` apart, from (x0, z0)

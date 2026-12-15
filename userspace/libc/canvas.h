@@ -81,14 +81,17 @@ typedef struct {
 // ---- the canvas -----------------------------------------------------------------
 
 // Opens a width x height canvas window (at most 1000 x 700) with a black
-// buffer. Returns 0, or -1 if the size is out of range.
+// buffer, and fills in *c. Returns 0, or -1 if the size is out of range or
+// the window can't be made. A program's canvases close when it ends.
 int canvas_open(canvas_t* c, const char* title, int width, int height);
 
-// Shows the buffer in the window.
+// Shows the buffer in the window (the kernel copies it, so you can start
+// drawing the next frame straight away).
 void canvas_present(canvas_t* c);
 
 // Takes the next input event into *e. Returns 1 if there was one, 0 if
-// not, or -1 if the canvas isn't open.
+// not, or -1 if the canvas isn't open. Doesn't wait: poll until it returns
+// 0 each frame.
 int canvas_poll(canvas_t* c, canvas_event_t* e);
 
 // Closes the window and frees its pixel buffer.
@@ -98,22 +101,29 @@ void canvas_close(canvas_t* c);
 // Everything is clipped to the canvas, so drawing partly (or entirely)
 // off the edge is fine.
 
+// Fills the whole canvas with color.
 void canvas_clear(canvas_t* c, uint32_t color);
 
+// Sets the pixel at (x, y), if it's on the canvas.
 void canvas_pixel(canvas_t* c, int x, int y, uint32_t color);
 
 // The color at (x, y), or 0 outside the canvas.
 uint32_t canvas_get_pixel(const canvas_t* c, int x, int y);
 
+// Fills the w x h rectangle whose top-left corner is (x, y).
 void canvas_rect(canvas_t* c, int x, int y, int w, int h, uint32_t color);
 
 // A 1-pixel outline just inside the rectangle.
 void canvas_rect_outline(canvas_t* c, int x, int y, int w, int h, uint32_t color);
 
+// A 1-pixel line from (x0, y0) to (x1, y1), both ends included.
 void canvas_line(canvas_t* c, int x0, int y0, int x1, int y1, uint32_t color);
 
+// A filled circle centred on (cx, cy), r pixels to its edge (so 2r + 1
+// across); nothing for a negative r.
 void canvas_circle(canvas_t* c, int cx, int cy, int r, uint32_t color);
 
+// The same circle's 1-pixel outline.
 void canvas_circle_outline(canvas_t* c, int cx, int cy, int r, uint32_t color);
 
 // Draws text in the 8x8 font, each font pixel `scale` x `scale` screen

@@ -8,7 +8,12 @@
 // x19-x30, sp and d8-d15: what a function must keep for its caller.
 typedef unsigned long jmp_buf[21];
 
+// Saves where this call is into j. Returns 0 now, and longjmp's v when
+// longjmp(j, v) comes back here. Local variables changed since setjmp
+// that aren't volatile may have either value after the return.
 int setjmp(jmp_buf j);
+// Goes back to where setjmp(j) was called, making it return v (1 if v is
+// 0). Never returns.
 __attribute__((noreturn)) void longjmp(jmp_buf j, int v);
 
 #endif //C_SETJMP_H

@@ -6,17 +6,18 @@
 // `make tcc-progs`. So its syscalls all go through kos_syscall (syscall.h,
 // syscall.S): tcc can't compile inline asm that does `svc`.
 //
-// Programs in userspace/prog (the Programs window) and userspace/cmd (/bin)
-// start at `void _start(void)` and must end with exit(status). Programs
-// built by /bin/tcc on KOS start at `int main(int argc, char** argv)`
-// (crt1.c calls it, then exit() with what it returns), unless built with
-// -nostartfiles; run them with `run <name>.elf`.
+// A program starts at `int main(int argc, char** argv)` (crt1.c's _start
+// calls it, then exit() with what it returns; argv[0] is "program", since
+// KOS doesn't pass a program its name), or at a `void _start(void)` of its
+// own, which must end with exit(status) (returning from it is exit(0)).
 //
 // This header is the kernel's side of things. The rest of the library is
 // ordinary C on top of it: string.h, ctype.h, stdlib.h (malloc, strtol,
-// qsort, rand...), stdio.h (printf, snprintf), math.h, time.h, net.h
-// (HTTP and TCP), crypto.h (hashes and encryption) and canvas.h (pixel
-// windows).
+// qsort, rand...), stdio.h (printf, FILE streams), unistd.h / fcntl.h /
+// sys/stat.h / dirent.h (POSIX's files), math.h, time.h, net.h (HTTP,
+// TCP and UDP), crypto.h (hashes and encryption), canvas.h (pixel
+// windows), render3d.h (software 3D) and gl.h (OpenGL). README.md in this
+// folder is the index.
 //
 // Calls that can fail return -1 (or NULL) and keep the reason, which
 // last_error() returns.
@@ -79,11 +80,14 @@ void dump(void);
 
 // Copies up to max_len bytes of the program's command-line arguments
 // (everything typed after its name, e.g. "-n main notes.txt") into buf,
-// without a terminating NUL. Returns their full length.
+// without a terminating NUL. Returns their full length (so args(NULL, 0)
+// measures them).
 long args(char* buf, size_t max_len);
 
-// Reads the arguments and splits them at spaces: fills argv with up to
-// max words (pointing into a buffer of its own) and returns how many.
+// Reads the arguments and splits them at spaces (there's no quoting):
+// fills argv with up to max words, pointing into a buffer it allocates
+// and never frees, and returns how many. Unlike main's argv, there's no
+// program name first and no NULL after the last.
 int get_argv(char** argv, int max);
 
 // Why the last call that returned -1 or NULL failed (files, network,
@@ -210,8 +214,10 @@ uint64_t random_u64(void);
 // unless whoever started the program gave it a pipe or a file (ksh does
 // for `|` and `>`). For programs started with `bg` it's thrown away.
 
+// Writes the one byte *byte.
 void write_byte(const uint8_t* byte);
 
+// Writes len bytes.
 void write_bytes(const uint8_t* bytes, size_t len);
 
 // Writes a NUL-terminated string.
@@ -234,13 +240,14 @@ long readln(char* buf, size_t max_len);
 // system. Memory is 16-byte aligned. Whatever a program hasn't freed goes
 // away with it when it exits.
 
+// size bytes, not zeroed (stdlib.h's malloc), or NULL if memory ran out.
 void* alloc(size_t size);
 
+// n things of size bytes each (size * n bytes), not zeroed, or NULL.
 void* alloc_n(size_t size, int n);
 
-// Like alloc / alloc_n, but zeroed.
+// Like alloc / alloc_n, but zeroed (alloc_z is calloc).
 void* alloc_z(size_t size);
-
 void* alloc_n_z(size_t size, int n);
 
 // Gives back memory from any of the alloc functions. free(NULL) does nothing.
@@ -249,7 +256,6 @@ void free(void* ptr);
 // Free and total bytes of this program's heap, counting the free RAM it
 // could still grow into.
 size_t mem_free(void);
-
 size_t mem_total(void);
 
 // How many bytes the allocation at ptr has room for (at least what was
@@ -257,8 +263,11 @@ size_t mem_total(void);
 size_t mem_size(void* ptr);
 
 // ---- files -------------------------------------------------------------------
-// Paths are relative to the shell's current directory; "/" starts at the
-// top of the disk.
+// Paths are relative to this program's current folder (fs_cwd); "/"
+// starts at the top of the disk. Names are case-sensitive, and folders
+// are separated by "/". Whoever runs the program must be allowed to read
+// (or write) what it touches: see fs_attrs. last_error() says why a call
+// failed ("no such file", "permission denied", "disk is full"...).
 
 // Creates or replaces a file. Returns 0, or -1 on error.
 long fs_write(const char* path, const void* data, size_t len);
@@ -360,7 +369,8 @@ long fs_rename(const char* from, const char* to);
 #define FD_TRUNCATE 01000 // O_TRUNC: empty it first
 #define FD_APPEND 02000   // O_APPEND: every write goes at the end
 
-// Opens `path` (relative to the shell's directory). Returns a descriptor.
+// Opens `path` (relative to the current folder) as the lowest free
+// descriptor, reading the whole file into memory. Returns it, or -1.
 long fd_open(const char* path, int flags);
 
 // Reads up to max bytes. Returns how many (0 at the end of the input). A
@@ -406,6 +416,9 @@ char* fd_read_all(long fd, size_t* len);
 
 // ---- windows -----------------------------------------------------------------
 
+// Simple windows made of labels and buttons, laid out by hand. For
+// anything you draw yourself (graphics, games, editors), see canvas.h.
+
 // One element of a window. Build them with ui_label / ui_button.
 // (For labels, h is 0 and w packs the color and scale.)
 typedef struct {
@@ -419,26 +432,36 @@ static inline ui_element_t ui_label(size_t x, size_t y, const char* text, uint8_
     return e;
 }
 
+// A w x h button at (x, y) with text in the middle. ui_poll_event says
+// when it's clicked.
 static inline ui_element_t ui_button(size_t x, size_t y, size_t w, size_t h, const char* text) {
     ui_element_t e = { x, y, w, h, text };
     return e;
 }
 
-// Opens a window on the desktop. Coordinates are relative to its content
-// area; the window is sized to fit. Returns the window's id.
+// Opens a window on the desktop with `count` elements. Coordinates are
+// relative to its content area; the window is sized to fit. The texts are
+// copied, so they needn't outlive the call. Returns the window's id, or
+// -1. A program's windows close when it ends.
 long ui_create_window(const char* title, const ui_element_t* elements, size_t count);
 
+// Closes one of this program's windows.
 void ui_close_window(long id);
 
 // Returns 0 if nothing happened, n + 1 if element n (a button) was
 // clicked, or -1 if the user closed the window.
 long ui_poll_event(long id);
 
-// Opens the kernel's built-in test window.
+// Opens the kernel's built-in test window. Returns its id.
 long ui_test_window(void);
+
+// ---- the system ------------------------------------------------------------------
 
 #define UTS_LEN 65
 
+// Each field NUL-terminated: sysname "KOS", nodename the system.hostname
+// setting, release "0.1.0", version "KOS Kernel 0.1.0" and machine
+// "aarch64". (`uname -a` prints them.)
 typedef struct {
     char sysname[UTS_LEN];
     char nodename[UTS_LEN];

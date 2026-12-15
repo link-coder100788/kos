@@ -1,15 +1,35 @@
 #ifndef C_STDIO_H
 #define C_STDIO_H
 
-// Formatted output. Conversions: %d %i %u %x %X %o %c %s %p %f %F %e %E
-// %g %G %%, with the flags - + space 0 #, a width and a precision (either
-// may be *), and the length modifiers hh h l ll z j t. Then FILE streams
-// (fopen...), and sys.h has whole-file helpers (fs_read, fs_write...).
+// Formatted output, and FILE streams. (sys.h has whole-file helpers too:
+// fs_read_all, fs_write, fs_append.)
+//
+// The printf family's conversions:
+//   %d %i      int, in decimal
+//   %u %x %X %o  unsigned int, in decimal, hex (lower / upper case), octal
+//   %c         a character
+//   %s         a string ("(null)" for NULL); a precision limits its length
+//   %p         a pointer, as 0x... ("(nil)" for NULL)
+//   %f %F      a double as 123.456000 (precision: places, 6 by default)
+//   %e %E      as 1.234560e+02
+//   %g %G      precision significant digits (6), as %e for very big or
+//              small numbers and %f otherwise, without trailing zeros
+//   %%         a %
+// Infinity and NaN print as inf and nan (INF, NAN for the upper-case
+// conversions). The flags are - (left-align), + (always a sign), space (a
+// space where a + would go), 0 (pad with zeros) and # (0x for hex, a
+// leading 0 for octal, %g keeps its trailing zeros), then come a width
+// and a precision (either may be *, taken from the
+// arguments), and the length modifiers hh h l ll z j t. There's no %n and
+// no L (long double): an unknown conversion is printed as it is.
 
 #include <stdarg.h>
 #include <stddef.h>
 
-// To stdout.
+// ---- formatted output ---------------------------------------------------------
+// Each returns the number of bytes it produced.
+
+// To stdout, in blocks of up to 256 bytes (not buffered between calls).
 int printf(const char* format, ...) __attribute__((format(printf, 1, 2)));
 int vprintf(const char* format, va_list args);
 
@@ -18,17 +38,20 @@ int dprintf(int fd, const char* format, ...) __attribute__((format(printf, 2, 3)
 int vdprintf(int fd, const char* format, va_list args);
 
 // Format into buf (at most size bytes, always NUL-terminated if size > 0).
-// Returns the length the whole result would have had.
+// Returns the length the whole result would have had, so a result >= size
+// means it was cut short; snprintf(NULL, 0, ...) measures.
 int snprintf(char* buf, size_t size, const char* format, ...) __attribute__((format(printf, 3, 4)));
 int vsnprintf(char* buf, size_t size, const char* format, va_list args);
 // snprintf without a limit: buf must be big enough.
 int sprintf(char* buf, const char* format, ...) __attribute__((format(printf, 2, 3)));
 
-// Formats into fresh memory (free() it). Returns the length, or -1.
+// Formats into fresh memory, NUL-terminated, into *out (free() it).
+// Returns the length, or -1 if memory ran out.
 int asprintf(char** out, const char* format, ...) __attribute__((format(printf, 2, 3)));
 
-// Writes s and a newline.
+// Writes s and a newline to stdout. Returns 0.
 int puts(const char* s);
+// Writes the byte c to stdout. Returns c.
 int putchar(int c);
 
 // ---- FILE streams -------------------------------------------------------------
@@ -36,6 +59,10 @@ int putchar(int c);
 // copy in memory, written back by fclose(): see fcntl.h. stdin, stdout and
 // stderr are descriptors 0-2 (the console, unless a shell gave the program
 // a pipe or a file); fclose() leaves those open.
+//
+// Streams aren't buffered: each write goes straight to the descriptor, so
+// output never needs flushing, and printf and fprintf(stdout) can be mixed
+// freely. Functions that fail set errno (see errno.h).
 
 typedef struct FILE FILE;
 extern FILE* stdin;
@@ -58,56 +85,87 @@ extern FILE* stderr;
 #define SEEK_END 2
 #endif
 
-// mode: "r", "w" or "a", maybe with "+" (read and write) and "b" (ignored).
+// Opens a file. mode: "r" (read; it must exist), "w" (write; made empty,
+// or created), or "a" (write at the end; created if need be), each maybe
+// with "+" (read and write too) and "b" (ignored: no text/binary
+// difference). Returns the stream, or NULL (errno says why: ENOENT,
+// EACCES, EISDIR, EINVAL for a bad mode...).
 FILE* fopen(const char* path, const char* mode);
-// A stream over an open file descriptor; fclose() closes that too.
+// A stream over an open file descriptor; fclose() closes that too. The
+// mode isn't checked against how fd was opened. NULL if memory ran out.
 FILE* fdopen(int fd, const char* mode);
-// Writes the file back if it changed. 0, or EOF if that failed.
+// Closes the stream and its descriptor, which writes the file back if it
+// changed. 0, or EOF if that failed. stdin, stdout and stderr stay open.
 int fclose(FILE* f);
-// Closes f's file and opens `path` in its place (with path NULL, keeps
-// the file: KOS can't change a mode). Returns f, or NULL.
+// Closes f's file and opens `path` in its place, on the same descriptor
+// (so freopen(..., stdin) makes descriptor 0 the file). With path NULL,
+// only clears f's end-of-file and error flags: KOS can't change a mode.
+// Returns f, or NULL.
 FILE* freopen(const char* path, const char* mode, FILE* f);
-// A new empty file (in /tmp), removed when closed... (KOS can't remove an
-// open file, so it's left there; tmpnam names are unique).
+// A new empty file in /tmp, open for reading and writing. Unlike on Unix
+// it isn't removed when closed (KOS can't remove an open file); remove()
+// it yourself if it matters. NULL if it can't be made.
 FILE* tmpfile(void);
-// A name for a file nothing has yet: into buf (L_tmpnam bytes), or a
-// static buffer if that's NULL.
+// A name in /tmp that no file has yet (making /tmp if need be): into buf
+// (L_tmpnam bytes), or a static buffer if that's NULL. Returns the name.
 char* tmpnam(char* buf);
+// Accepted and ignored: streams aren't buffered. setvbuf returns 0.
 int setvbuf(FILE* f, char* buf, int mode, size_t size);
 void setbuf(FILE* f, char* buf);
-// Nothing waits in a buffer, so there's nothing to do.
+// Nothing waits in a buffer, so there's nothing to do. Returns 0.
 int fflush(FILE* f);
 
+// Reads up to n things of `size` bytes into buf. Returns how many whole
+// things it read: fewer than n at the end of the input (feof) or on an
+// error (ferror). On the console, waits for typed lines as needed.
 size_t fread(void* buf, size_t size, size_t n, FILE* f);
+// Writes n things of `size` bytes. Returns n, or 0 if the write failed
+// (ferror is then set): it's all or nothing.
 size_t fwrite(const void* buf, size_t size, size_t n, FILE* f);
+// The next byte, as an unsigned char's value, or EOF at the end or on an
+// error.
 int fgetc(FILE* f);
 #define getc fgetc
+// fgetc(stdin).
 int getchar(void);
-// Puts c back, for the next read to return. One at a time.
+// Puts c back, for the next read to return, and clears end-of-file. One
+// at a time: returns c, or EOF if one is already waiting (or c is EOF).
 int ungetc(int c, FILE* f);
-// Reads a line (keeping its newline) into buf, at most size - 1 bytes.
+// Reads a line (keeping its newline) into buf, at most size - 1 bytes,
+// NUL-terminated. Returns buf, or NULL if there was nothing left to read.
 char* fgets(char* buf, int size, FILE* f);
+// Writes the byte c. Returns it, or EOF.
 int fputc(int c, FILE* f);
 #define putc fputc
+// Writes s (without a newline, unlike puts). 0, or EOF.
 int fputs(const char* s, FILE* f);
+// printf into a stream. Returns the bytes written, or -1.
 int fprintf(FILE* f, const char* format, ...) __attribute__((format(printf, 2, 3)));
 int vfprintf(FILE* f, const char* format, va_list args);
 
+// Moves a file's position (whence SEEK_SET, SEEK_CUR or SEEK_END), drops
+// a byte ungetc put back, and clears end-of-file. 0, or -1 (ESPIPE on a
+// pipe or the console).
 int fseek(FILE* f, long offset, int whence);
+// The position, or -1.
 long ftell(FILE* f);
+// fseek(f, 0, SEEK_SET), and clears the error flag too.
 void rewind(FILE* f);
-// Whether a read hit the end, or anything failed; clearerr forgets both.
+// Whether a read hit the end / anything failed (nonzero if so); clearerr
+// forgets both.
 int feof(FILE* f);
 int ferror(FILE* f);
 void clearerr(FILE* f);
-// Prints s, ": " and strerror(errno) to stderr.
+// Prints s, ": " and strerror(errno) and a newline to stderr (only the
+// error if s is NULL or "").
 void perror(const char* s);
+// The stream's file descriptor.
 int fileno(FILE* f);
 
-// Deletes a file, or an empty folder.
+// Deletes a file, or an empty folder. 0, or -1 with errno set.
 int remove(const char* path);
 // Moves or renames `from` to `to`, replacing a file (or an empty folder,
-// for a folder) already there.
+// for a folder) already there. 0, or -1 with errno set.
 int rename(const char* from, const char* to);
 
 #endif //C_STDIO_H

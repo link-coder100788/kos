@@ -61,14 +61,23 @@ struct stat {
 #define S_ISGID 02000
 #define S_ISVTX 01000
 
-// 0, or -1 with errno set. KOS has no links, so lstat is stat.
+// Fills *st for path: st_mode (S_IFREG or S_IFDIR, and the permission
+// bits above), st_uid (the owner), st_size, st_blocks (512-byte blocks)
+// and st_nlink (1); the rest are 0. 0, or -1 with errno set (ENOENT...).
+// KOS has no links, so lstat is stat.
 int stat(const char* path, struct stat* st);
 int lstat(const char* path, struct stat* st);
+// stat for an open descriptor: a file's size is what it is now, with
+// this program's unsaved writes. The console and /dev/null-like
+// descriptors are S_IFCHR, pipes S_IFIFO; st_uid is whoever opened it.
 int fstat(int fd, struct stat* st);
-// The mode is ignored: a new folder gets KOS's usual permissions.
+// Makes a folder. 0, or -1 (EEXIST if something's there, ENOENT if its
+// parent isn't). The mode is ignored: a new folder gets KOS's usual
+// permissions.
 int mkdir(const char* path, mode_t mode);
 // Others may read if the mode has S_IROTH or S_IRGRP, and write if it has
-// S_IWOTH or S_IWGRP; the owner's bits can't be taken away.
+// S_IWOTH or S_IWGRP; the owner's bits can't be taken away. Only the
+// owner (or root) may. 0, or -1 with errno set (EACCES, ENOENT).
 int chmod(const char* path, mode_t mode);
 // KOS has no umask: returns 022 and changes nothing.
 mode_t umask(mode_t mask);

@@ -8,6 +8,10 @@
 
 #include <stdint.h>
 
+// Makes syscall nr (sub-command sub) with arguments a0-a4, and returns x0:
+// -1 (UINT64_MAX) for failure, when last_error() (sys.h) says why. Use
+// the wrappers in sys.h and the rest; this is for syscalls they don't
+// cover. The README's "Syscalls" table lists every one.
 uint64_t kos_syscall(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                      uint64_t sub, uint64_t nr);
 
