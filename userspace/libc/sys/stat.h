@@ -81,5 +81,8 @@ int mkdir(const char* path, mode_t mode);
 int chmod(const char* path, mode_t mode);
 // KOS has no umask: returns 022 and changes nothing.
 mode_t umask(mode_t mask);
+// KOS has pipes (unistd.h's pipe) but not named ones in the file system:
+// mkfifo fails with ENOTSUP.
+int mkfifo(const char* path, mode_t mode);
 
 #endif //C_SYS_STAT_H

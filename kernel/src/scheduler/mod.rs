@@ -620,6 +620,12 @@ pub fn idle_percent() -> u64 {
 }
 
 /// The cores running a scheduler.
+/// How many cores run programs (at least 1: with none, programs run on
+/// core 0). What a program's threads can spread over.
+pub fn program_core_count() -> usize {
+    PROGRAM_CORES.iter().filter(|&&c| is_running(c)).count().max(1)
+}
+
 pub fn scheduler_cores() -> Vec<usize> {
     (0..MAX_CORES).filter(|&c| is_running(c)).collect()
 }
@@ -661,6 +667,53 @@ pub fn tasks() -> Vec<TaskInfo> {
         }));
     }
     all
+}
+
+/// Where a program's thread was when it last entered the kernel (a
+/// syscall, an interrupt or a fault): its user-mode pc, link register and
+/// x16 (a syscall's sub-command), x0 and x1, from the frame at the top of
+/// its kernel stack, and its program's id. None for kernel tasks and
+/// unknown ids. For debugging hangs.
+pub fn user_context(id: TaskId) -> Option<(u64, u64, u64, u64, u64, TaskId)> {
+    for core in 0..MAX_CORES {
+        let sched = SCHEDULERS[core].lock();
+        if let Some(t) = sched.tasks.iter().find(|t| t.id == id) {
+            if t.pid == 0 {
+                return None;
+            }
+            let top = t._stack.as_ptr() as usize + t._stack.len();
+            let frame = unsafe { &*(((top - size_of::<TrapFrame>()) & !0xf) as *const TrapFrame) };
+            return Some((frame.elr, frame.regs[30], frame.regs[16], frame.regs[0], frame.regs[1], t.pid));
+        }
+    }
+    None
+}
+
+/// Where a task that isn't running stopped in the kernel: the pc it will
+/// resume at, then the return addresses found by walking its frame
+/// pointers (staying inside its own stack). For debugging hangs.
+pub fn kernel_backtrace(id: TaskId) -> Vec<u64> {
+    let mut trace = Vec::new();
+    for core in 0..MAX_CORES {
+        let sched = SCHEDULERS[core].lock();
+        let Some(t) = sched.tasks.iter().find(|t| t.id == id) else { continue };
+        let lo = t._stack.as_ptr() as u64;
+        let hi = lo + t._stack.len() as u64;
+        let frame = unsafe { &*t.frame };
+        trace.push(frame.elr);
+        trace.push(frame.regs[30]);
+        let mut fp = frame.regs[29];
+        while trace.len() < 24 && fp >= lo && fp + 16 <= hi && fp % 8 == 0 {
+            let (next, ret) = unsafe { (*(fp as *const u64), *((fp + 8) as *const u64)) };
+            trace.push(ret);
+            if next <= fp {
+                break;
+            }
+            fp = next;
+        }
+        break;
+    }
+    trace
 }
 
 /// Every task, for `ps` (the `tasks` syscall): a tab-separated line each,

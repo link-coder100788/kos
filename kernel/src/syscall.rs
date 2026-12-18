@@ -1332,10 +1332,11 @@ mod proc {
     pub const TLS_INFO: u64 = 26;      // (u64 out[4]) -> 0; the TLS image: its address, .tdata size, whole size, alignment
     pub const THREAD_SIGNAL: u64 = 27; // (thread id, sig) -> 0; to one thread of the calling program
     pub const SIG_WAIT: u64 = 28;      // (set) -> the signal taken; sigwait. Fails "interrupted"
+    pub const PROGRAM_CORES: u64 = 29; // -> how many cores run programs (sysconf's processor count)
 
     const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
         SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND, THREAD_CREATE, THREAD_EXIT, FUTEX_WAIT, FUTEX_WAKE,
-        THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT);
+        THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1521,6 +1522,7 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             Ok(()) => 0,
             Err(e) => fail(e),
         },
+        proc::PROGRAM_CORES => scheduler::program_core_count() as u64,
         proc::SIG_WAIT => match crate::process::signal_wait(frame[0] as u32) {
             Some(sig) => sig as u64,
             None => fail("interrupted"),

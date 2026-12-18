@@ -12,13 +12,16 @@ public typealias TimeInterval = Double
 public struct Date: Hashable, Comparable, Sendable, CustomStringConvertible {
     public var timeIntervalSince1970: TimeInterval
 
-    /// Now. (KOS's clock counts whole seconds; the fraction comes from the
-    /// uptime counter, so differences between Dates are accurate to a
-    /// millisecond.)
+    /// Now, to the nanosecond: the clock chip's time at boot moved on by the
+    /// timer (clock_gettime's CLOCK_REALTIME), so it never jumps. Without a
+    /// clock chip, whole seconds from unix_time.
     public init() {
-        let seconds = Double(unix_time())
-        let ms = Double(uptime_ms() % 1000) / 1000
-        timeIntervalSince1970 = seconds + ms
+        var ts = timespec()
+        if clock_gettime(clockid_t(CLOCK_REALTIME), &ts) == 0 {
+            timeIntervalSince1970 = Double(ts.tv_sec) + Double(ts.tv_nsec) / 1_000_000_000
+        } else {
+            timeIntervalSince1970 = Double(unix_time())
+        }
     }
 
     public init(timeIntervalSince1970 t: TimeInterval) { timeIntervalSince1970 = t }

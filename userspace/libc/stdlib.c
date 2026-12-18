@@ -6,6 +6,8 @@
 #include "locale.h"
 #include "signal.h"
 #include "syscall.h"
+#include "sys/mman.h"
+#include <stdint.h>
 
 void* malloc(size_t size) {
     return alloc(size);
@@ -31,11 +33,30 @@ void* realloc(void* ptr, size_t size) {
     return bigger;
 }
 
+// Alignments above the heap's 16 bytes come from mmap: enough address
+// space for the size, the alignment and a header just before the block
+// saying what to unmap. Pages are only mapped once touched, so the slack
+// costs no memory. free(), realloc() and mem_size() know these blocks by
+// their address (mmap's window, above the heap): see sys.c.
 int posix_memalign(void** out, size_t alignment, size_t size) {
-    if (alignment < sizeof(void*) || (alignment & (alignment - 1)) || alignment > 16) return EINVAL;
-    void* p = alloc(size ? size : 1);
-    if (!p) return ENOMEM;
-    *out = p;
+    if (alignment < sizeof(void*) || (alignment & (alignment - 1))) return EINVAL;
+    if (alignment <= 16) {
+        void* p = alloc(size ? size : 1);
+        if (!p) return ENOMEM;
+        *out = p;
+        return 0;
+    }
+    if (size > (size_t)-1 / 2 || alignment > (size_t)-1 / 4) return ENOMEM;
+    size_t total = size + alignment + sizeof(struct __kos_aligned);
+    void* base = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (base == MAP_FAILED) return ENOMEM;
+    uintptr_t at = ((uintptr_t)base + sizeof(struct __kos_aligned) + alignment - 1) & ~(uintptr_t)(alignment - 1);
+    struct __kos_aligned* header = (struct __kos_aligned*)at - 1;
+    header->base = base;
+    header->total = total;
+    header->size = size;
+    header->magic = __KOS_ALIGNED_MAGIC;
+    *out = (void*)at;
     return 0;
 }
 

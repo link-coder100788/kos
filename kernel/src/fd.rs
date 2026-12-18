@@ -133,6 +133,11 @@ fn fs_error(response: FsResponse) -> String {
 
 /// Opens `path` (relative to `cwd`) with open()'s `flags`.
 pub fn open(cwd: String, path: &str, flags: u64) -> Result<Fd, String> {
+    // /dev/null isn't on the disk, but Unix software expects it (erts
+    // opens it until it gets one, to make sure fds 0-2 exist).
+    if crate::filesys::perms::normalize(&cwd, path) == "/dev/null" {
+        return Ok(null());
+    }
     let access = flags & O_ACCMODE;
     let (readable, writable) = (access != O_WRONLY, access != O_RDONLY);
     let uid = crate::scheduler::current_uid();
@@ -142,10 +147,10 @@ pub fn open(cwd: String, path: &str, flags: u64) -> Result<Fd, String> {
         e => return Err(fs_error(e)),
     };
     if existing.is_some() && flags & O_CREAT != 0 && flags & O_EXCL != 0 {
-        return Err(format!("{}: AlreadyExists", path));
+        return Err(format!("{}: {}", path, crate::filesys::backend::FsError::AlreadyExists));
     }
     if existing.is_none() && flags & O_CREAT == 0 {
-        return Err(format!("{}: NotFound", path));
+        return Err(format!("{}: {}", path, crate::filesys::backend::FsError::NotFound));
     }
     // Say so now, not when it's written back.
     if writable && existing.is_some() {

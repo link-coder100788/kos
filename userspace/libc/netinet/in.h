@@ -93,6 +93,30 @@ struct ipv6_mreq {
 #define IN_CLASSC_HOST 0x000000ff
 #define IN_MULTICAST(a) ((((in_addr_t)(a)) & 0xf0000000) == 0xe0000000)
 
+// Tests on IPv6 addresses (const struct in6_addr*), byte by byte.
+#define IN6_ARE_ADDR_EQUAL(a, b) __kos_in6_equal((a), (b))
+#define IN6_IS_ADDR_UNSPECIFIED(a) __kos_in6_is((a), 0)
+#define IN6_IS_ADDR_LOOPBACK(a) __kos_in6_is((a), 1)
+#define IN6_IS_ADDR_MULTICAST(a) ((a)->s6_addr[0] == 0xff)
+#define IN6_IS_ADDR_LINKLOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0x80)
+#define IN6_IS_ADDR_SITELOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0xc0)
+#define IN6_IS_ADDR_V4MAPPED(a) __kos_in6_v4((a), 0xff)
+#define IN6_IS_ADDR_V4COMPAT(a) (__kos_in6_v4((a), 0) && !__kos_in6_is((a), 0) && !__kos_in6_is((a), 1))
+static inline int __kos_in6_equal(const struct in6_addr* a, const struct in6_addr* b) {
+    for (int i = 0; i < 16; i++) if (a->s6_addr[i] != b->s6_addr[i]) return 0;
+    return 1;
+}
+// Whether a is :: (last 0) or ::1 (last 1).
+static inline int __kos_in6_is(const struct in6_addr* a, int last) {
+    for (int i = 0; i < 15; i++) if (a->s6_addr[i]) return 0;
+    return a->s6_addr[15] == last;
+}
+// Whether a is ten zero bytes, then two `mark` bytes (0xff: ::ffff:a.b.c.d).
+static inline int __kos_in6_v4(const struct in6_addr* a, int mark) {
+    for (int i = 0; i < 10; i++) if (a->s6_addr[i]) return 0;
+    return a->s6_addr[10] == mark && a->s6_addr[11] == mark;
+}
+
 extern const struct in6_addr in6addr_any;
 extern const struct in6_addr in6addr_loopback;
 

@@ -1,5 +1,6 @@
 #include "sys.h"
 #include "syscall.h"
+#include "sys/mman.h"
 
 // What atexit() registered, run by exit() last first.
 static void (*at_exit[32])(void);
@@ -100,6 +101,13 @@ void* alloc_n_z(size_t size, int n) {
 }
 
 void free(void* ptr) {
+    // A block posix_memalign got from mmap (a big alignment).
+    struct __kos_aligned* h = __kos_aligned_header(ptr);
+    if (h) {
+        h->magic = 0;
+        munmap(h->base, h->total);
+        return;
+    }
     KOS_SVC(0x4, 0x6, ptr, 0, 0, 0, 0);
 }
 
@@ -158,6 +166,8 @@ long ui_poll_event(long id) {
 }
 
 size_t mem_size(void* ptr) {
+    struct __kos_aligned* h = __kos_aligned_header(ptr);
+    if (h) return h->size;
     return (size_t)SVC(0x4, 7, ptr, 0, 0, 0);
 }
 
@@ -210,8 +220,8 @@ long proc_tasks(char* buf, size_t max) {
 
 // ---- users -------------------------------------------------------------------
 
-long getuid(void) {
-    return (long)SVC(0xd, 8, 0, 0, 0, 0);
+unsigned int getuid(void) {
+    return (unsigned int)SVC(0xd, 8, 0, 0, 0, 0);
 }
 
 long user_name(long uid, char* buf, size_t max) {

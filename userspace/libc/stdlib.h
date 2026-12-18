@@ -32,9 +32,9 @@ void* realloc(void* ptr, size_t size);
 void free(void* ptr);
 // Memory whose address is a multiple of `alignment` (a power of two, at
 // least sizeof(void*)), into *out; free() gives it back. Returns 0, EINVAL
-// for a bad alignment, or ENOMEM. The heap only hands out 16-byte-aligned
-// memory, and free() needs the address the heap gave, so alignments above
-// 16 are EINVAL. (Embedded Swift allocates through this.)
+// for a bad alignment, or ENOMEM. Up to 16 it comes from the heap; bigger
+// alignments come from mmap (whole pages, mapped as they're touched).
+// (Embedded Swift and erts allocate through this.)
 int posix_memalign(void** out, size_t alignment, size_t size);
 // C11's: posix_memalign, returning the memory (or NULL). Alignments below
 // sizeof(void*) are raised to it.

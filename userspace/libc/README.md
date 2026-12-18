@@ -59,6 +59,7 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 | `net/if.h` | `if_nametoindex`, `if_nameindex`... (one interface, `eth0`), `struct ifreq` |
 | `utime.h` | `utime` (fails with `ENOTSUP`: programs can't set a file's times) |
 | `memory.h` | The old name for `string.h`'s memory functions |
+| `syslog.h` | `openlog`, `syslog`, `setlogmask`... (to stderr: there's no log daemon) |
 
 ### KOS
 

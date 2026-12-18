@@ -28,30 +28,40 @@ Everything is compiled on the Mac; nothing is compiled inside KOS.
 | `configure-kos.sh` | Runs OTP's `configure` for KOS: the interpreter, `poll` (no epoll or kqueue), no dynamic loading, no crypto or ssl, and the answers configure can't find out by running a test on the Mac. The archiver is `rust-ar`, because macOS's `ar` writes archives lld can't read. |
 | `patches/0001-kos-no-forker.patch` | KOS has no `fork` and can't pass descriptors over a socket, so OTP's forker (the helper that starts other programs for `open_port({spawn, ...})`) isn't started. Spawning a port fails with `enotsup` instead. |
 
-## Building it (by hand, for now)
+## Building and running it
 
-Use GNU make 4 (`brew install make`, then put
-`/opt/homebrew/opt/make/libexec/gnubin` first on the PATH). macOS's own
-make 3.81 can spin forever in the emulator's makefile.
+    make otp     # cross-builds erts and lays out build/otp/disk (about a minute
+                 # on an Apple Silicon Mac, at low priority, OTP_JOBS=4 jobs)
+    make disk    # now 128 MiB, with /otp and /bin/erl on it
 
-    make libc
-    cd build/otp && tar xzf otp_src_29.2.tar.gz && cd otp_src_29.2
-    patch -p1 < ../../../ports/otp/patches/0001-kos-no-forker.patch
-    ../../../ports/otp/configure-kos.sh
-    make emulator
+It needs GNU make 4 (`brew install make`): macOS's own make 3.81 can spin
+forever in the emulator's makefile. It also needs this computer's Erlang to be OTP 29.2
+(`brew install erlang`), and rust-ar. `ports/otp/build.sh` checks all
+three, then does each step only if it isn't done yet:
 
-These are the steps the first build worked out. It got there in a tree
-first configured with macOS's `ar` and with `--enable-static-nifs`, and
-it needed two fixes:
+1. Download and check the source.
+2. Unpack and patch it.
+3. Configure.
+4. Build `erl_interface` and the emulator.
+5. Lay out `/otp`: `beam.smp.elf`, the boot files, and the `kernel`, `stdlib` and `compiler` applications from this computer's Erlang.
+6. Build `/bin/erl`.
 
-- rebuilding `erts/lib_src`'s libraries with `rust-ar`;
-- `make emulator STATIC_NIFS=no`.
+OTP's makefiles don't know about KOS's `libc.a`, so the script relinks
+when `libc.a` is newer than `beam.smp`. `make clean-otp` removes it all.
 
-The script now sets both, so a fresh tree shouldn't need either. That
-hasn't been run from scratch yet; `make otp` will do it.
+In KOS's shell (arguments are split on spaces, and quotes are passed
+as they are, so write the expression without spaces):
 
-The result is `bin/aarch64-unknown-elf/beam.smp`: about 16 MB with debug
-information, 4.3 MB stripped.
+    run /bin/erl.elf -noshell -eval io:format("hello~n"),halt().
+
+`/bin/erl` (`launchers/erl.c`) stands in for OTP's `erl` shell script and
+erlexec. It sets `ROOTDIR`, `BINDIR`, `EMU` and `PROGNAME`, then runs:
+
+    /otp/erts-<vsn>/bin/beam.smp.elf <+flags> -- -root /otp -bindir ... -progname erl -- -home $HOME -- <args> --
+
+Erlang boots in about 15 seconds under QEMU's emulation. `test_erlang_runs`
+checks processes, bignums, floats, timers and the scheduler count (2: the
+program cores).
 
 ## What KOS's C library gained for it
 
@@ -65,10 +75,24 @@ information, 4.3 MB stripped.
 - 128-bit division
 - the stack protector
 - `vsprintf`, `ctime`
+- `syslog.h` (to stderr)
+- the rest of POSIX's errno codes
+- IPv6 address macros
+- `posix_memalign` with big alignments (mmap)
+- `sysconf` giving the program cores
 
-Calls KOS can't do fail with the right `errno` instead of being missing: `fork`, `utime`, `dirfd`, and multicast joins.
+Calls KOS can't do fail with the right `errno` instead of being missing: `fork`, `utime`, `dirfd`, `mkfifo`, and multicast joins.
+
+What the kernel gained for it:
+
+- `/dev/null`: erts opens it until it gets a descriptor of 3 or more.
+- `open` errors that say why. A missing file had been `EIO`, which stopped
+  the code loader from trying the next folder.
+- `sigwait`.
+- Blocked signals stay pending.
+- A call giving the number of program cores.
 
 ## Not built yet
 
-- **`erl_call`** (part of `erl_interface`). It isn't needed to run Erlang.
-- **`run_erl`**, which runs Erlang in the background on a pseudo-terminal. KOS has none.
+- Nothing else: `run_erl` and `to_erl` build now, but can't work, since KOS has no named pipes or pseudo-terminals.
+- The interactive shell (M3), Elixir (M4) and ports to other programs (M5) are next.

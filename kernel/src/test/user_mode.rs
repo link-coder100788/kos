@@ -339,13 +339,18 @@ fn test_wakeups_reach_program_cores_quickly() {
 /// Waits up to `ms` for program `id` to end and be reaped, and returns its
 /// exit status.
 fn status_within(id: TaskId, ms: u64) -> i32 {
+    ended_status_within(id, ms).unwrap_or_else(|| panic!("program {} didn't end", id))
+}
+
+/// status_within, but None if it hasn't ended by then.
+fn ended_status_within(id: TaskId, ms: u64) -> Option<i32> {
     for _ in 0..ms / 10 {
         if let Some(status) = process::exit_status(id) {
-            return status.expect("an ended program has a status");
+            return Some(status.expect("an ended program has a status"));
         }
         sleep_ms(10);
     }
-    panic!("program {} didn't end", id);
+    None
 }
 
 /// Starts `code` with `stdio` as its stdin, stdout and stderr.
@@ -439,13 +444,49 @@ fn run_program_in(cwd: Option<&str>, path: &str, args: &str, ms: u64) -> (i32, S
             loader::start_image("test", args, &image, false, Console::Detached, Some(stdio), &starter)
         }
     }.unwrap_or_else(|e| panic!("can't run {}: {}", path, e));
-    let status = status_within(id, ms);
+    let status = ended_status_within(id, ms);
     let mut printed = Vec::new();
     let mut buf = [0u8; 512];
     while let Ok(Some(n @ 1..)) = r.read(&mut buf, false) {
         printed.extend_from_slice(&buf[..n]);
     }
-    (status, String::from_utf8_lossy(&printed).into_owned())
+    let printed = String::from_utf8_lossy(&printed).into_owned();
+    // A program that hangs: say where its threads (and its children's) are,
+    // and what it printed before it stopped.
+    let Some(status) = status else {
+        let (free, total) = crate::mm::frame::stats();
+        log::error!(
+            "hung? frames: {:?} (free, total); fs call (busy, holder): {:?}; requests queued: {}, responses queued: {}",
+            (free, total),
+            crate::filesys::fs_ipc::call_busy(),
+            !crate::filesys::fs_ipc::FS_REQUEST_QUEUE.is_empty(),
+            !crate::filesys::fs_ipc::FS_RESPONSE_QUEUE.is_empty(),
+        );
+        let fs_ticks = || scheduler::tasks().iter().find(|t| t.name == "fs").map(|t| (t.ticks, t.state));
+        let before = fs_ticks();
+        let reads = crate::stats::DISK_READS.load(core::sync::atomic::Ordering::Relaxed);
+        sleep_ms(1000);
+        log::error!(
+            "hung? fs task over 1 s: {:?} -> {:?}, disk reads {}",
+            before,
+            fs_ticks(),
+            crate::stats::DISK_READS.load(core::sync::atomic::Ordering::Relaxed) - reads
+        );
+        if let Some(fs) = scheduler::tasks().iter().find(|t| t.name == "fs") {
+            let trace: Vec<String> = scheduler::kernel_backtrace(fs.id).iter().map(|a| alloc::format!("{:#x}", a)).collect();
+            log::error!("hung? fs backtrace: {}", trace.join(" "));
+        }
+        for t in scheduler::tasks() {
+            log::error!("hung? task {} '{}' {} on core {}, {} ticks", t.id, t.name, t.state, t.core, t.ticks);
+            if let Some((pc, lr, x16, x0, x1, pid)) = scheduler::user_context(t.id) {
+                // x0/x1 may be a path and its length (fd_open).
+                let text = process::peek_string(pid, x0 as usize, x1 as usize).unwrap_or_default();
+                log::error!("hung? task {} '{}' {} on core {}: pc {:#x} lr {:#x} x16 {} x0 {:#x} x1 {} {:?}", t.id, t.name, t.state, t.core, pc, lr, x16, x0, x1, text);
+            }
+        }
+        panic!("{} didn't end in {} ms; it printed:\n{}", path, ms, printed)
+    };
+    (status, printed)
 }
 
 // ---- users -------------------------------------------------------------------
@@ -1341,6 +1382,9 @@ fn test_libc_for_ports() {
 #include <sys/socket.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <syslog.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; } } while (0)
@@ -1437,6 +1481,36 @@ int main(int argc, char** argv) {
     CHECK(utime("/no/such/file", NULL) == -1 && errno == ENOENT);
     DIR* dir = opendir("/");
     CHECK(dir && dirfd(dir) == -1 && errno == ENOTSUP);
+    CHECK(mkfifo("/libc_ports.fifo", 0644) == -1 && errno == ENOTSUP);
+    // The two program cores QEMU gives programs, for erts' schedulers.
+    CHECK(sysconf(_SC_NPROCESSORS_ONLN) == 2);
+
+    // Big alignments (erts asks for 256 KiB-aligned carriers).
+    void* big = NULL;
+    CHECK(posix_memalign(&big, 262144, 100000) == 0 && ((unsigned long)big & 262143) == 0);
+    memset(big, 7, 100000);
+    CHECK(mem_size(big) == 100000);
+    char* grown = realloc(big, 200000);
+    CHECK(grown && grown[99999] == 7);
+    free(grown);
+    void* page = aligned_alloc(4096, 10);
+    CHECK(page && ((unsigned long)page & 4095) == 0);
+    free(page);
+    CHECK(posix_memalign(&big, 24, 8) == EINVAL);
+
+    // open's errors say why (they used to come out as EIO).
+    CHECK(open("/no/such/file", O_RDONLY) == -1 && errno == ENOENT);
+    int made = open("/libc_ports.excl", O_WRONLY | O_CREAT, 0644);
+    CHECK(made >= 0);
+    close(made);
+    CHECK(open("/libc_ports.excl", O_WRONLY | O_CREAT | O_EXCL, 0644) == -1 && errno == EEXIST);
+    remove("/libc_ports.excl");
+
+    // /dev/null: writes vanish, reads end at once.
+    int null = open("/dev/null", O_RDWR);
+    char nb[4];
+    CHECK(null >= 0 && write(null, "abc", 3) == 3 && read(null, nb, sizeof nb) == 0);
+    close(null);
     closedir(dir);
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
     struct ip_mreq mreq;
@@ -1465,6 +1539,11 @@ int main(int argc, char** argv) {
     CHECK(!strcmp(asctime(gmtime_r(&zero, &tm)), "Thu Jan  1 00:00:00 1970\n") && strlen(ctime(&zero)) == 25);
     char buf[32];
     CHECK(fmt(buf, "%d-%s", 5, "x") == 3 && !strcmp(buf, "5-x"));
+    // syslog writes to stderr: below the mask, nothing.
+    openlog("libc_ports", LOG_PID, LOG_USER);
+    CHECK(setlogmask(LOG_UPTO(LOG_ERR)) == 0xff);
+    syslog(LOG_INFO, "not shown");
+    closelog();
 
     remove("/libc_ports.txt");
     printf("%d failed\n", failures);
@@ -1574,6 +1653,35 @@ fn test_v_command_runs() {
     assert_eq!(status, 1, "seq x should fail");
 }
 
+/// Erlang runs (make otp, then make disk): /bin/erl boots BEAM from /otp,
+/// which evaluates an expression and halts. It checks processes (10,000
+/// spawned), bignums, float printing and parsing, timers (timer:sleep is a
+/// receive with a timeout) and the scheduler count. A disk built without
+/// `make otp` has no /bin/erl, and the test is skipped.
+fn test_erlang_runs() {
+    const PROGRAM: &str = "/bin/erl.elf";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: Erlang test skipped (make otp, then make disk)", PROGRAM);
+        return;
+    }
+    // No spaces: the arguments are split on them.
+    let eval = concat!(
+        "io:format(\"~w~n\",[{hello,",
+        "lists:sum(lists:seq(1,100)),",
+        "length([spawn(lists,seq,[1,X])||X<-lists:seq(1,10000)]),",
+        "list_to_integer(\"1\"++lists:duplicate(30,$0))*7,",
+        "list_to_atom(float_to_list(0.1+0.2,[short])),",
+        "list_to_float(\"2.5e-3\"),",
+        "timer:sleep(10),",
+        "erlang:system_info(schedulers_online)}]),halt()."
+    );
+    let (status, printed) = run_program(PROGRAM, &alloc::format!("-noshell -eval {}", eval), 120_000);
+    assert_eq!(
+        (status, printed.as_str()),
+        (0, "{hello,5050,10000,7000000000000000000000000000000,'0.30000000000000004',0.0025,ok,2}\n"),
+    );
+}
+
 pub fn run() {
     // The loader task reaps finished programs; let boot settle first.
     sleep_ms(200);
@@ -1618,5 +1726,6 @@ pub fn run() {
         &test_lua_runs_a_script,
         &test_swift_program_runs,
         &test_v_command_runs,
+        &test_erlang_runs,
     ]);
 }

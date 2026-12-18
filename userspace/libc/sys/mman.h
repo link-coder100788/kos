@@ -60,4 +60,24 @@ int msync(void* addr, size_t len, int flags);
 int mlock(const void* addr, size_t len);
 int munlock(const void* addr, size_t len);
 
+// libc's own: the header before a block posix_memalign got from mmap
+// (alignments above 16), which free() and mem_size() look for. KOS gives
+// mmap addresses from 0x30_0000_0000 up to 0x3F_0000_0000, above the heap.
+#define __KOS_MMAP_BASE 0x3000000000UL
+#define __KOS_MMAP_LIMIT 0x3F00000000UL
+#define __KOS_ALIGNED_MAGIC 0x6b6f73616c69676eUL
+struct __kos_aligned {
+    void* base;
+    size_t total;
+    size_t size;
+    unsigned long magic;
+};
+// The header of p if posix_memalign made it with mmap, else NULL.
+static inline struct __kos_aligned* __kos_aligned_header(void* p) {
+    unsigned long a = (unsigned long)p;
+    if (a < __KOS_MMAP_BASE + sizeof(struct __kos_aligned) || a >= __KOS_MMAP_LIMIT) return 0;
+    struct __kos_aligned* h = (struct __kos_aligned*)p - 1;
+    return h->magic == __KOS_ALIGNED_MAGIC ? h : 0;
+}
+
 #endif //C_SYS_MMAN_H

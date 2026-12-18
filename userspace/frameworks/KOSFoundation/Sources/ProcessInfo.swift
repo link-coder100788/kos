@@ -32,7 +32,7 @@ public struct ProcessInfo: Sendable {
     /// The account name this program acts as.
     public var userName: String {
         var buf = [CChar](repeating: 0, count: 64)
-        guard user_name(getuid(), &buf, buf.count) >= 0 else { return String(userID) }
+        guard user_name(Int(getuid()), &buf, buf.count) >= 0 else { return String(userID) }
         return String(cString: buf)
     }
 

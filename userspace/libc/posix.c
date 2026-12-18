@@ -23,6 +23,7 @@
 #include "string.h"
 #include "errno.h"
 #include "sys.h"
+#include "syslog.h"
 #include "syscall.h"
 #include <stdarg.h>
 
@@ -832,6 +833,10 @@ char* getlogin(void) {
     return getlogin_r(name, sizeof name) == 0 ? name : NULL;
 }
 
+long gethostid(void) {
+    return 0;
+}
+
 int gethostname(char* name, size_t size) {
     struct utsname u;
     if (uname(&u) < 0) {
@@ -864,17 +869,9 @@ int setpriority(int which, id_t who, int prio) {
 
 // ---- system values -------------------------------------------------------------------
 
-// How many cores run programs: the "core N" lines proc_tasks gives.
+// How many cores run programs: what a program's threads can spread over.
 static long cores(void) {
-    static long n;
-    if (n) return n;
-    char buf[8192];
-    long len = proc_tasks(buf, sizeof buf - 1);
-    if (len < 0) return n = 1;
-    buf[len < (long)sizeof buf - 1 ? len : (long)sizeof buf - 1] = 0;
-    for (char* p = buf; (p = strstr(p, "core ")); p += 5)
-        if (p == buf || p[-1] == '\n') n++;
-    return n ? n : (n = 1);
+    return (long)KOS_SVC(0xd, 29, 0, 0, 0, 0, 0);
 }
 
 long sysconf(int name) {
@@ -1197,4 +1194,47 @@ __attribute__((noreturn)) void __stack_chk_fail(void) {
     static const char msg[] = "stack smashing detected\n";
     write(2, msg, sizeof msg - 1);
     abort();
+}
+
+// ---- syslog.h -------------------------------------------------------------------
+// No log daemon: messages go to stderr.
+
+static const char* log_ident;
+static int log_option;
+static int log_mask = 0xff;
+
+void openlog(const char* ident, int option, int facility) {
+    (void)facility;
+    log_ident = ident;
+    log_option = option;
+}
+
+void vsyslog(int priority, const char* format, va_list args) {
+    if (!(log_mask & LOG_MASK(LOG_PRI(priority)))) return;
+    char line[1024];
+    int n = 0;
+    if (log_ident) n = snprintf(line, sizeof line, "%s", log_ident);
+    if (log_option & LOG_PID) n += snprintf(line + n, sizeof line - n, "[%d]", (int)getpid());
+    if (n) n += snprintf(line + n, sizeof line - n, ": ");
+    if (n < (int)sizeof line) n += vsnprintf(line + n, sizeof line - n, format, args);
+    if (n >= (int)sizeof line) n = sizeof line - 1;
+    if (n == 0 || line[n - 1] != '\n') line[n++] = '\n';
+    write(2, line, n);
+}
+
+void syslog(int priority, const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    vsyslog(priority, format, args);
+    va_end(args);
+}
+
+void closelog(void) {
+    log_ident = NULL;
+}
+
+int setlogmask(int mask) {
+    int old = log_mask;
+    if (mask) log_mask = mask;
+    return old;
 }

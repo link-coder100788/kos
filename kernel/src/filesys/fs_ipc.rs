@@ -80,6 +80,14 @@ static FS_CALL_WAIT: WaitQueue = WaitQueue::new();
 /// Blocking call: submit a request and sleep until the response arrives.
 /// It's made as the calling task's user (`scheduler::current_uid`). Safe
 /// to call from any number of tasks.
+/// The task whose call is in flight: for debugging hangs.
+static FS_CALL_HOLDER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Whether a call is in flight, and whose: for debugging hangs.
+pub fn call_busy() -> (bool, u64) {
+    (FS_CALL_BUSY.load(Ordering::Acquire), FS_CALL_HOLDER.load(Ordering::Relaxed))
+}
+
 pub fn fs_call(req: FsRequest) -> FsResponse {
     fs_call_as(crate::scheduler::current_uid(), req)
 }
@@ -90,6 +98,7 @@ pub fn fs_call_as(uid: Uid, req: FsRequest) -> FsResponse {
     FS_CALL_WAIT.wait_until(|| {
         FS_CALL_BUSY.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok()
     });
+    FS_CALL_HOLDER.store(crate::scheduler::current_id() as u64, Ordering::Relaxed);
     // Only one call is ever in flight, so the queues always have room.
     if FS_REQUEST_QUEUE.push((uid, req)).is_err() {
         panic!("fs_call: request queue full");

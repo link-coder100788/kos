@@ -74,4 +74,30 @@ int* __errno_location(void);
 #define EALREADY 114    // already in progress
 #define EINPROGRESS 115 // in progress
 
+// The rest of POSIX's codes (and a few common Linux ones), with Linux's
+// numbers. KOS itself doesn't give these, but software checks for them.
+#define ETXTBSY 26      // a program's file is busy
+#define ENOLCK 37       // no locks available
+#define ENOMSG 42       // no message of the wanted type
+#define EIDRM 43        // the identifier was removed
+#define ENOSTR 60       // not a stream
+#define ENODATA 61      // no data available
+#define ETIME 62        // a timer expired
+#define ENOSR 63        // out of stream resources
+#define EREMOTE 66      // the object is remote
+#define ENOLINK 67      // the link was severed
+#define EPROTO 71       // a protocol error
+#define EMULTIHOP 72    // a multihop was attempted
+#define EBADMSG 74      // a bad message
+#define ESOCKTNOSUPPORT 94 // socket type not supported
+#define EPFNOSUPPORT 96 // protocol family not supported
+#define ENETRESET 102   // the network dropped the connection
+#define ETOOMANYREFS 109 // too many references
+#define EHOSTDOWN 112   // the host is down
+#define ESTALE 116      // a stale file handle
+#define EDQUOT 122      // disk quota exceeded
+#define ECANCELED 125   // cancelled
+#define EOWNERDEAD 130  // a robust mutex's owner died
+#define ENOTRECOVERABLE 131 // the state can't be recovered
+
 #endif //C_ERRNO_H

@@ -24,8 +24,11 @@
 #                   /.kos/lib/tcc) in build/tcc-libs/disk; `make disk` does this
 #   make disk       (re)build disk.img from disk/ + the userspace programs
 #                   (into /programs), the system commands (into /bin), the
-#                   games (into /games) and tcc, discarding anything written to
-#                   it from inside KOS
+#                   games (into /games), tcc and Erlang if it's built,
+#                   discarding anything written to it from inside KOS
+#   make otp        cross-build Erlang/OTP's runtime for KOS and lay out /otp
+#                   and /bin/erl for the disk (heavy the first time: see
+#                   ports/otp/KOS.md); make clean-otp removes it
 #   make pi         build KOS for a Raspberry Pi 5: build/kos-pi5.img
 #                   (PI_UART=debug for the debug connector's UART instead
 #                   of GPIO 14/15's)
@@ -128,7 +131,7 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu user libc games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu user libc otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
 
 all: kos
 
@@ -664,7 +667,10 @@ swift-lsp: $(SWIFT_LSP_DEPS)
 # disk.img is only created when missing, so `make run` never wipes what you
 # wrote to it. `make disk` rebuilds it from scratch.
 
-DISK_MIB := 64
+# Erlang (make otp), once it's built, goes on the disk too: /otp and
+# /bin/erl. It needs the bigger disk.
+OTP_DISK := $(BUILD)/otp/disk
+DISK_MIB := $(if $(wildcard $(OTP_DISK)),128,64)
 
 $(DISK):
 	$(MAKE) disk
@@ -673,7 +679,20 @@ disk: user games swift tcc-disk
 	@# Leave out programs whose sources were deleted.
 	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(GAME_ELFS) $(SWIFT_B64),$(wildcard $(USER_OUT)/disk/programs/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
 	@mkdir -p $(SWIFT_OUT)/disk
-	cargo run -q --release -p kos-mkdisk -- $(DISK) $(DISK_MIB) disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK)
+	cargo run -q --release -p kos-mkdisk -- $(DISK) $(DISK_MIB) disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK) $(wildcard $(OTP_DISK))
+
+# ---- Erlang/OTP -----------------------------------------------------------
+# Cross-builds BEAM, Erlang's runtime, for KOS and lays out /otp and
+# /bin/erl in build/otp/disk, which `make disk` then includes. Needs
+# Erlang/OTP 29.2 and GNU make 4 on this computer (see ports/otp/KOS.md).
+# Not part of any other target: the first build compiles about 500 C files,
+# at low priority (OTP_JOBS, default 4, sets how many at once).
+
+otp:
+	ports/otp/build.sh
+
+clean-otp:
+	rm -rf $(BUILD)/otp
 
 # ---- K-AI ---------------------------------------------------------------
 # Training runs on this computer (see tools/assistant/README.md); the model

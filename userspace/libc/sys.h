@@ -138,8 +138,8 @@ long proc_tasks(char* buf, size_t max);
 // A program acts as the user who started it (root is uid 0, everyone else
 // 1000 and up): it can only read and write what they can.
 
-// The uid this program acts as.
-long getuid(void);
+// The uid this program acts as (unistd.h's uid_t is the same type).
+unsigned int getuid(void);
 
 // Copies uid's account name into buf, NUL-terminated (the number, if no
 // account has it). Returns its length, or -1 if it doesn't fit.

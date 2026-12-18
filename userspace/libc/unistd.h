@@ -102,6 +102,9 @@ int pause(void);
 // KOS has no timers: always 0, and no SIGALRM comes.
 unsigned int alarm(unsigned int s);
 
+// The user this program acts as (sys.h has it too): root is 0, everyone
+// else 1000 and up.
+uid_t getuid(void);
 // KOS has no groups, sessions or process groups: these say each program is
 // its own (getpgrp() is getpid()), and the set calls change nothing.
 uid_t geteuid(void);
@@ -122,6 +125,8 @@ char* getlogin(void);
 int getlogin_r(char* buf, size_t size);
 // The system.hostname setting (uname's nodename).
 int gethostname(char* name, size_t size);
+// KOS has no host id: 0.
+long gethostid(void);
 // "/dev/console" for the console; NULL with ENOTTY for anything else.
 char* ttyname(int fd);
 int ttyname_r(int fd, char* buf, size_t size);

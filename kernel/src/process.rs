@@ -1606,6 +1606,15 @@ pub fn is_running(id: TaskId) -> bool {
 /// Program `id`'s exit status, once it has ended and been reaped: None
 /// while it's still around, Some(None) if there's no such program (or it
 /// ended too long ago to remember).
+/// Up to `len` bytes (at most 256) of program `pid`'s memory at `va`, as
+/// text: for debugging (a hung syscall's path argument).
+pub fn peek_string(pid: TaskId, va: usize, len: usize) -> Option<String> {
+    let mut buf = alloc::vec![0u8; len.min(256)];
+    let table = TABLE.lock();
+    let p = table.processes.iter().find(|p| p.task == pid && !p.exited)?;
+    p.memory.read(va, &mut buf).then(|| String::from_utf8_lossy(&buf).into_owned())
+}
+
 pub fn exit_status(id: TaskId) -> Option<Option<i32>> {
     let table = TABLE.lock();
     if table.processes.iter().any(|p| p.task == id) || table.reaping.contains(&id) {

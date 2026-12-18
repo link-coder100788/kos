@@ -563,6 +563,12 @@ DIR* opendir(const char* path) {
     return dir;
 }
 
+int mkfifo(const char* path, mode_t mode) {
+    (void)path, (void)mode;
+    errno = ENOTSUP;
+    return -1;
+}
+
 int dirfd(DIR* dir) {
     (void)dir;
     errno = ENOTSUP;

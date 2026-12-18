@@ -389,7 +389,9 @@ const char* inet_ntop(int af, const void* addr, char* buf, socklen_t size) {
 
 // ---- looking up hosts ----------------------------------------------------------------
 
-int h_errno;
+// Weak: software that defines its own h_errno (erl_interface does, on
+// systems without gethostbyname_r) gets one variable, not a clash.
+__attribute__((weak)) int h_errno;
 
 // host's IPv4 address (host order) into *out: a number, "localhost", or a
 // name for the kernel's resolver. 0, or an EAI_* error.

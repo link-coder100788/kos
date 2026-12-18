@@ -455,6 +455,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 26 | `u64[4]` → 0; the TLS image: address, `.tdata` size, size, alignment | `pthread_create` |
 | | 27 | thread id, signal → 0 | `pthread_kill` |
 | | 28 | signal set → the signal taken | `sigwait`: waits for one of them, without running a handler |
+| | 29 | → how many cores run programs | `sysconf(_SC_NPROCESSORS_ONLN)` |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
@@ -725,6 +726,8 @@ A `.c` file in `userspace/cmd/` is a system command instead: `make disk` puts it
 
 `ports/` holds software from elsewhere, built unchanged against KOS's C library, as the yardstick for how much of POSIX and standard C it has. Each folder's `KOS.md` says where it came from. The first is Lua 5.4.7 (`ports/lua/`): `lua script.lua` runs a script. Strings, tables, coroutines, `io` files, `os.time`/`os.date` and the whole `math` library work; `os.execute` doesn't yet, since KOS has no shell that runs a command line without a window.
 
+Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `run /bin/erl.elf -noshell -eval io:format("hi~n"),halt().` runs Erlang code; the interactive shell and Elixir are next.
+
 ### In Swift
 
 Programs can be written in Swift, with [Embedded Swift](https://www.swift.org/documentation/embedded/) (Swift without its runtime, for machines with no OS underneath). That needs the swift.org toolchain (`swiftly install latest`): Xcode's has no Embedded standard library for KOS's target. Without it, `make disk` leaves the Swift programs out.
@@ -816,6 +819,7 @@ userspace/
   swift/               Swift programs, one per folder, in /bin
   frameworks/          Swift frameworks (KOSFoundation) and the C library as a Swift module (KOSC)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
+ports/otp/             Erlang/OTP 29.2: build script, one patch, /bin/erl launcher (make otp)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)
 tools/assistant/       K-AI's training: intents, data generator, model, tests, export
