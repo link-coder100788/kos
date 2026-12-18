@@ -568,8 +568,9 @@ pub fn set_current_uid(uid: Uid) {
 
 /// The running task's id. Only meaningful where `can_yield()` is true.
 pub fn current_id() -> TaskId {
+    if !can_yield() { return 0; }
     let mut sched = here().lock();
-    sched.current_task().id
+    if sched.on_idle { 0 } else { sched.current_task().id }
 }
 
 /// Marks the running task Blocked; it stops being scheduled once it yields
