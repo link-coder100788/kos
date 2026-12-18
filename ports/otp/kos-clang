@@ -1,0 +1,38 @@
+#!/bin/sh
+# The C compiler OTP's cross-build uses for KOS: clang for aarch64 with
+# KOS's C library. Compiling (-c, -E, -S, -M) only adds the target and the
+# library's headers; linking also adds build/libc.a (which holds crt1's
+# _start) and links a static PIE the way `make user` does. Libraries a Unix
+# program would ask for (-lm, -lpthread, -ldl...) are all in libc.a, so
+# those flags are dropped. (-lz isn't: it's OTP's own bundled zlib.)
+#
+# The library's headers come in with -isystem, after the program's own -I
+# folders, since erts has headers named like ours (sys.h). __KOS__ is
+# defined, for the few places OTP is patched to work without fork, and
+# KOS_STANDARD_HEADERS keeps sys.h (KOS's own API) out of stdlib.h.
+KOS=$(cd "$(dirname "$0")/../.." && pwd)
+LIBC_A="$KOS/build/libc.a"
+
+link=yes
+for a in "$@"; do
+    case "$a" in -c|-E|-S|-M|-MM) link=no ;; esac
+done
+
+set -- "$@" END
+for a in "$@"; do
+    shift
+    case "$a" in
+        END) break ;;
+        -lm|-lpthread|-ldl|-lrt|-lutil|-lc) ;;
+        -pthread) ;;
+        *) set -- "$@" "$a" ;;
+    esac
+done
+
+if [ $link = yes ]; then
+    exec clang -target aarch64-none-elf -fPIE -D__KOS__ -DKOS_STANDARD_HEADERS -isystem "$KOS/userspace/libc" \
+        -fuse-ld=lld -nostdlib -static -Wl,-pie -Wl,--image-base=0 -Wl,--gc-sections \
+        "$@" "$LIBC_A"
+else
+    exec clang -target aarch64-none-elf -fPIE -D__KOS__ -DKOS_STANDARD_HEADERS -isystem "$KOS/userspace/libc" "$@"
+fi

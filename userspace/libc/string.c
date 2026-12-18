@@ -246,6 +246,7 @@ char* strerror(int e) {
         case EOVERFLOW: return "value too large";
         case ENOTEMPTY: return "directory not empty";
         case ENOTSUP: return "not supported";
+        case EILSEQ: return "invalid or incomplete multibyte character";
         case ETIMEDOUT: return "timed out";
         case ECONNREFUSED: return "connection refused";
         case ENOTSOCK: return "not a socket";

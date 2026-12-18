@@ -427,13 +427,16 @@ struct Thread {
     sig_blocked: u32,
     /// While in sigsuspend: the mask to go back to once a handler is done.
     sig_restore: Option<u32>,
+    /// While in sigwait: the signals it waits for, which are queued even
+    /// when the program has no handler for them.
+    sig_waiting: u32,
     /// Where to write 0 (and futex-wake) when it ends, for pthread_join.
     clear_tid: usize,
 }
 
 impl Thread {
     fn new(tid: TaskId, blocked: u32) -> Self {
-        Self { tid, sig_pending: 0, sig_blocked: blocked, sig_restore: None, clear_tid: 0 }
+        Self { tid, sig_pending: 0, sig_blocked: blocked, sig_restore: None, sig_waiting: 0, clear_tid: 0 }
     }
 }
 
@@ -1072,7 +1075,13 @@ fn signal_action(p: &mut Process, sig: u32, thread: Option<TaskId>) -> Option<i3
         Some(128 + sig as i32)
     } else if p.sig_ignored & bit != 0 {
         None
-    } else if p.sig_handled & bit != 0 && p.sig_entry != 0 {
+    } else if (p.sig_handled & bit != 0 && p.sig_entry != 0)
+        || p.threads.iter().any(|t| t.sig_waiting & bit != 0)
+        || (SIG_DEFAULT_IGNORED & bit == 0 && blocked_by_target(p, bit, thread))
+    {
+        // Handled, waited for (sigwait), or blocked: queued. A blocked
+        // signal with no handler stays pending until it's unblocked, and
+        // only then does its default action (apply_default_signals).
         match thread.and_then(|tid| p.threads.iter_mut().find(|t| t.tid == tid)) {
             Some(t) => t.sig_pending |= bit,
             None => p.sig_pending |= bit,
@@ -1083,6 +1092,55 @@ fn signal_action(p: &mut Process, sig: u32, thread: Option<TaskId>) -> Option<i3
         None
     } else {
         Some(128 + sig as i32)
+    }
+}
+
+/// Whether `bit` is blocked where it's going: by `thread`, or for a signal
+/// to the whole program, by every thread.
+fn blocked_by_target(p: &Process, bit: u32, thread: Option<TaskId>) -> bool {
+    match thread.and_then(|tid| p.threads.iter().find(|t| t.tid == tid)) {
+        Some(t) => t.sig_blocked & bit != 0,
+        None => !p.threads.is_empty() && p.threads.iter().all(|t| t.sig_blocked & bit != 0),
+    }
+}
+
+/// Takes the pending signals with no handler that are no longer blocked
+/// (a mask changed), and returns the status their default action ends the
+/// program with, if one does. Signals ignored by default just go.
+fn take_default_signals(p: &mut Process) -> Option<i32> {
+    let handled = if p.sig_entry != 0 { p.sig_handled } else { 0 };
+    let waiting = p.threads.iter().fold(0, |a, t| a | t.sig_waiting);
+    let unblocked_somewhere = p.threads.iter().fold(0, |a, t| a | !t.sig_blocked);
+    let harmless = p.sig_ignored | SIG_DEFAULT_IGNORED;
+    let mut status = None;
+    let mut take = |pending: &mut u32, unblocked: u32| {
+        let due = *pending & !handled & !waiting & unblocked;
+        *pending &= !due;
+        let fatal = due & !harmless;
+        if fatal != 0 && status.is_none() {
+            status = Some(128 + fatal.trailing_zeros() as i32);
+        }
+    };
+    for t in p.threads.iter_mut() {
+        take(&mut t.sig_pending, !t.sig_blocked);
+    }
+    take(&mut p.sig_pending, unblocked_somewhere);
+    update_pending(p);
+    status
+}
+
+/// After the calling thread's mask changed: does the default action of any
+/// pending signal with no handler that it unblocked (ending the program,
+/// for most). Called from the system calls that change masks, not from
+/// signal delivery, which runs inside the scheduler.
+pub fn apply_default_signals() {
+    if PENDING_PROGRAMS.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    if let Some(Some(status)) = with_current(take_default_signals) {
+        let id = scheduler::current_pid();
+        set_status_of(id, status);
+        scheduler::kill_process(id);
     }
 }
 
@@ -1188,7 +1246,7 @@ pub fn signal_setup(entry: usize, handled: u32, ignored: u32) {
 /// sigprocmask, for the calling thread: `how` 0 blocks `set` too, 1
 /// unblocks it, 2 makes it the mask, 3 only asks. Returns the mask before.
 pub fn signal_mask(how: u64, set: u32) -> Result<u32, &'static str> {
-    with_current_thread(|p, i| {
+    let old = with_current_thread(|p, i| {
         let t = &mut p.threads[i];
         let old = t.sig_blocked;
         t.sig_blocked = match how {
@@ -1199,7 +1257,10 @@ pub fn signal_mask(how: u64, set: u32) -> Result<u32, &'static str> {
             _ => return Err("bad how"),
         } & !SIG_UNCATCHABLE;
         Ok(old)
-    }).unwrap_or(Err("not a program"))
+    })
+    .unwrap_or(Err("not a program"));
+    apply_default_signals();
+    old
 }
 
 /// The signals pending for the calling thread (its own and its program's).
@@ -1221,6 +1282,52 @@ pub fn signal_suspend(mask: u32) {
         return;
     }
     SIGNALLED.wait_until(|| signal_pending() || scheduler::current_killed());
+    // What woke it may be a signal with no handler that `mask` unblocked.
+    apply_default_signals();
+}
+
+/// sigwait: waits until a signal in `set` is pending for the calling
+/// thread, takes it without running a handler, and returns it. While it
+/// waits, signals in `set` are queued even if the program doesn't handle
+/// them (they should be blocked, as POSIX asks). None if a signal outside
+/// `set` that isn't blocked arrived first (EINTR) or the thread was killed.
+pub fn signal_wait(set: u32) -> Option<u32> {
+    let set = set & !SIG_UNCATCHABLE;
+    let take = || {
+        with_current_thread(|p, i| {
+            let mine = p.threads[i].sig_pending & set;
+            let sig = if mine != 0 {
+                let sig = mine.trailing_zeros();
+                p.threads[i].sig_pending &= !(1 << sig);
+                sig
+            } else if p.sig_pending & set != 0 {
+                let sig = (p.sig_pending & set).trailing_zeros();
+                p.sig_pending &= !(1 << sig);
+                sig
+            } else {
+                p.threads[i].sig_waiting = set;
+                return None;
+            };
+            p.threads[i].sig_waiting = 0;
+            update_pending(p);
+            Some(sig)
+        })
+        .flatten()
+    };
+    let interrupted = || signal_pending() || scheduler::current_killed();
+    let ready = || {
+        with_current_thread(|p, i| (p.sig_pending | p.threads[i].sig_pending) & set != 0).unwrap_or(false)
+    };
+    loop {
+        if let Some(sig) = take() {
+            return Some(sig);
+        }
+        SIGNALLED.wait_until(|| ready() || interrupted());
+        if !ready() && interrupted() {
+            with_current_thread(|p, i| p.threads[i].sig_waiting = 0);
+            return None;
+        }
+    }
 }
 
 /// Delivers a pending signal to the current thread, whose saved registers
@@ -1292,6 +1399,7 @@ pub fn signal_return(frame: &mut crate::scheduler::task::TrapFrame, ctx: usize) 
     frame.fpsr = c.fpsr;
     frame.q = c.q;
     with_current_thread(|p, i| p.threads[i].sig_blocked = c.blocked as u32 & !SIG_UNCATCHABLE);
+    apply_default_signals();
 }
 
 // ---- threads ----------------------------------------------------------------------

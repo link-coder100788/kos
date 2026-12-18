@@ -130,13 +130,20 @@ int killpg(pid_t pgrp, int sig);
 // NULL). A blocked signal stays pending until unblocked. SIGKILL and
 // SIGSTOP can't be blocked.
 int sigprocmask(int how, const sigset_t* set, sigset_t* old);
-// The same (KOS has one thread per program); returns an error number.
+// The same, for the calling thread (each thread has its own mask);
+// returns an error number.
 int pthread_sigmask(int how, const sigset_t* set, sigset_t* old);
 // The signals that are pending (blocked ones).
 int sigpending(sigset_t* set);
 // Waits for a signal with *mask as the blocked mask, then runs its handler
 // and returns -1 with EINTR (and the old mask back).
 int sigsuspend(const sigset_t* mask);
+// Waits until one of the signals in *set is pending, takes it without
+// running its handler, and puts it in *sig. Returns 0, or an error number
+// (EINTR if a signal outside *set that isn't blocked came first). Block
+// the signals in *set first, as POSIX asks; they're held for sigwait even
+// if the program has no handler for them.
+int sigwait(const sigset_t* set, int* sig);
 
 int sigemptyset(sigset_t* set);
 int sigfillset(sigset_t* set);

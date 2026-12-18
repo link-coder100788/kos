@@ -1,10 +1,15 @@
-// sqrt and rounding: one instruction each (see math.h). tcc's assembler
+// sqrt, sqrtf and rounding: one instruction each (see math.h). tcc's assembler
 // can't write these, so each is spelled as its encoding, all on d0.
 
 .text
 .global sqrt
 sqrt:
     .int 0x1e61c000  // fsqrt d0, d0
+    ret
+
+.global sqrtf
+sqrtf:
+    .int 0x1e21c000  // fsqrt s0, s0
     ret
 
 .global floor

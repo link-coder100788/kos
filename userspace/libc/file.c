@@ -14,6 +14,7 @@
 #include "unistd.h"
 #include "sys/stat.h"
 #include "dirent.h"
+#include "utime.h"
 #include <stdarg.h>
 
 // ---- file descriptors ---------------------------------------------------------
@@ -24,6 +25,7 @@ int __kos_failed(void) {
     const char* why = last_error();
     if (strstr(why, "no such file")) errno = ENOENT;
     else if (strstr(why, "timed out")) errno = ETIMEDOUT;
+    else if (strstr(why, "interrupted")) errno = EINTR;
     else if (strstr(why, "couldn't connect")) errno = ECONNREFUSED;
     else if (strstr(why, "couldn't find host") || strstr(why, "can't look up") || strstr(why, "has no address")) errno = EHOSTUNREACH;
     else if (strstr(why, "no network")) errno = ENETDOWN;
@@ -490,6 +492,14 @@ int stat(const char* path, struct stat* st) {
     return 0;
 }
 
+int utime(const char* path, const struct utimbuf* times) {
+    (void)times;
+    struct stat st;
+    if (stat(path, &st) < 0) return -1;
+    errno = ENOTSUP;
+    return -1;
+}
+
 int lstat(const char* path, struct stat* st) {
     return stat(path, st);
 }
@@ -551,6 +561,12 @@ DIR* opendir(const char* path) {
         return NULL;
     }
     return dir;
+}
+
+int dirfd(DIR* dir) {
+    (void)dir;
+    errno = ENOTSUP;
+    return -1;
 }
 
 struct dirent* readdir(DIR* dir) {

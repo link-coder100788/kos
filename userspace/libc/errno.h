@@ -46,6 +46,7 @@ int* __errno_location(void);
 #define ENAMETOOLONG 36 // a name too long
 #define ENOSYS 38       // KOS can't do that
 #define EOVERFLOW 75    // a value too big for its type
+#define EILSEQ 84       // bytes that aren't a character (not UTF-8)
 #define ENOTEMPTY 39    // the folder isn't empty
 #define ELOOP 40        // too many links to follow
 #define ENOTSUP 95      // not supported

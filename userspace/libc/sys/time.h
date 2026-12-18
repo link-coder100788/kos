@@ -16,4 +16,7 @@ struct timeval {
 // clock can't be read.
 int gettimeofday(struct timeval* tv, void* tz);
 
+// As on most Unix systems, sys/time.h also gives select (sys/select.h).
+#include "select.h"
+
 #endif //C_SYS_TIME_H

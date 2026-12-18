@@ -1316,6 +1316,168 @@ int main(int argc, char** argv) {
     remove_file(PROGRAM);
 }
 
+/// The C library pieces software ported to KOS (BEAM first) needed: the
+/// scanf family, more of libm, wide characters, sigwait, and the calls
+/// KOS can't do failing with the right errno rather than being missing.
+fn test_libc_for_ports() {
+    const SOURCE: &str = "/libc_ports.c";
+    const PROGRAM: &str = "/libc_ports.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <math.h>
+#include <time.h>
+#include <wchar.h>
+#include <signal.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <utime.h>
+#include <stdarg.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; } } while (0)
+#define NEAR(a, b) (fabs((a) - (b)) <= 1e-14 * fabs(b) + 1e-300)
+
+static int fmt(char* buf, const char* f, ...) {
+    va_list ap;
+    va_start(ap, f);
+    int n = vsprintf(buf, f, ap);
+    va_end(ap);
+    return n;
+}
+
+static int run_self(char* mode) {
+    char* argv[] = { "libc_ports", mode, NULL };
+    pid_t pid;
+    int st;
+    if (posix_spawn(&pid, "/libc_ports", NULL, NULL, argv, environ)) return -1;
+    if (waitpid(pid, &st, 0) != pid) return -1;
+    return WEXITSTATUS(st);
+}
+
+static void* send_usr2(void* arg) {
+    (void)arg;
+    usleep(20000);
+    kill(getpid(), SIGUSR2);
+    return NULL;
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1) {
+        // A blocked signal with no handler waits, pending; unblocking it
+        // then does its default action (SIGTERM: ending with 143).
+        sigset_t term, pending;
+        sigemptyset(&term);
+        sigaddset(&term, SIGTERM);
+        sigprocmask(SIG_BLOCK, &term, NULL);
+        raise(SIGTERM);
+        sigpending(&pending);
+        if (!sigismember(&pending, SIGTERM)) return 1;
+        sigprocmask(SIG_UNBLOCK, &term, NULL);
+        return 2;
+    }
+
+    // scanf
+    int a = 0, n = 0; unsigned x = 0; double d = 0; char s[16], t[16]; long long q = 0;
+    CHECK(sscanf("  -42 0x1f 3.5e2 hello  abc:xyz 123456789012", "%d %x %lf %15s %[a-z]:%*s %lld%n", &a, &x, &d, s, t, &q, &n) == 6);
+    CHECK(a == -42 && x == 0x1f && d == 350 && !strcmp(s, "hello") && !strcmp(t, "abc") && q == 123456789012LL && n == 44);
+    CHECK(sscanf("", "%d", &a) == EOF && sscanf("abc", "%d", &a) == 0);
+    FILE* f = fopen("/libc_ports.txt", "w");
+    fputs("7 seven\n", f);
+    fclose(f);
+    f = fopen("/libc_ports.txt", "r");
+    CHECK(fscanf(f, "%d %15s", &a, s) == 2 && a == 7 && !strcmp(s, "seven"));
+    CHECK(fscanf(f, "%d", &a) == EOF);
+    fclose(f);
+
+    // libm
+    CHECK(NEAR(sinh(1.0), 1.1752011936438014) && NEAR(cosh(1.0), 1.5430806348152437) && NEAR(tanh(0.5), 0.46211715726000974));
+    CHECK(NEAR(asinh(1.0), 0.88137358701954305) && NEAR(acosh(2.0), 1.3169578969248166) && NEAR(atanh(0.5), 0.54930614433405489));
+    CHECK(NEAR(erf(0.5), 0.52049987781304654) && NEAR(erfc(3.0), 2.2090496998585441e-05) && NEAR(erfc(10.0), 2.0884875837625447e-45));
+    CHECK(NEAR(expm1(1e-10), 1.00000000005e-10) && NEAR(log1p(1e-10), 9.9999999995e-11) && NEAR(cbrt(-27.0), -3.0));
+    CHECK(lround(2.5) == 3 && lround(-2.5) == -3 && sqrtf(2.0f) == (float)sqrt(2.0));
+
+    // wide characters
+    const char* text = "h\xc3\xa9llo \xe4\xb8\x96\xe7\x95\x8c";   // "héllo 世界"
+    wchar_t w[16];
+    char back[32];
+    CHECK(mbstowcs(w, text, 16) == 8 && w[1] == 0xe9 && w[6] == 0x4e16);
+    CHECK(wcstombs(back, w, sizeof back) == strlen(text) && !strcmp(back, text));
+    CHECK(wcswidth(w, 8) == 10 && wcwidth(0x301) == 0 && wcwidth(L'\t') == -1);
+    CHECK(mbtowc(w, "\xc0\x80", 2) == -1 && errno == EILSEQ);
+
+    // sigwait: a signal this program raises, and one from another thread
+    sigset_t set;
+    int sig = 0;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGUSR2);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
+    raise(SIGUSR1);
+    CHECK(sigwait(&set, &sig) == 0 && sig == SIGUSR1);
+    pthread_t th;
+    pthread_create(&th, NULL, send_usr2, NULL);
+    CHECK(sigwait(&set, &sig) == 0 && sig == SIGUSR2);
+    pthread_join(th, NULL);
+
+    CHECK(run_self("unblock") == 143);
+
+    // What KOS can't do fails with the right errno.
+    errno = 0;
+    CHECK(fork() == -1 && errno == ENOSYS);
+    CHECK(utime("/libc_ports.txt", NULL) == -1 && errno == ENOTSUP);
+    CHECK(utime("/no/such/file", NULL) == -1 && errno == ENOENT);
+    DIR* dir = opendir("/");
+    CHECK(dir && dirfd(dir) == -1 && errno == ENOTSUP);
+    closedir(dir);
+    int sock = socket(AF_INET, SOCK_DGRAM, 0);
+    struct ip_mreq mreq;
+    memset(&mreq, 0, sizeof mreq);
+    CHECK(setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof mreq) == -1 && errno == ENOPROTOOPT);
+    CHECK(setsockopt(sock, IPPROTO_IP, IP_TTL, &a, sizeof a) == 0);
+    char control[64], byte = 1;
+    struct iovec iov = { &byte, 1 };
+    struct msghdr msg;
+    memset(&msg, 0, sizeof msg);
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control;
+    msg.msg_controllen = sizeof control;
+    CHECK(sendmsg(sock, &msg, 0) == -1 && errno == EOPNOTSUPP);
+    close(sock);
+
+    // Small additions.
+    char name[IF_NAMESIZE];
+    CHECK(if_nametoindex("eth0") == 1 && if_nametoindex("wlan9") == 0 && !strcmp(if_indextoname(1, name), "eth0"));
+    struct if_nameindex* ifs = if_nameindex();
+    CHECK(ifs && ifs[0].if_index == 1 && ifs[1].if_index == 0);
+    if_freenameindex(ifs);
+    time_t zero = 0;
+    struct tm tm;
+    CHECK(!strcmp(asctime(gmtime_r(&zero, &tm)), "Thu Jan  1 00:00:00 1970\n") && strlen(ctime(&zero)) == 25);
+    char buf[32];
+    CHECK(fmt(buf, "%d-%s", 5, "x") == 3 && !strcmp(buf, "5-x"));
+
+    remove("/libc_ports.txt");
+    printf("%d failed\n", failures);
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc failed: {}", printed);
+    let (status, printed) = run_program(PROGRAM, "", 30_000);
+    assert_eq!((status, printed.as_str()), (0, "0 failed\n"));
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// A clang-built program with `__thread` variables (/programs/threads_demo):
 /// each thread gets its own copies, starting as the program's image.
 fn test_thread_local_storage() {
@@ -1451,6 +1613,7 @@ pub fn run() {
         &test_posix_system_calls,
         &test_pthreads,
         &test_thread_local_storage,
+        &test_libc_for_ports,
         &test_programs_can_start_at_main,
         &test_lua_runs_a_script,
         &test_swift_program_runs,

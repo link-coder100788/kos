@@ -9,6 +9,7 @@
 #include "netinet/tcp.h"
 #include "arpa/inet.h"
 #include "netdb.h"
+#include "net/if.h"
 #include "unistd.h"
 #include "sys/stat.h"
 #include "fcntl.h"
@@ -192,6 +193,12 @@ ssize_t recv(int fd, void* buf, size_t n, int flags) {
 }
 
 ssize_t sendmsg(int fd, const struct msghdr* msg, int flags) {
+    // Control messages (passing descriptors, SCM_RIGHTS) can't be sent:
+    // fail rather than drop them.
+    if (msg->msg_control && msg->msg_controllen) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
     size_t len = 0;
     for (size_t i = 0; i < msg->msg_iovlen; i++) len += msg->msg_iov[i].iov_len;
     char* buf = malloc(len ? len : 1);
@@ -266,8 +273,14 @@ static int is_socket(int fd) {
 }
 
 int setsockopt(int fd, int level, int name, const void* value, socklen_t len) {
-    (void)level, (void)name, (void)value, (void)len;
-    return is_socket(fd) ? 0 : -1;
+    (void)value, (void)len;
+    if (!is_socket(fd)) return -1;
+    // No multicast: say so, rather than join a group nothing will arrive on.
+    if ((level == IPPROTO_IP && name == IP_ADD_MEMBERSHIP) || (level == IPPROTO_IPV6 && name == IPV6_JOIN_GROUP)) {
+        errno = ENOPROTOOPT;
+        return -1;
+    }
+    return 0;
 }
 
 int getsockopt(int fd, int level, int name, void* value, socklen_t* len) {
@@ -586,4 +599,40 @@ struct protoent* getprotobynumber(int proto) {
         case IPPROTO_UDP: return proto_entry("udp", proto);
         default: return NULL;
     }
+}
+
+// ---- interfaces (net/if.h) --------------------------------------------------------
+// KOS has one network interface: the network card, eth0.
+
+unsigned int if_nametoindex(const char* name) {
+    return strcmp(name, "eth0") == 0 ? 1 : 0;
+}
+
+char* if_indextoname(unsigned int index, char* buf) {
+    if (index != 1) {
+        errno = ENXIO;
+        return NULL;
+    }
+    strcpy(buf, "eth0");
+    return buf;
+}
+
+struct if_nameindex* if_nameindex(void) {
+    // The list and the name in one allocation, so if_freenameindex is free().
+    struct if_nameindex* list = malloc(2 * sizeof *list + IF_NAMESIZE);
+    if (!list) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    char* name = (char*)(list + 2);
+    strcpy(name, "eth0");
+    list[0].if_index = 1;
+    list[0].if_name = name;
+    list[1].if_index = 0;
+    list[1].if_name = NULL;
+    return list;
+}
+
+void if_freenameindex(struct if_nameindex* list) {
+    free(list);
 }

@@ -379,6 +379,15 @@ int execve(const char* path, char* const argv[], char* const envp[]) {
     return exec_found(found, argv, envp);
 }
 
+pid_t fork(void) {
+    errno = ENOSYS;
+    return -1;
+}
+
+pid_t vfork(void) {
+    return fork();
+}
+
 int execv(const char* path, char* const argv[]) {
     return execve(path, argv, environ);
 }

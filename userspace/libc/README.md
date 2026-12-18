@@ -22,14 +22,14 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 
 | Header | What's in it |
 |---|---|
-| `stdio.h` | `printf` and family (`snprintf`, `asprintf`, `dprintf`...), and `FILE` streams: `fopen`, `fread`, `fgets`, `fprintf`, `fseek`... |
+| `stdio.h` | `printf` and family (`snprintf`, `asprintf`, `dprintf`...), and `FILE` streams: `fopen`, `fread`, `fgets`, `fprintf`, `fseek`..., and the `scanf` family (`sscanf`, `fscanf`...) |
 | `stdlib.h` | `malloc`/`calloc`/`realloc`/`free`, `strtol`/`strtod`/`atoi`, `qsort`/`bsearch`, `rand`, `getenv`/`setenv`/`putenv`, `exit`/`atexit`/`abort` |
 | `string.h`, `strings.h` | String and memory functions: `memcpy`, `strlen`, `strcmp`, `strstr`, `strtok_r`, `strdup`, `strerror`... |
 | `ctype.h` | `isdigit`, `isalpha`, `toupper`..., for ASCII |
-| `math.h` | `sin cos tan asin acos atan atan2 exp exp2 log log2 log10 pow sqrt hypot floor ceil round trunc fmod`..., written from scratch (`math.c` explains each) |
-| `time.h`, `sys/time.h` | `time`, `localtime`, `gmtime`, `mktime`, `timegm`, `strftime`, `clock`, `gettimeofday` |
+| `math.h` | `sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh exp exp2 expm1 log log2 log10 log1p pow sqrt cbrt hypot erf erfc floor ceil round lround trunc fmod`..., written from scratch (`math.c` explains each) |
+| `time.h`, `sys/time.h` | `time`, `localtime`, `gmtime`, `mktime`, `timegm`, `strftime`, `ctime`, `asctime`, `clock`, `gettimeofday` |
 | `setjmp.h` | `setjmp`, `longjmp` |
-| `signal.h` | `signal`, `sigaction`, `raise`, `kill`, `sigprocmask`, `sigsuspend`, signal sets |
+| `signal.h` | `signal`, `sigaction`, `raise`, `kill`, `sigprocmask`, `sigsuspend`, `sigwait`, signal sets |
 | `assert.h`, `errno.h`, `limits.h`, `stdint.h`, `inttypes.h`, `locale.h` | The usual definitions; one locale, `"C"` |
 
 ### POSIX
@@ -55,6 +55,10 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 | `sys/stat.h` | `stat`, `lstat`, `fstat`, `mkdir`, `chmod`, `umask` |
 | `dirent.h` | `opendir`, `readdir`, `rewinddir`, `closedir` |
 | `sys/types.h` | `ssize_t`, `off_t`, `pid_t`, `uid_t`... |
+| `wchar.h` | Wide characters over UTF-8: `mbrtowc`, `wcrtomb`, `mbstowcs`, `wcwidth`, `wcswidth`...; `stdlib.h` has `mblen`, `mbtowc`, `wctomb` |
+| `net/if.h` | `if_nametoindex`, `if_nameindex`... (one interface, `eth0`), `struct ifreq` |
+| `utime.h` | `utime` (fails with `ENOTSUP`: programs can't set a file's times) |
+| `memory.h` | The old name for `string.h`'s memory functions |
 
 ### KOS
 
@@ -87,15 +91,16 @@ The headers say each of these where it applies. They're collected here so portin
 - **Permissions are simpler.** A file has an owner, who may always read and write it, plus two flags saying whether others may read and write it. There are no groups, execute bits, links or file times. `st_mode` is built from those flags, and the `st_*time` fields are 0.
 - **The environment** comes from whoever started the program: its parent's `environ` (or what it gave `posix_spawn`/`execve`), or `PATH=/bin`, `HOME`, `USER` and `LOGNAME` from the shell and desktop. A program with its own `_start` (no crt1) reads it the first time it calls `getenv`.
 - **Memory mappings are anonymous.** `mmap` gives each mapping its own region (60 GiB of room) whose pages get memory when first touched, so big reservations are cheap. A file mapping is a private copy read in at `mmap`. An untouched page of a `PROT_NONE` region faults, but any touched page stays readable and writable whatever `mprotect` says later.
-- **Signals come from `kill`, `raise`, Ctrl+C and child programs ending** (SIGCHLD). There are no timers (`alarm`, `setitimer`), no SIGSEGV or SIGPIPE (a bad address ends the program, and a write to a closed pipe gives `EPIPE`), and stopping isn't a thing (SIGSTOP ends the program). A handled signal cuts short `sleep`, `nanosleep`, `poll`, `select`, `pause` and `waitpid` (`EINTR`); other calls finish first.
-- **Sockets are TCP and UDP over IPv4.** `bind` only picks the port, `connect` waits until it's connected even on a non-blocking socket, and socket options do nothing. There are no Unix-domain sockets or `socketpair`.
+- **Signals come from `kill`, `raise`, Ctrl+C and child programs ending** (SIGCHLD). There are no timers (`alarm`, `setitimer`), no SIGSEGV or SIGPIPE (a bad address ends the program, and a write to a closed pipe gives `EPIPE`), and stopping isn't a thing (SIGSTOP ends the program). A handled signal cuts short `sleep`, `nanosleep`, `poll`, `select`, `pause` and `waitpid` (`EINTR`); other calls finish first. A blocked signal stays pending until it's unblocked (or taken with `sigwait`), even one with no handler, whose default action happens then.
+- **Sockets are TCP and UDP over IPv4.** `bind` only picks the port, `connect` waits until it's connected even on a non-blocking socket, and socket options do nothing, except that joining a multicast group fails (`ENOPROTOOPT`). There are no Unix-domain sockets or `socketpair`, and no passing descriptors (`sendmsg` with control data fails with `EOPNOTSUPP`).
 - **The console is always line by line.** `tcsetattr` is accepted, but raw mode still reads whole lines.
 - **Threads** are kernel tasks sharing the program's memory and files, spread over the program cores (two under QEMU). Each has its own `errno`, signal mask and thread-local storage (clang's `__thread`; tcc has none). `exit()` or a crash in any thread ends them all. `pthread_cancel` only sets a flag for `pthread_testcancel`, and mutexes, condition variables and semaphores can't be shared between programs.
-- **Processes start with `posix_spawn`, not `fork`.** A new program gets only descriptors 0-2 (file actions onto those work). `execve` and friends start the program, wait, and exit with its status, so its pid differs from the caller's. Program paths may leave out `.elf`, `.elf.b64` or `.kbin`. `waitpid` statuses always say the program exited (Ctrl+C gives 130, killed 137, crashed 139). `system()` and `popen()` still fail with `ENOSYS`, since there's no `sh -c` yet.
+- **Processes start with `posix_spawn`, not `fork`** (which always fails with `ENOSYS`). A new program gets only descriptors 0-2 (file actions onto those work). `execve` and friends start the program, wait, and exit with its status, so its pid differs from the caller's. Program paths may leave out `.elf`, `.elf.b64` or `.kbin`. `waitpid` statuses always say the program exited (Ctrl+C gives 130, killed 137, crashed 139). `system()` and `popen()` still fail with `ENOSYS`, since there's no `sh -c` yet.
 - **The console only gives input to programs started with `run`.** For any other program, reading stdin from the console gets end-of-file at once. Ctrl+D on an empty line is end-of-file.
 - **Numbers:** `strtol` and friends don't detect overflow (no `ERANGE`). `strtod` has no hex floats. `printf` has no `%n` or `L`. The maths functions don't set `errno`.
-- **Only `"C"`:** there are no other locales, and wide characters aren't supported (`wchar.h` doesn't exist).
-- **Not here yet:** `fork`, timers (`alarm`, `setitimer`, `timer_create`), IPv6, links, and `wchar.h`.
+- **Only `"C"`, in UTF-8:** there are no other locales. Wide characters are Unicode code points, converted to and from UTF-8.
+- **`stdlib.h` includes `sys.h`**, KOS's own functions (`alloc`, `spawn`...), for KOS programs. Software ported from elsewhere, which may use those names itself, defines `KOS_STANDARD_HEADERS` to leave it out.
+- **Not here yet:** timers (`alarm`, `setitimer`, `timer_create`), IPv6, links, and setting a file's times (`utime` fails with `ENOTSUP`).
 
 ## The sources
 
@@ -104,10 +109,13 @@ The headers say each of these where it applies. They're collected here so portin
 | `sys.c` | `sys.h`: the syscall wrappers, `exit`/`atexit`, arguments |
 | `syscall.s` | `kos_syscall`: the `svc` instruction (tcc can't do inline asm) |
 | `stdio.c` | The `printf` formatter and its front ends |
+| `scanf.c` | The `scanf` family |
+| `wchar.c` | `wchar.h`, and `stdlib.h`'s multibyte functions |
+| `int128.c` | 128-bit division (`__udivti3` and the rest), which clang calls for `__int128` (not built by tcc) |
 | `file.c` | File descriptors, `FILE` streams, `sys/stat.h`, `dirent.h`, `assert` |
 | `stdlib.c` | `malloc` and friends, number parsing, `qsort`, `rand`, the environment, `locale.h` and `signal.h` |
 | `string.c` | `string.h` |
-| `math.c`, `fp.s` | `math.h`. `fp.s` has `sqrt` and rounding as single instructions |
+| `math.c`, `fp.s` | `math.h`. `fp.s` has `sqrt`, `sqrtf` and rounding as single instructions |
 | `process.c` | `spawn.h`, the exec family, `getppid`, `sys/wait.h` |
 | `posix.c` | `sys/mman.h`, POSIX clocks and sleeping, `signal.h`, `poll`/`select`, `readv`/`writev`, `termios.h`, `sys/resource.h`, `pwd.h`, `dlfcn.h`, `getopt` and the rest of `unistd.h` |
 | `socket.c` | `sys/socket.h`, `arpa/inet.h`, `netdb.h` |

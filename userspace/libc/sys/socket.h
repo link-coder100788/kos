@@ -56,6 +56,7 @@ typedef unsigned short sa_family_t;
 #define MSG_OOB 0x1
 #define MSG_PEEK 0x2
 #define MSG_DONTROUTE 0x4
+#define MSG_CTRUNC 0x8
 #define MSG_TRUNC 0x20
 #define MSG_DONTWAIT 0x40
 #define MSG_EOR 0x80
@@ -97,6 +98,12 @@ struct cmsghdr {
     int cmsg_level;
     int cmsg_type;
 };
+// KOS sends no control messages (it can't pass descriptors between
+// programs), so a message never has any: CMSG_FIRSTHDR is always NULL,
+// recvmsg sets msg_controllen to 0, and sendmsg with control data fails
+// with EOPNOTSUPP. SCM_RIGHTS is defined for code that
+// mentions it.
+#define SCM_RIGHTS 1
 #define CMSG_FIRSTHDR(m) ((struct cmsghdr*)0)
 #define CMSG_NXTHDR(m, c) ((struct cmsghdr*)0)
 #define CMSG_DATA(c) ((unsigned char*)((c) + 1))
@@ -131,7 +138,9 @@ int getsockname(int fd, struct sockaddr* addr, socklen_t* len);
 int getpeername(int fd, struct sockaddr* addr, socklen_t* len);
 // SHUT_WR or SHUT_RDWR ends a connection's sending; SHUT_RD does nothing.
 int shutdown(int fd, int how);
-// Options are accepted and ignored; getsockopt gives SO_TYPE, SO_ERROR (0),
+// Options are accepted and ignored, except joining a multicast group
+// (IP_ADD_MEMBERSHIP, IPV6_JOIN_GROUP), which fails with ENOPROTOOPT: KOS
+// has no multicast. getsockopt gives SO_TYPE, SO_ERROR (0),
 // SO_ACCEPTCONN and buffer sizes, and 0 for the rest.
 int setsockopt(int fd, int level, int name, const void* value, socklen_t len);
 int getsockopt(int fd, int level, int name, void* value, socklen_t* len);

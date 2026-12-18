@@ -40,8 +40,31 @@ double acos(double x);
 double atan(double x);
 double atan2(double y, double x);
 
+// e^x - 1 and ln(1 + x), accurate for x near 0 (where exp(x) - 1 and
+// log(1 + x) lose every digit).
+double expm1(double x);
+double log1p(double x);
+
+// Hyperbolic functions and their inverses. acosh takes x >= 1 and atanh
+// -1..1 (NaN outside; atanh(+-1) is +-infinity).
+double sinh(double x);
+double cosh(double x);
+double tanh(double x);
+double asinh(double x);
+double acosh(double x);
+double atanh(double x);
+
+// The error function and its complement (1 - erf x, which stays accurate
+// where erf x is nearly 1).
+double erf(double x);
+double erfc(double x);
+
+// The cube root (negative for negative x).
+double cbrt(double x);
+
 // Square root (NaN for x < 0), and sqrt(x*x + y*y).
 double sqrt(double x);
+float sqrtf(float x);
 double hypot(double x, double y);
 
 // Rounding to a whole number: down, up, to the nearest (halves away from
@@ -50,6 +73,9 @@ double floor(double x);
 double ceil(double x);
 double round(double x);
 double trunc(double x);
+// round(), as an integer.
+long lround(double x);
+long long llround(double x);
 
 // x * 2^e.
 double ldexp(double x, int e);

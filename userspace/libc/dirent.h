@@ -32,5 +32,7 @@ struct dirent* readdir(DIR* dir);
 void rewinddir(DIR* dir);
 // Frees dir. Returns 0.
 int closedir(DIR* dir);
+// A listing isn't kept open as a descriptor on KOS: -1 with ENOTSUP.
+int dirfd(DIR* dir);
 
 #endif //C_DIRENT_H

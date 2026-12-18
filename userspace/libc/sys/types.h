@@ -24,5 +24,10 @@ typedef unsigned int gid_t;   // a group id (KOS has no groups)
 typedef unsigned int id_t;    // a pid, uid or gid
 typedef unsigned int useconds_t;
 typedef long suseconds_t;
+// The old BSD short names.
+typedef unsigned char u_char;
+typedef unsigned short u_short;
+typedef unsigned int u_int;
+typedef unsigned long u_long;
 
 #endif //C_SYS_TYPES_H

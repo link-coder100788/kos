@@ -335,6 +335,13 @@ int sigsuspend(const sigset_t* mask) {
     return -1;
 }
 
+int sigwait(const sigset_t* set, int* sig) {
+    uint64_t got = KOS_SVC(0xd, 28, *set, 0, 0, 0, 0);
+    if (got == KFAIL) return __kos_failed() < 0 ? errno : EINTR;
+    *sig = (int)got;
+    return 0;
+}
+
 int pause(void) {
     sigset_t now;
     sigprocmask(SIG_BLOCK, NULL, &now);
@@ -1178,4 +1185,16 @@ char* nl_langinfo(nl_item item) {
         case T_FMT: return "%H:%M:%S";
         default: return "";
     }
+}
+
+// ---- stack protector ---------------------------------------------------------
+// What -fstack-protector code calls: the canary it checks each frame
+// against, and what it does when a frame's canary was overwritten. The
+// canary is fixed, not random, since KOS has no per-program random start.
+unsigned long __stack_chk_guard = 0x2f8a1c55d39b0e47UL;
+
+__attribute__((noreturn)) void __stack_chk_fail(void) {
+    static const char msg[] = "stack smashing detected\n";
+    write(2, msg, sizeof msg - 1);
+    abort();
 }

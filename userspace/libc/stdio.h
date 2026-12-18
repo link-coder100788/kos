@@ -44,6 +44,7 @@ int snprintf(char* buf, size_t size, const char* format, ...) __attribute__((for
 int vsnprintf(char* buf, size_t size, const char* format, va_list args);
 // snprintf without a limit: buf must be big enough.
 int sprintf(char* buf, const char* format, ...) __attribute__((format(printf, 2, 3)));
+int vsprintf(char* buf, const char* format, va_list args);
 
 // Formats into fresh memory, NUL-terminated, into *out (free() it).
 // Returns the length, or -1 if memory ran out.
@@ -54,6 +55,24 @@ int puts(const char* s);
 // Writes the byte c to stdout. Returns c.
 int putchar(int c);
 
+// ---- formatted input (scanf.c) ------------------------------------------------
+// Read what the format describes, storing into the pointer arguments, and
+// return how many were stored: EOF if the input ended before the first
+// conversion. Conversions: %d %i %u %x %X %o %p, %f %e %g %a (float*;
+// double* with l), %s, %c (width characters, no NUL), %[set] and %[^set],
+// %n and %%; with * to read without storing, a width, and the length
+// modifiers hh h l ll L z j t. White space in the format skips any amount
+// of it in the input.
+
+typedef struct FILE FILE;
+int sscanf(const char* s, const char* format, ...) __attribute__((format(scanf, 2, 3)));
+int vsscanf(const char* s, const char* format, va_list args);
+int fscanf(FILE* f, const char* format, ...) __attribute__((format(scanf, 2, 3)));
+int vfscanf(FILE* f, const char* format, va_list args);
+// From stdin.
+int scanf(const char* format, ...) __attribute__((format(scanf, 1, 2)));
+int vscanf(const char* format, va_list args);
+
 // ---- FILE streams -------------------------------------------------------------
 // Over the file descriptors of fcntl.h / unistd.h, so an open file is a
 // copy in memory, written back by fclose(): see fcntl.h. stdin, stdout and
@@ -62,9 +81,9 @@ int putchar(int c);
 //
 // Streams aren't buffered: each write goes straight to the descriptor, so
 // output never needs flushing, and printf and fprintf(stdout) can be mixed
-// freely. Functions that fail set errno (see errno.h).
+// freely. Functions that fail set errno (see errno.h). (FILE is declared
+// with scanf, above.)
 
-typedef struct FILE FILE;
 extern FILE* stdin;
 extern FILE* stdout;
 extern FILE* stderr;

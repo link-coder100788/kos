@@ -63,6 +63,14 @@ time_t mktime(const struct tm* tm);
 // Any other conversion is copied as it is.
 size_t strftime(char* buf, size_t size, const char* format, const struct tm* tm);
 
+// The date as text, in C's fixed format "Thu Dec 18 07:52:01 2026\n"
+// (26 bytes with the NUL): of tm, or of t in local time. The plain ones
+// use a static buffer shared between calls; the _r ones write buf.
+char* asctime(const struct tm* tm);
+char* asctime_r(const struct tm* tm, char* buf);
+char* ctime(const time_t* t);
+char* ctime_r(const time_t* t, char* buf);
+
 // ---- POSIX clocks (posix.c) -----------------------------------------------------
 
 #ifndef C_TIMESPEC

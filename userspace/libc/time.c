@@ -156,3 +156,23 @@ clock_t clock(void) {
 double difftime(time_t t1, time_t t0) {
     return (double)(t1 - t0);
 }
+
+char* asctime_r(const struct tm* tm, char* buf) {
+    strftime(buf, 26, "%a %b %e %H:%M:%S %Y\n", tm);
+    return buf;
+}
+
+char* asctime(const struct tm* tm) {
+    static char buf[26];
+    return asctime_r(tm, buf);
+}
+
+char* ctime_r(const time_t* t, char* buf) {
+    struct tm tm;
+    return asctime_r(localtime_r(t, &tm), buf);
+}
+
+char* ctime(const time_t* t) {
+    static char buf[26];
+    return ctime_r(t, buf);
+}

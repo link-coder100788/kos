@@ -311,6 +311,192 @@ double acos(double x) {
     return atan2(sqrt((1 - x) * (1 + x)), x);
 }
 
+// ---- expm1, log1p ----------------------------------------------------------------
+// e^x - 1 and ln(1 + x), which stay accurate for tiny x where exp(x) - 1
+// and log(1 + x) would cancel to nothing. Both use Kahan's trick: compute
+// u = e^x (or 1 + x) rounded, then correct by how far u's own rounding
+// moved it, which cancels the rounding error.
+
+double expm1(double x) {
+    if (x != x) return x;
+    double a = fabs(x);
+    if (a < 1e-5) return x + x * x / 2 + x * x * x / 6;
+    if (a < 0.5) {
+        double u = exp(x);
+        if (u == 1.0) return x;
+        double um1 = u - 1.0;
+        if (um1 == -1.0) return -1.0;
+        return um1 * x / log(u);
+    }
+    return exp(x) - 1.0;
+}
+
+double log1p(double x) {
+    double u = 1.0 + x;
+    if (u == 1.0) return x;           // x is below the rounding of 1 + x
+    if (u <= 0) return u == 0 ? -INF : NAN_VALUE;
+    if (u == INF) return INF;
+    return log(u) * x / (u - 1.0);
+}
+
+// ---- hyperbolic functions ---------------------------------------------------------
+// From e^x: sinh = (e^x - e^-x)/2, cosh = (e^x + e^-x)/2, tanh = sinh/cosh.
+// Near 0 they're written with expm1 so nothing cancels; past ln(DBL_MAX)
+// e^x alone overflows, so it's taken as e^(x/2) squared in two halves.
+
+static double big_half_exp(double a) {
+    double h = exp(a / 2);
+    return h * (h / 2);
+}
+
+double sinh(double x) {
+    double a = fabs(x), r;
+    if (a < 1) {
+        double t = expm1(a);
+        r = (t + t / (t + 1)) / 2;
+    } else if (a < 709) {
+        double e = exp(a);
+        r = (e - 1 / e) / 2;
+    } else {
+        r = big_half_exp(a);
+    }
+    return x < 0 ? -r : r;
+}
+
+double cosh(double x) {
+    double a = fabs(x);
+    if (a < 1) {
+        double t = expm1(a);
+        return 1 + t * t / (2 * (1 + t));
+    }
+    if (a < 709) {
+        double e = exp(a);
+        return (e + 1 / e) / 2;
+    }
+    return big_half_exp(a);
+}
+
+double tanh(double x) {
+    double a = fabs(x), r;
+    if (x != x) return x;
+    if (a > 22) r = 1;                 // tanh is 1 to the last bit
+    else {
+        double t = expm1(2 * a);
+        r = t / (t + 2);
+    }
+    return x < 0 ? -r : r;
+}
+
+// Inverses, through log1p: asinh x = ln(x + sqrt(x^2 + 1)), acosh x =
+// ln(x + sqrt(x^2 - 1)), atanh x = ln((1 + x) / (1 - x)) / 2.
+static const double LN2 = 6.93147180559945309417e-01;
+
+double asinh(double x) {
+    double a = fabs(x), r;
+    if (x != x || a == INF) return x;
+    if (a > 1e8) r = log(a) + LN2;     // x^2 + 1 is just x^2
+    else r = log1p(a + a * a / (1 + sqrt(1 + a * a)));
+    return x < 0 ? -r : r;
+}
+
+double acosh(double x) {
+    if (x != x) return x;
+    if (x < 1) return NAN_VALUE;
+    if (x > 1e8) return x == INF ? INF : log(x) + LN2;
+    double t = x - 1;
+    return log1p(t + sqrt(2 * t + t * t));
+}
+
+double atanh(double x) {
+    double a = fabs(x);
+    if (x != x) return x;
+    if (a > 1) return NAN_VALUE;
+    if (a == 1) return x < 0 ? -INF : INF;
+    double r = 0.5 * log1p(2 * a / (1 - a));
+    return x < 0 ? -r : r;
+}
+
+// ---- erf, erfc --------------------------------------------------------------------
+// The error function, erf x = 2/sqrt(pi) * integral of e^(-t^2) from 0 to
+// x, and erfc x = 1 - erf x.
+//
+// erf, for |x| < 2, is the series erf x = 2/sqrt(pi) e^(-x^2) * sum of
+// 2^n x^(2n+1) / (1*3*5*...*(2n+1)): every term is positive, so nothing
+// cancels. Beyond that it's 1 - erfc.
+//
+// erfc, from x = 0.5 up, is the continued fraction
+//   erfc x = e^(-x^2)/sqrt(pi) / (x + (1/2)/(x + 1/(x + (3/2)/(x + ...))))
+// which keeps erfc's small values accurate (1 - erf would cancel them
+// away). It converges more slowly the smaller x is, so it takes more
+// terms there. Below 0.5, erfc is near 1 and 1 - erf loses nothing.
+static const double TWO_OVER_SQRT_PI = 1.12837916709551257390e+00;
+static const double ONE_OVER_SQRT_PI = 5.64189583547756286948e-01;
+
+static double erf_series(double x) {
+    double x2 = x * x, term = x, sum = x;
+    for (int n = 1; n < 200; n++) {
+        term *= 2 * x2 / (2 * n + 1);
+        sum += term;
+        if (term < sum * 1e-17) break;
+    }
+    return TWO_OVER_SQRT_PI * exp(-x2) * sum;
+}
+
+// erfc x for x >= 0.5, from the continued fraction (evaluated from its
+// far end inwards).
+static double erfc_fraction(double x) {
+    if (x > 27) return 0;              // below the smallest double
+    int terms = x < 1 ? 1000 : x < 2 ? 300 : 120;
+    double f = x;
+    for (int k = terms; k >= 1; k--) f = x + (k / 2.0) / f;
+    // e^(-x^2), with x^2 exact: x = hi + lo where hi keeps only the top
+    // 26 bits of x (so hi^2 is exact), and x^2 = hi^2 + (x - hi)(x + hi).
+    // Rounding x^2 itself would be off by up to x^2 * 1e-16, which e^
+    // turns into that much relative error (7e-15 at x = 8).
+    bits_t b = { x };
+    b.u &= ~((1ULL << 27) - 1);
+    double hi = b.d;
+    double e = exp(-hi * hi) * exp(-(x - hi) * (x + hi));
+    return ONE_OVER_SQRT_PI * e / f;
+}
+
+double erf(double x) {
+    if (x != x) return x;
+    double a = fabs(x);
+    double r = a < 2 ? erf_series(a) : 1 - erfc_fraction(a);
+    return x < 0 ? -r : r;
+}
+
+double erfc(double x) {
+    if (x != x) return x;
+    if (x >= 0.5) return erfc_fraction(x);
+    if (x < -6) return 2;
+    return 1 - erf(x);
+}
+
+// ---- the rest ---------------------------------------------------------------------
+
+// round(), as an integer.
+long lround(double x) { return (long)round(x); }
+long long llround(double x) { return (long long)round(x); }
+
+// The cube root: a first guess from the exponent bits (dividing the
+// exponent by 3), then Newton's method, x' = x - (x^3 - a) / (3x^2), which
+// doubles the correct digits each step.
+double cbrt(double a) {
+    if (a == 0 || a != a || a == INF || a == -INF) return a;
+    double m = fabs(a);
+    int e;
+    frexp(m, &e);
+    double y = ldexp(1.0, e / 3);
+    for (int i = 0; i < 60; i++) {
+        double next = y - (y * y * y - m) / (3 * y * y);
+        if (next == y) break;
+        y = next;
+    }
+    return a < 0 ? -y : y;
+}
+
 // ---- long double <-> double, for clang ------------------------------------------
 // A long double is 128 bits (1 sign, 15 exponent bits biased by 16383, 112
 // fraction bits), done in software: clang calls these to convert, and links

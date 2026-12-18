@@ -349,6 +349,10 @@ int snprintf(char* buf, size_t size, const char* format_str, ...) {
     return n;
 }
 
+int vsprintf(char* buf, const char* format_str, va_list args) {
+    return vsnprintf(buf, (size_t)-1 >> 1, format_str, args);
+}
+
 int sprintf(char* buf, const char* format_str, ...) {
     va_list args;
     va_start(args, format_str);

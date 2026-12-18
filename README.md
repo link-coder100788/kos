@@ -454,6 +454,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 25 | → the calling thread's id | `gettid` |
 | | 26 | `u64[4]` → 0; the TLS image: address, `.tdata` size, size, alignment | `pthread_create` |
 | | 27 | thread id, signal → 0 | `pthread_kill` |
+| | 28 | signal set → the signal taken | `sigwait`: waits for one of them, without running a handler |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |

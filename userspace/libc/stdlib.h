@@ -5,12 +5,17 @@
 // and ending the program.
 
 #include <stddef.h>
+// sys.h (KOS's own functions: alloc, spawn, fd_*...) comes along, unless
+// KOS_STANDARD_HEADERS is defined: software ported from elsewhere may use
+// those names itself (ports/otp/kos-clang defines it).
+#ifndef KOS_STANDARD_HEADERS
 #include "sys.h"
+#endif
 
 // ---- memory ------------------------------------------------------------------
 // The standard names for sys.h's alloc functions, from the program's own
 // heap: see sys.h's "memory" for how it grows and shrinks. Memory is
-// 16-byte aligned. free() is declared in sys.h; free(NULL) does nothing.
+// 16-byte aligned.
 
 // size bytes, not zeroed, or NULL if memory ran out.
 void* malloc(size_t size);
@@ -22,6 +27,9 @@ void* calloc(size_t n, size_t size);
 // realloc(NULL, n) is malloc(n); realloc(p, 0) frees p and returns NULL.
 // Shrinking keeps the allocation where it is.
 void* realloc(void* ptr, size_t size);
+// Gives back memory from any of these (or sys.h's alloc functions).
+// free(NULL) does nothing.
+void free(void* ptr);
 // Memory whose address is a multiple of `alignment` (a power of two, at
 // least sizeof(void*)), into *out; free() gives it back. Returns 0, EINVAL
 // for a bad alignment, or ENOMEM. The heap only hands out 16-byte-aligned
@@ -31,6 +39,21 @@ int posix_memalign(void** out, size_t alignment, size_t size);
 // C11's: posix_memalign, returning the memory (or NULL). Alignments below
 // sizeof(void*) are raised to it.
 void* aligned_alloc(size_t alignment, size_t size);
+
+// ---- multibyte characters (wchar.c) ---------------------------------------------
+// KOS's text is UTF-8: a character is 1 to MB_CUR_MAX bytes. Each returns
+// -1 (errno EILSEQ) for bytes that aren't UTF-8; see wchar.h for more.
+
+#define MB_CUR_MAX 4
+// The length of the character at s (at most n bytes), 0 for the NUL.
+int mblen(const char* s, size_t n);
+// The character at s into *out, returning its length; wctomb the other way
+// (into at least MB_CUR_MAX bytes).
+int mbtowc(wchar_t* out, const char* s, size_t n);
+int wctomb(char* s, wchar_t c);
+// Whole strings: see wchar.h's mbsrtowcs and wcsrtombs.
+size_t mbstowcs(wchar_t* to, const char* from, size_t n);
+size_t wcstombs(char* to, const wchar_t* from, size_t n);
 
 // ---- ending the program --------------------------------------------------------
 
