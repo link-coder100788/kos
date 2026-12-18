@@ -13,6 +13,10 @@
 //           script), run by `-s elixir start_cli` with them after -extra
 //   IEX     `iex`: Elixir's shell, as `elixir --no-halt +iex` with
 //           `-user elixir`
+// `elixir --run-beams <file.beams> <args>` runs a command written in
+// Elixir (the kernel's loader starts .beams files this way): Erlang runs
+// kos_cmd (ports/otp/kos_cmd.erl), which loads the file's modules and calls
+// main/1, instead of Elixir's command line.
 // ERTS_VSN comes from the build too.
 //
 // KOS's console is always line by line and echoes what's typed itself: it
@@ -40,6 +44,7 @@
 #define BINDIR ROOT "/erts-" ERTS_VSN "/bin"
 #define BEAM BINDIR "/beam.smp.elf"
 #define ELIXIR_LIB ROOT "/elixir/lib"
+#define KOS_CMD_EBIN ROOT "/lib/kos_cmd/ebin"
 
 int main(int argc, char** argv) {
     const char* home = getenv("HOME");
@@ -84,6 +89,21 @@ int main(int argc, char** argv) {
         for (i = extra; i < argc; i++) args[n++] = argv[i];
     }
 #else
+#if LAUNCH == ELIXIR
+    if (argc >= 3 && !strcmp(argv[1], "--run-beams")) {
+        // A command: kos_cmd gets the file and its arguments.
+        const char* cmd_args[] = {
+            "-noshell", "-elixir_root", ELIXIR_LIB, "-pa", ELIXIR_LIB "/elixir/ebin", "-pa", KOS_CMD_EBIN,
+            "-s", "kos_cmd", "main", "--", "--", "-extra",
+        };
+        for (size_t k = 0; k < sizeof cmd_args / sizeof *cmd_args; k++) args[n++] = (char*)cmd_args[k];
+        for (i = 2; i < argc; i++) args[n++] = argv[i];
+        args[n] = NULL;
+        execv(BEAM, args);
+        fprintf(stderr, "%s: can't start " BEAM "\n", argv[2]);
+        return 127;
+    }
+#endif
     // Elixir's: Erlang gets its own switches, and Elixir's command line
     // goes after -extra.
     const char* erl_args[] = {

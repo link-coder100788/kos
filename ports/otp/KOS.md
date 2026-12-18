@@ -30,6 +30,8 @@ Everything is compiled on the Mac; nothing is compiled inside KOS.
 |---|---|
 | `kos-clang` | The C compiler the OTP build uses: clang for aarch64 with KOS's libc. Its headers come in with `-isystem`, after OTP's own folders, because erts has a `sys.h` of its own. It links a static PIE like `make user` does. It defines `__KOS__`, and `KOS_STANDARD_HEADERS`, which keeps KOS's `sys.h` out of `stdlib.h`. |
 | `configure-kos.sh` | Runs OTP's `configure` for KOS: the interpreter, `poll` (no epoll or kqueue), no dynamic loading, no crypto or ssl, and the answers configure can't find out by running a test on the Mac. The archiver is `rust-ar`, because macOS's `ar` writes archives lld can't read. |
+| `kos_cmd.erl` | Runs commands written in Elixir. `/bin/<name>.beams` is every module of `userspace/cmd/<name>.ex`, packed by `elixir_cmd.exs`. The loader starts it as `/bin/elixir --run-beams <file> <args>`, and `kos_cmd` loads the modules, starts Elixir and calls `main/1`. It goes in `/otp/lib/kos_cmd`. |
+| `elixir_cmd.exs` | `make disk` runs it on the Mac for each Elixir command. It compiles the command and packs its modules as `[{Module, Beam}]` in Erlang's term format. |
 | `patches/0001-kos-no-forker.patch` | KOS has no `fork` and can't pass descriptors over a socket, so OTP's forker (the helper that starts other programs for `open_port({spawn, ...})`) isn't started. Spawning a port fails with `enotsup` instead. |
 
 ## Building and running it

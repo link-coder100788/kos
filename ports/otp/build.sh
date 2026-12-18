@@ -137,6 +137,9 @@ if command -v elixir >/dev/null; then
         mkdir -p "$DISK/otp/elixir/lib/$app"
         cp -R "$ELIXIR_LIB/$app/ebin" "$DISK/otp/elixir/lib/$app/"
     done
+    # The runner for commands written in Elixir (userspace/cmd/*.ex).
+    mkdir -p "$DISK/otp/lib/kos_cmd/ebin"
+    erlc -o "$DISK/otp/lib/kos_cmd/ebin" "$PORT/kos_cmd.erl"
     LAUNCHERS="erl elixir iex"
 else
     say "no elixir on this computer: /otp gets Erlang only (brew install elixir for Elixir)"

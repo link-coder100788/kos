@@ -540,17 +540,24 @@ $(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
 #             No garbage collector (-gc none): memory is freed at exit. A
 #             folder's files are one module, main. Left out without `v` on
 #             the PATH (or V=).
+#   .ex       Elixir: one module has main(args) (args: a list of strings;
+#             an integer result is the exit status). Compiled on this
+#             computer to BEAM bytecode, /bin/<name>.beams (every module,
+#             packed by ports/otp/elixir_cmd.exs), which KOS runs on Erlang
+#             (make otp, with Elixir installed). Left out without `elixir`
+#             on the PATH (or ELIXIR=).
 # One language per command. Another language is three lines: its
 # extensions in CMD_EXTS, a CMD_LANG_.<ext> for each, and its CMD_DEPS_<lang>
 # and CMD_BUILD_<lang> (the recipe, making $@ from $^).
 
-CMD_EXTS     := c s S swift rs v
+CMD_EXTS     := c s S swift rs v ex
 CMD_LANG_.c  := c
 CMD_LANG_.s  := c
 CMD_LANG_.S  := c
 CMD_LANG_.swift := swift
 CMD_LANG_.rs := rust
 CMD_LANG_.v  := v
+CMD_LANG_.ex := elixir
 
 CMD_DEPS_c   := $(LIBC_SRC) $(LIBC_H)
 CMD_BUILD_c   = $(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^)
@@ -600,6 +607,11 @@ endif
 ifeq ($(V),)
 CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter v,$(call CMD_LANG_OF,$(n))),,$(n)))
 endif
+# Elixir commands aren't ELFs: they become /bin/<name>.beams.
+ELIXIR       ?= $(shell command -v elixir 2>/dev/null)
+CMD_EX       := $(if $(ELIXIR),$(foreach n,$(CMD_NAMES),$(if $(filter elixir,$(call CMD_LANG_OF,$(n))),$(n))))
+CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter elixir,$(call CMD_LANG_OF,$(n))),,$(n)))
+CMD_BEAMS    := $(patsubst %,$(CMD_OUT)/disk/bin/%.beams,$(CMD_EX))
 
 CMD_PROGS    := $(patsubst %,$(CMD_OUT)/%.elf,$(CMD_NAMES))
 # Laid out as the disk will be: build/user/cmd/disk/bin/<name>.elf.b64.
@@ -611,6 +623,12 @@ $(CMD_OUT)/$(1).elf: $(call CMD_SRCS_OF,$(1)) $$(CMD_DEPS_$(2)) | $(CMD_OUT)
 endef
 $(foreach n,$(CMD_NAMES),$(eval $(call CMD_RULE,$(n),$(call CMD_LANG_OF,$(n)))))
 
+define CMD_EX_RULE
+$(CMD_OUT)/disk/bin/$(1).beams: $(call CMD_SRCS_OF,$(1)) ports/otp/elixir_cmd.exs | $(CMD_OUT)/disk/bin
+	$(ELIXIR) ports/otp/elixir_cmd.exs $$@ $$(filter %.ex,$$^)
+endef
+$(foreach n,$(CMD_EX),$(eval $(call CMD_EX_RULE,$(n))))
+
 # Ports: software from elsewhere, built unchanged against the libc (see
 # each folder's KOS.md). They go in /bin like the system commands.
 LUA_SRC     := $(filter-out ports/lua/src/luac.c,$(wildcard ports/lua/src/*.c))
@@ -620,7 +638,7 @@ CMD_B64     += $(CMD_OUT)/disk/bin/lua.elf.b64
 $(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(LIBC_SRC) $(LIBC_H) | $(CMD_OUT)
 	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(filter %.c %.s,$(LIBC_SRC))
 
-user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64)
+user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64) $(CMD_BEAMS)
 
 # ---- Swift editor support ------------------------------------------------
 # make swift-lsp writes compile_commands.json, which sourcekit-lsp (Zed,
@@ -677,7 +695,7 @@ $(DISK):
 
 disk: user games swift tcc-disk
 	@# Leave out programs whose sources were deleted.
-	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(GAME_ELFS) $(SWIFT_B64),$(wildcard $(USER_OUT)/disk/programs/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
+	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(CMD_BEAMS) $(GAME_ELFS) $(SWIFT_B64),$(wildcard $(USER_OUT)/disk/programs/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
 	@mkdir -p $(SWIFT_OUT)/disk
 	cargo run -q --release -p kos-mkdisk -- $(DISK) $(DISK_MIB) disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK) $(wildcard $(OTP_DISK))
 

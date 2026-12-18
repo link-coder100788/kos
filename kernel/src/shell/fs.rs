@@ -58,13 +58,14 @@ fn split_command(s: &str) -> (&str, &str) {
 }
 
 /// The path of command `name` in `/bin` or else `/programs`, if it's
-/// there: `<dir>/<name>.elf.b64` or a plain `<dir>/<name>.elf` (as
-/// `make otp` puts erl, elixir and iex in /bin), the base64 one first.
+/// there: `<dir>/<name>.elf.b64`, a plain `<dir>/<name>.elf` (as `make
+/// otp` puts erl, elixir and iex in /bin), or `<dir>/<name>.beams` (a
+/// command written in Elixir), in that order.
 pub(crate) fn find_command(name: &str) -> Option<String> {
     if name.is_empty() || name.contains('/') {
         return None;
     }
-    let files = [alloc::format!("{}.elf.b64", name), alloc::format!("{}.elf", name)];
+    let files = [alloc::format!("{}.elf.b64", name), alloc::format!("{}.elf", name), alloc::format!("{}.beams", name)];
     [BIN_DIR, PROGRAMS_DIR].into_iter().find_map(|dir| match fs_call(FsRequest::List { cwd: "/".to_string(), path: dir.to_string() }) {
         FsResponse::Listing(entries) => files
             .iter()
@@ -145,7 +146,7 @@ impl ShellCommand {
                 println!("  write <path> <data>");
                 println!("  run <path|command> [args]  run a program; the shell waits until it ends");
                 println!("  bg <path|command> [args]   run a program in the background, without the console");
-                println!("  <command> [args]   run <command>.elf.b64 or .elf from /bin or /programs: ls, cat, rm,");
+                println!("  <command> [args]   run <command>.elf.b64, .elf or .beams from /bin or /programs: ls, rm,");
                 println!("                     ps, kill, grep, wc, encode, decode, ... (Ctrl+D ends typed input)");
                 println!("  a | b, < in, > out, >> out, 2> err, 2>&1   join programs, or send them to files");
                 println!("  open <image.bmp/png/jpeg/heic/mp4/mov, or sound.wav>");

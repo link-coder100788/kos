@@ -30,11 +30,13 @@ struct kos_spawn {
 // ---- finding the program ------------------------------------------------------
 
 // The extensions a program's file may have: KOS only runs one that has one.
-static const char* const exts[] = {"", ".elf", ".elf.b64", ".kbin"};
+// (.beams: a command written in Elixir, which the loader runs on Erlang.)
+static const char* const exts[] = {"", ".elf", ".elf.b64", ".kbin", ".beams"};
+#define N_EXTS (int)(sizeof exts / sizeof *exts)
 
 static int has_ext(const char* path) {
     size_t n = strlen(path);
-    for (int i = 1; i < 4; i++) {
+    for (int i = 1; i < N_EXTS; i++) {
         size_t e = strlen(exts[i]);
         if (n >= e && !strcmp(path + n - e, exts[i])) return 1;
     }
@@ -47,7 +49,7 @@ static int has_ext(const char* path) {
 // ENAMETOOLONG).
 static int find_file(const char* path, char* buf, size_t size) {
     int denied = 0, not_program = 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < N_EXTS; i++) {
         if (strlen(path) + strlen(exts[i]) >= size) {
             errno = ENAMETOOLONG;
             return -1;

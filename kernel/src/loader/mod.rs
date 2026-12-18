@@ -1,7 +1,8 @@
 //! Program loading: `run`/`bg` push a job onto `JOBS`, and the loader task
 //! (`user_task_runner_1`) reads the file, loads it into a new process (see
 //! `process`), and starts it. ELF programs are stored base64-encoded
-//! (`.elf.b64`); K programs (`.kbin`) are loaded as they are.
+//! (`.elf.b64`); K programs (`.kbin`) are loaded as they are. A command
+//! written in Elixir (`.beams`) is run by /bin/elixir (see `beams_job`).
 //!
 //! The loader task also cleans up after programs that have exited.
 
@@ -140,8 +141,43 @@ fn read_program(path: &str, starter: &Starter) -> Result<Vec<u8>, &'static str> 
     Err("invalid file")
 }
 
+/// What runs a command written in Elixir (a `.beams` file: see
+/// ports/otp/kos_cmd.erl), from `make otp`.
+const BEAMS_RUNNER: &str = "/bin/elixir.elf";
+
+/// A `.beams` job as the job that runs it: `/bin/elixir.elf --run-beams
+/// <file> <args>`, with the file's path made absolute (Erlang reads it
+/// from its own folder). Given an argv, its arguments are kept.
+fn beams_job(job: &Job) -> Job {
+    let file = crate::filesys::perms::normalize(&job.starter.cwd, &job.path);
+    let argv = job.argv.as_ref().map(|argv| {
+        let mut new = Vec::new();
+        for word in ["elixir", "--run-beams", file.as_str()] {
+            new.extend_from_slice(word.as_bytes());
+            new.push(0);
+        }
+        // Everything after argv[0].
+        if let Some(at) = argv.iter().position(|&b| b == 0) {
+            new.extend_from_slice(&argv[at + 1..]);
+        }
+        new
+    });
+    Job {
+        path: String::from(BEAMS_RUNNER),
+        args: alloc::format!("--run-beams {} {}", file, job.args).trim_end().into(),
+        console: job.console,
+        stdio: job.stdio.clone(),
+        starter: job.starter.clone(),
+        argv,
+        env: job.env.clone(),
+    }
+}
+
 /// Loads and starts one job, or says why it couldn't.
 fn start(job: &Job) -> Result<TaskId, String> {
+    if job.path.ends_with(".beams") {
+        return start(&beams_job(job));
+    }
     let image = read_program(&job.path, &job.starter).map_err(String::from)?;
     log::debug!("{}: {} byte image", job.path, image.len());
     let name = job.path.rsplit('/').next().unwrap_or(&job.path);

@@ -1796,6 +1796,21 @@ fn test_iex() {
     assert!(printed.contains("[3, 2, 1]"), "iex said:\n{}", printed);
 }
 
+/// A command written in Elixir (userspace/cmd/freq.ex, compiled to
+/// /bin/freq.beams): the shell finds it by name, the loader runs it on
+/// Erlang, it reads stdin, and its exit status comes back.
+fn test_elixir_command() {
+    if read_file("/bin/freq.beams").is_none() || read_file("/bin/elixir.elf").is_none() {
+        log::warn!("no /bin/freq.beams or /bin/elixir.elf: Elixir command test skipped (make otp with Elixir installed, then make disk)");
+        return;
+    }
+    assert_eq!(crate::shell::fs::find_command("freq").as_deref(), Some("/bin/freq.beams"));
+    let (status, printed) = run_program_with_input("/bin/freq.beams", "", "The cat and the hat.\nTHE end, caf\u{e9} caf\u{e9}\n", 180_000);
+    assert_eq!((status, printed.as_str()), (0, "3\tthe\n2\tcaf\u{e9}\n1\tand\n1\tcat\n1\tend\n1\that\n"));
+    let (status, printed) = run_program("/bin/freq.beams", "/no/such/file", 180_000);
+    assert_eq!((status, printed.as_str()), (1, "freq: /no/such/file: no such file or directory\n"));
+}
+
 pub fn run() {
     // The loader task reaps finished programs; let boot settle first.
     sleep_ms(200);
@@ -1846,5 +1861,6 @@ pub fn run() {
         &test_erlang_tcp,
         &test_elixir_runs,
         &test_iex,
+        &test_elixir_command,
     ]);
 }

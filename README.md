@@ -754,6 +754,8 @@ For editor completion, `make swift-lsp` writes `compile_commands.json` for sourc
 
 A command in `userspace/cmd/` can be a [V](https://vlang.io) file (`<name>.v`, or a folder of them), with V's standard library: `os.args`, `os.read_file`, `strings`, `math`... `v` turns it into C, which is built against KOS's C library plus `userspace/v/` (what V's C wants that the libc lacks: `v3_gettid`). It runs without a garbage collector (`-gc none`): memory goes back when the program exits. `v` must be on the PATH (or give `V=`); without it, `make disk` leaves the V commands out. `userspace/cmd/seq.v` is the first: `seq [-s sep] [first [step]] last`.
 
+A command can also be an Elixir file (`<name>.ex`, or a folder of them) with a module that has `main(args)`. `args` is a list of strings, and an integer result is the exit status. `make disk` compiles it with this computer's `elixir` to BEAM bytecode: every module, packed into `/bin/<name>.beams` (by `ports/otp/elixir_cmd.exs`). Typing its name runs it on Erlang, like any other command, in pipes too: KOS's loader starts a `.beams` file with `/bin/elixir`, which loads its modules and calls `main/1`. It needs `make otp` with Elixir installed. Without `elixir` on the PATH (or with `ELIXIR=`), `make disk` leaves Elixir commands out. `userspace/cmd/freq.ex` is the first: `freq [file]...` counts words, most common first. Under QEMU's emulation an Elixir command takes about 50 seconds to start, mostly Elixir starting up.
+
 ### In K
 
 K is a small statically typed language compiled to AArch64 by a compiler built into the kernel (`kernel/src/k/`).
