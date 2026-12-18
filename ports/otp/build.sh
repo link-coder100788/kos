@@ -5,11 +5,12 @@
 #
 #   build/otp/otp_src_<vsn>/       the source, patched and configured
 #   build/otp/disk/otp/            /otp on KOS's disk
-#   build/otp/disk/bin/erl.elf     /bin/erl
+#   build/otp/disk/bin/erl.elf     /bin/erl (and elixir.elf, iex.elf)
 #
 # The runtime (erts) is cross-compiled here. Everything else, the .beam
 # files and boot files, is copied from this computer's Erlang, which must
-# be the same release.
+# be the same release, and Elixir's from this computer's Elixir (if it has
+# one, built for the same OTP release) into /otp/elixir/lib.
 #
 # Compiling runs at low priority (nice, and macOS's utility QoS, which
 # favours the efficiency cores) with OTP_JOBS jobs (4 unless set), to keep
@@ -19,8 +20,9 @@ set -e
 OTP_VSN=29.2
 OTP_SHA256=b5d2a40c3503c0f2e930e69eb349b50cdf6a52dbcbc56c7efc8c0942dd27d0b1
 OTP_URL=https://github.com/erlang/otp/releases/download/OTP-$OTP_VSN/otp_src_$OTP_VSN.tar.gz
-# The applications /otp gets, from this computer's Erlang.
+# The applications /otp gets, from this computer's Erlang, and Elixir's.
 APPS="kernel stdlib compiler"
+ELIXIR_APPS="elixir eex logger iex ex_unit mix"
 JOBS=${OTP_JOBS:-4}
 
 PORT=$(cd "$(dirname "$0")" && pwd)
@@ -124,9 +126,28 @@ for app in $APPS; do
 done
 # The preloaded modules are inside beam.smp; erts' own ebin isn't needed.
 
-say "building /bin/erl"
+LAUNCHERS="erl"
+if command -v elixir >/dev/null; then
+    ELIXIR_OTP=$(elixir -e 'IO.write(System.otp_release())' 2>/dev/null || true)
+    [ "$ELIXIR_OTP" = "${OTP_VSN%%.*}" ] || die "this computer's Elixir runs on OTP ${ELIXIR_OTP:-?}, but the port is OTP ${OTP_VSN%%.*}: its .beam files might not load"
+    ELIXIR_LIB=$(dirname "$(elixir -e 'IO.write(:code.lib_dir(:elixir))')")
+    say "copying Elixir $(elixir -e 'IO.write(System.version())') from $ELIXIR_LIB"
+    for app in $ELIXIR_APPS; do
+        [ -d "$ELIXIR_LIB/$app/ebin" ] || die "this computer's Elixir has no $app"
+        mkdir -p "$DISK/otp/elixir/lib/$app"
+        cp -R "$ELIXIR_LIB/$app/ebin" "$DISK/otp/elixir/lib/$app/"
+    done
+    LAUNCHERS="erl elixir iex"
+else
+    say "no elixir on this computer: /otp gets Erlang only (brew install elixir for Elixir)"
+fi
+
 cd "$KOS"
-"$PORT/kos-clang" -O2 -DERTS_VSN="\"$ERTS_VSN\"" -o "$DISK/bin/erl.elf" "$PORT/launchers/erl.c"
-rust-objcopy --strip-debug "$DISK/bin/erl.elf"
+for l in $LAUNCHERS; do
+    say "building /bin/$l"
+    mode=$(echo "$l" | tr a-z A-Z)
+    "$PORT/kos-clang" -O2 -DERTS_VSN="\"$ERTS_VSN\"" -DLAUNCH="$mode" -o "$DISK/bin/$l.elf" "$PORT/launchers/erl.c"
+    rust-objcopy --strip-debug "$DISK/bin/$l.elf"
+done
 
 du -sh "$DISK/otp" | sed 's/^/== \/otp: /'

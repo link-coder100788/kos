@@ -1750,6 +1750,39 @@ io:format("~s~n", [R]).
     assert_eq!((status, printed.as_str()), (0, "echo:hi\n"));
 }
 
+/// Elixir runs on Erlang (/bin/elixir, with Elixir's .beam files in
+/// /otp/elixir): an expression with ranges, captures, Unicode strings, maps
+/// and bignums. Skipped on a disk without it (make otp on a computer
+/// without Elixir).
+fn test_elixir_runs() {
+    const PROGRAM: &str = "/bin/elixir.elf";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: Elixir test skipped (make otp with Elixir installed, then make disk)", PROGRAM);
+        return;
+    }
+    // No spaces: the arguments are split on them.
+    let expr = "IO.inspect({Enum.map(1..3,&(&1*2)),String.upcase(\"h\u{e9}llo\"),Map.new([{:a,1}]),Integer.pow(2,100)})";
+    let (status, printed) = run_program(PROGRAM, &alloc::format!("-e {}", expr), 180_000);
+    assert_eq!(
+        (status, printed.as_str()),
+        (0, "{[2, 4, 6], \"H\u{c9}LLO\", %{a: 1}, 1267650600228229401496703205376}\n"),
+    );
+}
+
+/// IEx, Elixir's shell, reads expressions from stdin and prints values.
+fn test_iex() {
+    const PROGRAM: &str = "/bin/iex.elf";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: IEx test skipped (make otp with Elixir installed, then make disk)", PROGRAM);
+        return;
+    }
+    let input = "x = 6 * 7\nIO.puts(\"iex says #{x}\")\nEnum.reverse([1, 2, 3])\nSystem.halt()\n";
+    let (status, printed) = run_program_with_input(PROGRAM, "", input, 180_000);
+    assert_eq!(status, 0, "iex said:\n{}", printed);
+    assert!(printed.contains("iex says 42"), "iex said:\n{}", printed);
+    assert!(printed.contains("[3, 2, 1]"), "iex said:\n{}", printed);
+}
+
 pub fn run() {
     // The loader task reaps finished programs; let boot settle first.
     sleep_ms(200);
@@ -1797,5 +1830,7 @@ pub fn run() {
         &test_erlang_runs,
         &test_erlang_shell,
         &test_erlang_tcp,
+        &test_elixir_runs,
+        &test_iex,
     ]);
 }

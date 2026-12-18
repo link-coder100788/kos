@@ -19,6 +19,10 @@ Everything is compiled on the Mac; nothing is compiled inside KOS.
   (Homebrew's `erlang`, 29.2). OTP's cross-build also uses that Erlang in
   place of building its own bootstrap system, so no Erlang code is
   compiled for the port.
+- **Elixir.** Its `.beam` files come from the Mac's Elixir too
+  (Homebrew's `elixir`, built for OTP 29) and go to `/otp/elixir/lib`:
+  `elixir`, `eex`, `logger`, `iex`, `ex_unit` and `mix`. Without Elixir on
+  the Mac, `make otp` lays out Erlang only.
 
 ## Files here
 
@@ -53,18 +57,29 @@ In KOS's shell (arguments are split on spaces, and quotes are passed
 as they are, so write the expression without spaces):
 
     run /bin/erl.elf -noshell -eval io:format("hello~n"),halt().
+    run /bin/elixir.elf -e IO.puts(Enum.sum(1..10))
+    run /bin/iex.elf
 
-`/bin/erl` (`launchers/erl.c`) stands in for OTP's `erl` shell script and
-erlexec. It sets `ROOTDIR`, `BINDIR`, `EMU` and `PROGNAME`, then runs:
+`/bin/erl`, `/bin/elixir` and `/bin/iex` are one C program,
+`launchers/erl.c`, built three ways. It stands in for OTP's `erl` shell
+script and erlexec, and for Elixir's `elixir` and `iex` scripts. It sets
+`ROOTDIR`, `BINDIR`, `EMU` and `PROGNAME`, then runs:
 
-    /otp/erts-<vsn>/bin/beam.smp.elf <+flags> -- -root /otp -bindir ... -progname erl -- -home $HOME -- <args> --
+    /otp/erts-<vsn>/bin/beam.smp.elf <+flags> -- -root /otp -bindir ... -progname erl -- -home $HOME -- <erl args> -- [-- -extra <args>]
+
+For Elixir, the Erlang arguments are `-noshell -elixir_root
+/otp/elixir/lib -pa /otp/elixir/lib/elixir/ebin` plus `-s elixir
+start_cli` (`elixir`) or `-user elixir` (`iex`, whose extra arguments start
+`--no-halt +iex`). The command line you give goes after `-extra`.
 
 `run /bin/erl.elf` on its own starts the shell. In the Terminal,
 `/bin/erl` adds `-oldshell`. KOS's console reads and echoes whole lines
 and has no raw mode, and the old shell is Erlang's shell for terminals
 like that, with no line editing. `gen_tcp` works over KOS's sockets.
 
-Erlang boots in about 15 seconds under QEMU's emulation. `test_erlang_runs`
+Under QEMU's emulation, Erlang boots in about 12 seconds and Elixir in
+about 60, since Elixir loads many more modules. `test_elixir_runs` and `test_iex`
+check Elixir and its shell. `test_erlang_runs`
 checks processes, bignums, floats, timers and the scheduler count (2: the
 program cores).
 
@@ -100,4 +115,4 @@ What the kernel gained for it:
 ## Not built yet
 
 - Nothing else: `run_erl` and `to_erl` build now, but can't work, since KOS has no named pipes or pseudo-terminals.
-- Elixir (M4) is next. Ports to other programs (M5) and a line-editing shell (which needs a raw console mode) come later.
+- Ports to other programs (M5) and a line-editing shell come later. A line-editing shell needs a raw console mode. `iex` has only been tested with piped input, not typed into the Terminal.
