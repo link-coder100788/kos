@@ -35,7 +35,8 @@
     stp x0, x1, [sp, #264]
     str xzr, [sp, #280]
     mrs x0, sp_el0
-    str x0, [sp, #288]
+    mrs x1, tpidr_el0
+    stp x0, x1, [sp, #288]
     add x0, sp, #304
     stp q0, q1, [x0, #32 * 0]
     stp q2, q3, [x0, #32 * 1]
@@ -57,8 +58,9 @@
 
 // Restores the frame at sp and returns from the exception.
 .macro restore_frame_eret
-    ldr x0, [sp, #288]
+    ldp x0, x1, [sp, #288]
     msr sp_el0, x0
+    msr tpidr_el0, x1
     add x0, sp, #304
     ldp q0, q1, [x0, #32 * 0]
     ldp q2, q3, [x0, #32 * 1]

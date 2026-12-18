@@ -182,7 +182,7 @@ pub fn open(width: u32, height: u32) -> Result<u32, String> {
     let ctx = NEXT_CONTEXT.fetch_add(1, Ordering::Relaxed);
     match request(REQ_CREATE, ctx, width, height, &[], MESSAGE_ROOM)? {
         (STATUS_OK, _) => {
-            CONTEXTS.lock().insert(ctx, Context { owner: scheduler::current_id(), width, height });
+            CONTEXTS.lock().insert(ctx, Context { owner: scheduler::current_pid(), width, height });
             Ok(ctx)
         }
         (_, data) => Err(message(&data)),
@@ -191,7 +191,7 @@ pub fn open(width: u32, height: u32) -> Result<u32, String> {
 
 /// The size of context `ctx`, if the calling task owns it.
 pub fn size(ctx: u32) -> Option<(u32, u32)> {
-    let me = scheduler::current_id();
+    let me = scheduler::current_pid();
     CONTEXTS.lock().get(&ctx).filter(|c| c.owner == me).map(|c| (c.width, c.height))
 }
 

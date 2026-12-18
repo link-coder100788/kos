@@ -361,7 +361,7 @@ static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 /// The calling program's connection `id`.
 fn own_conn(id: ConnId) -> Result<ConnRef, String> {
     let conn = CONNS.lock().get(&id).cloned().ok_or("no such connection")?;
-    if conn.lock().owner != Some(scheduler::current_id()) {
+    if conn.lock().owner != Some(scheduler::current_pid()) {
         return Err("not your connection".to_string());
     }
     Ok(conn)
@@ -369,7 +369,7 @@ fn own_conn(id: ConnId) -> Result<ConnRef, String> {
 
 /// Opens a connection for the calling program (see `conn_open`).
 pub fn tcp_connect(host: &str, port: u16) -> Result<ConnId, String> {
-    let conn = conn_open(host, port, Some(scheduler::current_id()))?;
+    let conn = conn_open(host, port, Some(scheduler::current_pid()))?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) as ConnId;
     CONNS.lock().insert(id, conn);
     Ok(id)
@@ -512,7 +512,7 @@ static LISTENERS: IrqMutex<BTreeMap<ListenerId, ListenerRef>> = IrqMutex::new(BT
 /// The calling program's listener `id`.
 fn own_listener(id: ListenerId) -> Result<ListenerRef, String> {
     let listener = LISTENERS.lock().get(&id).cloned().ok_or("no such listener")?;
-    if listener.lock().owner != Some(scheduler::current_id()) {
+    if listener.lock().owner != Some(scheduler::current_pid()) {
         return Err("not your listener".to_string());
     }
     Ok(listener)
@@ -520,7 +520,7 @@ fn own_listener(id: ListenerId) -> Result<ListenerRef, String> {
 
 /// Listens for the calling program (see `listen_open`).
 pub fn tcp_listen(port: u16) -> Result<ListenerId, String> {
-    let listener = listen_open(port, Some(scheduler::current_id()))?;
+    let listener = listen_open(port, Some(scheduler::current_pid()))?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) as ListenerId;
     LISTENERS.lock().insert(id, listener);
     Ok(id)
@@ -665,7 +665,7 @@ static UDP_SOCKS: IrqMutex<BTreeMap<SockId, SockRef>> = IrqMutex::new(BTreeMap::
 /// The calling program's socket `id`.
 fn own_sock(id: SockId) -> Result<SockRef, String> {
     let sock = UDP_SOCKS.lock().get(&id).cloned().ok_or("no such socket")?;
-    if sock.lock().owner != Some(scheduler::current_id()) {
+    if sock.lock().owner != Some(scheduler::current_pid()) {
         return Err("not your socket".to_string());
     }
     Ok(sock)
@@ -673,7 +673,7 @@ fn own_sock(id: SockId) -> Result<SockRef, String> {
 
 /// Opens a socket for the calling program (see `sock_open`).
 pub fn udp_open(port: u16) -> Result<SockId, String> {
-    let sock = sock_open(port, Some(scheduler::current_id()))?;
+    let sock = sock_open(port, Some(scheduler::current_pid()))?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) as SockId;
     UDP_SOCKS.lock().insert(id, sock);
     Ok(id)

@@ -1408,7 +1408,7 @@ pub fn syscall_process(frame: &mut SyscallContext) {
         }
         proc::WAIT => {
             let id = frame[0] as scheduler::TaskId;
-            if id == scheduler::current_id() {
+            if id == scheduler::current_pid() {
                 frame[0] = fail("a program can't wait for itself");
                 return;
             }
@@ -1428,7 +1428,10 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             Ok(()) => 0,
             Err(e) => fail(e),
         },
-        proc::SELF_ID => scheduler::current_id() as u64,
+        proc::SELF_ID => match scheduler::current_pid() {
+            0 => scheduler::current_id(),
+            pid => pid,
+        },
         proc::PARENT => crate::process::parent().unwrap_or(0) as u64,
         proc::SIGNAL => match crate::process::signal_as_caller(frame[0] as scheduler::TaskId, frame[1] as u32) {
             Ok(()) => 0,

@@ -482,7 +482,7 @@ impl NewProcess {
         if !scheduler::can_yield() {
             return;
         }
-        let me = scheduler::current_id();
+        let me = scheduler::current_pid();
         match env() {
             Some(env) => {
                 self.parent = me;
@@ -581,7 +581,7 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, 
         let asid = table.take_asid().ok_or("too many programs are running")?;
         let memory = memory.take().unwrap();
         let ttbr0 = mmu::ttbr0_value(&memory.space, asid);
-        let task = scheduler::spawn_user(&name, entry, STACK_TOP, EXIT_STUB, ttbr0, uid);
+        let task = scheduler::spawn_user(&name, entry, STACK_TOP, EXIT_STUB, ttbr0, uid, 0);
         let pid = table.next_pid;
         table.next_pid += 1;
         table.processes.push(Process {
@@ -697,7 +697,10 @@ pub fn reap() {
 /// Runs `f` on the calling program's process, or returns None if the
 /// caller isn't a program.
 fn with_current<R>(f: impl FnOnce(&mut Process) -> R) -> Option<R> {
-    let id = scheduler::current_id();
+    let id = scheduler::current_pid();
+    if id == 0 {
+        return None;
+    }
     let mut table = TABLE.lock();
     table.processes.iter_mut().find(|p| p.task == id).map(f)
 }
@@ -1425,7 +1428,7 @@ pub fn set_uid(uid: Uid) -> Result<(), &'static str> {
         p.uid = uid;
         Ok(())
     }).unwrap_or(Err("not a program"))?;
-    scheduler::set_current_uid(uid);
+    scheduler::set_process_uid(scheduler::current_pid(), uid);
     Ok(())
 }
 

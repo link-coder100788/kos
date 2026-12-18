@@ -83,6 +83,9 @@ pub struct Task {
     killed: bool,
     /// Who it acts as (see `current_uid`), or `FOLLOWS_SESSION`.
     uid: Uid,
+    /// The program it's a thread of: the id of the program's first task
+    /// (so a program's first thread has pid == id). 0 for kernel tasks.
+    pid: TaskId,
     /// Its entry in `KOS_DEBUG_TASKS`, once it's been given to a scheduler.
     debug_slot: Option<usize>,
     _stack: Vec<u8>,
@@ -104,7 +107,7 @@ impl Task {
         unsafe { frame.write(initial) };
         Task {
             id, name: String::from(name), started_ms: timer::uptime_ms(), state: State::Ready, ticks: 0, frame, ttbr0,
-            killed: false, uid: crate::users::ROOT, debug_slot: None, _stack: stack,
+            killed: false, uid: crate::users::ROOT, pid: 0, debug_slot: None, _stack: stack,
         }
     }
 
@@ -327,14 +330,31 @@ fn core_for_program() -> usize {
 /// `sp`, in the address space `ttbr0`; returning from `entry` jumps to
 /// `ret`. Syscalls and interrupts run on its kernel stack. It goes to a
 /// program core.
-pub fn spawn_user(name: &str, entry: usize, sp: usize, ret: usize, ttbr0: u64, uid: Uid) -> TaskId {
+pub fn spawn_user(name: &str, entry: usize, sp: usize, ret: usize, ttbr0: u64, uid: Uid, tp: u64) -> TaskId {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let mut task = Task::new(id, name, TrapFrame::new_user(entry, sp, ret), STACK_SIZE, ttbr0);
+    let mut task = Task::new(id, name, TrapFrame::new_user(entry, sp, ret, 0, tp), STACK_SIZE, ttbr0);
     task.uid = uid;
+    task.pid = id;
     let core = core_for_program();
     add_task(core, task);
     crate::stats::inc(&crate::stats::TASKS_SPAWNED);
     log::info!("spawned program {} '{}' on core {} (entry {:#x})", id, name, core, entry);
+    id
+}
+
+/// Starts another thread of program `pid`: a task running `entry(arg)` in
+/// user mode on the user stack `sp`, with TPIDR_EL0 = `tp`, in the
+/// program's address space `ttbr0`. It goes to the program core with the
+/// fewest tasks, so a program's threads spread over them.
+pub fn spawn_thread(name: &str, entry: usize, sp: usize, arg: u64, tp: u64, ttbr0: u64, uid: Uid, pid: TaskId) -> TaskId {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let mut task = Task::new(id, name, TrapFrame::new_user(entry, sp, 0, arg, tp), STACK_SIZE, ttbr0);
+    task.uid = uid;
+    task.pid = pid;
+    let core = core_for_program();
+    add_task(core, task);
+    crate::stats::inc(&crate::stats::TASKS_SPAWNED);
+    log::info!("spawned thread {} '{}' of program {} on core {} (entry {:#x})", id, name, pid, core, entry);
     id
 }
 
@@ -448,6 +468,52 @@ pub fn kill(id: TaskId) -> bool {
         task.state = State::Ready;
         log::debug!("task {} '{}' marked to be killed", task.id, task.name);
     })
+}
+
+/// Runs `f` on every task of program `pid`, wherever they are, kicking
+/// their cores.
+fn with_threads(pid: TaskId, f: impl Fn(&mut Task)) {
+    if pid == 0 {
+        return;
+    }
+    for core in 0..MAX_CORES {
+        let found = {
+            let mut sched = SCHEDULERS[core].lock();
+            let mut found = false;
+            for task in sched.tasks.iter_mut().filter(|t| t.pid == pid) {
+                f(task);
+                found = true;
+            }
+            found
+        };
+        if found {
+            kick(core);
+        }
+    }
+}
+
+/// `kill` for every thread of program `pid`.
+pub fn kill_process(pid: TaskId) {
+    with_threads(pid, |task| {
+        task.killed = true;
+        task.state = State::Ready;
+        log::debug!("task {} '{}' marked to be killed", task.id, task.name);
+    });
+}
+
+/// Makes every thread of program `pid` act as `uid`.
+pub fn set_process_uid(pid: TaskId, uid: Uid) {
+    with_threads(pid, |task| task.uid = uid);
+}
+
+/// The program the running task is a thread of (see `Task::pid`); 0 for a
+/// kernel task, or where the scheduler doesn't run.
+pub fn current_pid() -> TaskId {
+    if !can_yield() {
+        return 0;
+    }
+    let mut sched = here().lock();
+    if sched.on_idle { 0 } else { sched.current_task().pid }
 }
 
 /// Whether the running task has been killed, so waits should give up.

@@ -77,7 +77,7 @@ pub fn available() -> bool {
 
 /// The calling program, if a program is calling.
 fn caller() -> Option<TaskId> {
-    let id = scheduler::current_id();
+    let id = scheduler::current_pid();
     crate::process::is_running(id).then_some(id)
 }
 
