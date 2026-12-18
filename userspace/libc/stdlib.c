@@ -174,11 +174,28 @@ static char** env_ours;   // the array below, while environ still points at it
 static unsigned char* owned;
 static size_t env_len, env_cap;
 
+void __kos_lock(void);
+void __kos_unlock(void);
+static void env_load_locked(void);
+static int setenv_locked(const char* name, const char* value, int overwrite);
+static int unsetenv_locked(const char* name);
+static int putenv_locked(char* string);
+
 // Reads the environment block (args sub-command 2) into environ.
 static void env_load(void) {
-    static int loaded;
+    static volatile int loaded;
     if (loaded) return;
+    __kos_lock();
+    if (loaded) {
+        __kos_unlock();
+        return;
+    }
+    env_load_locked();
     loaded = 1;
+    __kos_unlock();
+}
+
+static void env_load_locked(void) {
     if (environ) return;  // a program set it before we got here
     long len = (long)KOS_SVC(0xa, 2, 0, 0, 0, 0, 0);
     char* block = len > 0 ? malloc(len + 1) : NULL;
@@ -198,6 +215,27 @@ static void env_load(void) {
     }
     for (char* p = block; p && p < block + len; p += strlen(p) + 1)
         if (strchr(p, '=')) environ[env_len++] = p;  // the block is never freed
+}
+
+int setenv(const char* name, const char* value, int overwrite) {
+    __kos_lock();
+    int r = setenv_locked(name, value, overwrite);
+    __kos_unlock();
+    return r;
+}
+
+int unsetenv(const char* name) {
+    __kos_lock();
+    int r = unsetenv_locked(name);
+    __kos_unlock();
+    return r;
+}
+
+int putenv(char* string) {
+    __kos_lock();
+    int r = putenv_locked(string);
+    __kos_unlock();
+    return r;
 }
 
 void __kos_env_init(void) {
@@ -247,7 +285,7 @@ char* getenv(const char* name) {
     return i != (size_t)-1 ? environ[i] + n + 1 : NULL;
 }
 
-int setenv(const char* name, const char* value, int overwrite) {
+static int setenv_locked(const char* name, const char* value, int overwrite) {
     if (!env_name_ok(name)) {
         errno = EINVAL;
         return -1;
@@ -293,7 +331,7 @@ nomem:
     return -1;
 }
 
-int unsetenv(const char* name) {
+static int unsetenv_locked(const char* name) {
     if (!env_name_ok(name)) {
         errno = EINVAL;
         return -1;
@@ -309,7 +347,7 @@ int unsetenv(const char* name) {
     return 0;
 }
 
-int putenv(char* string) {
+static int putenv_locked(char* string) {
     char* eq = string ? strchr(string, '=') : NULL;
     if (!eq || eq == string) {
         errno = EINVAL;
@@ -325,7 +363,7 @@ int putenv(char* string) {
     }
     // setenv grows the array; then the copy it made is swapped for string.
     *eq = 0;
-    int r = setenv(string, eq + 1, 1);
+    int r = setenv_locked(string, eq + 1, 1);
     *eq = '=';
     if (r < 0) return -1;
     i = env_find(string, (size_t)(eq - string));

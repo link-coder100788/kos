@@ -5,10 +5,18 @@
 static void (*at_exit[32])(void);
 static int at_exit_count;
 
+void __kos_lock(void);
+void __kos_unlock(void);
+
 int atexit(void (*f)(void)) {
-    if (at_exit_count == 32) return -1;
-    at_exit[at_exit_count++] = f;
-    return 0;
+    __kos_lock();
+    int r = -1;
+    if (at_exit_count < 32) {
+        at_exit[at_exit_count++] = f;
+        r = 0;
+    }
+    __kos_unlock();
+    return r;
 }
 
 __attribute__((noreturn)) void _Exit(int status) {

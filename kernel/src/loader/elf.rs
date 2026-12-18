@@ -16,6 +16,32 @@ pub enum LoadError {
     OutOfMemory(&'static str),
 }
 
+/// A program's thread-local storage image (its PT_TLS segment), as
+/// loaded: `addr` is where `.tdata` is in its memory; `.tbss` follows it,
+/// up to `memsz`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TlsImage {
+    pub addr: usize,
+    pub filesz: usize,
+    pub memsz: usize,
+    pub align: usize,
+}
+
+/// The PT_TLS segment of an ELF, once it's loaded at `load_base` (0 for a
+/// fixed-address one).
+pub fn tls_image(elf_bytes: &[u8]) -> Option<TlsImage> {
+    let file = ElfBytes::<AnyEndian>::minimal_parse(elf_bytes).ok()?;
+    let fixed = file.ehdr.e_type == elf::abi::ET_EXEC;
+    let phdr = file.segments()?.iter().find(|p| p.p_type == elf::abi::PT_TLS)?;
+    let base = if fixed { 0 } else { crate::process::USER_BASE };
+    Some(TlsImage {
+        addr: base + phdr.p_vaddr as usize,
+        filesz: phdr.p_filesz as usize,
+        memsz: phdr.p_memsz as usize,
+        align: (phdr.p_align as usize).max(1),
+    })
+}
+
 /// Loads an ELF into `mem`. A position-independent one (clang's) runs at
 /// `load_base`; a fixed-address one (tcc's, linked at `USER_BASE`) runs
 /// where it was linked to. Everything it puts in memory must land inside

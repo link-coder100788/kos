@@ -3,8 +3,10 @@
 
 // Why the last failed call failed (set by the file functions in stdio.h,
 // fcntl.h and unistd.h). strerror(errno) (string.h) says it in words.
+// Each thread has its own.
 
-extern int errno;
+int* __errno_location(void);
+#define errno (*__errno_location())
 
 // Linux's numbers.
 #define EPERM 1         // only root (or the owner) may
@@ -43,6 +45,7 @@ extern int errno;
 #define EDEADLK 35      // would deadlock
 #define ENAMETOOLONG 36 // a name too long
 #define ENOSYS 38       // KOS can't do that
+#define EOVERFLOW 75    // a value too big for its type
 #define ENOTEMPTY 39    // the folder isn't empty
 #define ELOOP 40        // too many links to follow
 #define ENOTSUP 95      // not supported

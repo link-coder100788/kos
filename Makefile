@@ -664,7 +664,7 @@ swift-lsp: $(SWIFT_LSP_DEPS)
 # disk.img is only created when missing, so `make run` never wipes what you
 # wrote to it. `make disk` rebuilds it from scratch.
 
-DISK_MIB := 32
+DISK_MIB := 64
 
 $(DISK):
 	$(MAKE) disk

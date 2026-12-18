@@ -1076,6 +1076,253 @@ int main(int argc, char** argv) {
     remove_file(PROGRAM);
 }
 
+/// pthreads, in a tcc-built program: a mutex-guarded counter across 8
+/// threads, condition variables, recursive/errorcheck/timed mutexes, join
+/// results, detached threads freeing their memory, keys and destructors,
+/// once, rwlocks, barriers, semaphores, per-thread errno and signal
+/// masks, pthread_kill; and that exit() or a crash in a worker ends the
+/// whole program.
+fn test_pthreads() {
+    const SOURCE: &str = "/pthreads.c";
+    const PROGRAM: &str = "/pthreads.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <signal.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <sys.h>
+
+static int failures;
+static pthread_mutex_t report = PTHREAD_MUTEX_INITIALIZER;
+#define CHECK(c) do { if (!(c)) { pthread_mutex_lock(&report); printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; pthread_mutex_unlock(&report); } } while (0)
+
+static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+static long counter;
+static void* add(void* arg) {
+    for (int i = 0; i < 20000; i++) {
+        pthread_mutex_lock(&m);
+        counter++;
+        pthread_mutex_unlock(&m);
+    }
+    return arg;
+}
+
+// A queue of 100 numbers, from a producer to two consumers.
+static pthread_mutex_t qm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t qc = PTHREAD_COND_INITIALIZER;
+static int queue[100], head, tail, done;
+static long consumed;
+static void* consume(void* arg) {
+    for (;;) {
+        pthread_mutex_lock(&qm);
+        while (head == tail && !done) pthread_cond_wait(&qc, &qm);
+        if (head == tail && done) { pthread_mutex_unlock(&qm); return NULL; }
+        consumed += queue[head++ % 100];
+        pthread_mutex_unlock(&qm);
+    }
+}
+
+static pthread_key_t key;
+static int destroyed;
+static void destroy(void* v) { pthread_mutex_lock(&report); destroyed += (int)(long)v; pthread_mutex_unlock(&report); }
+static void* keyed(void* arg) {
+    CHECK(pthread_getspecific(key) == NULL);
+    pthread_setspecific(key, arg);
+    CHECK(pthread_getspecific(key) == arg);
+    return NULL;
+}
+
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+static int inits;
+static void init_once(void) { usleep(10000); inits++; }
+static void* call_once(void* arg) { pthread_once(&once, init_once); CHECK(inits == 1); return arg; }
+
+static void* own_errno(void* arg) {
+    errno = (int)(long)arg;
+    usleep(20000);
+    CHECK(errno == (int)(long)arg);
+    return NULL;
+}
+
+static sem_t sem;
+static void* detached(void* arg) { sem_post(&sem); return arg; }
+
+static pthread_barrier_t barrier;
+static int serial;
+static void* at_barrier(void* arg) {
+    if (pthread_barrier_wait(&barrier) == PTHREAD_BARRIER_SERIAL_THREAD) serial++;
+    return arg;
+}
+
+static volatile int usr1_tid;
+static void on_usr1(int sig) { usr1_tid = gettid(); }
+static volatile int stop;
+static void* spin(void* arg) {
+    sigset_t s;
+    sigemptyset(&s);
+    sigaddset(&s, SIGUSR1);
+    if (arg) pthread_sigmask(SIG_BLOCK, &s, NULL);
+    while (!stop) sched_yield();
+    return NULL;
+}
+
+static void* exit_42(void* arg) { usleep(10000); exit(42); }
+static void* crash(void* arg) { usleep(10000); *(volatile int*)8 = 1; return NULL; }
+
+static int run_self(char* mode) {
+    char* argv[] = { "pthreads", mode, NULL };
+    pid_t pid;
+    int st;
+    if (posix_spawn(&pid, "/pthreads", NULL, NULL, argv, environ)) return -1;
+    if (waitpid(pid, &st, 0) != pid) return -1;
+    return WEXITSTATUS(st);
+}
+
+int main(int argc, char** argv) {
+    pthread_t t[8];
+    if (argc > 1) {
+        // A worker ends the whole program; main would carry on for ever.
+        pthread_create(&t[0], NULL, !strcmp(argv[1], "exit") ? exit_42 : crash, NULL);
+        for (;;) sleep(1);
+    }
+
+    for (long i = 0; i < 8; i++) CHECK(pthread_create(&t[i], NULL, add, (void*)i) == 0);
+    for (long i = 0; i < 8; i++) {
+        void* r;
+        CHECK(pthread_join(t[i], &r) == 0 && r == (void*)i);
+    }
+    CHECK(counter == 8 * 20000);
+
+    pthread_create(&t[0], NULL, consume, NULL);
+    pthread_create(&t[1], NULL, consume, NULL);
+    long want = 0;
+    for (int i = 1; i <= 100; i++) {
+        pthread_mutex_lock(&qm);
+        queue[tail++ % 100] = i;
+        want += i;
+        pthread_cond_signal(&qc);
+        pthread_mutex_unlock(&qm);
+    }
+    pthread_mutex_lock(&qm);
+    done = 1;
+    pthread_cond_broadcast(&qc);
+    pthread_mutex_unlock(&qm);
+    pthread_join(t[0], NULL);
+    pthread_join(t[1], NULL);
+    CHECK(consumed == want);
+
+    pthread_mutexattr_t ma;
+    pthread_mutexattr_init(&ma);
+    pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_t rm;
+    pthread_mutex_init(&rm, &ma);
+    CHECK(pthread_mutex_lock(&rm) == 0 && pthread_mutex_lock(&rm) == 0 && pthread_mutex_unlock(&rm) == 0 && pthread_mutex_unlock(&rm) == 0);
+    CHECK(pthread_mutex_unlock(&rm) == EPERM);
+    pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_ERRORCHECK);
+    pthread_mutex_t em;
+    pthread_mutex_init(&em, &ma);
+    CHECK(pthread_mutex_lock(&em) == 0 && pthread_mutex_lock(&em) == EDEADLK);
+    pthread_mutex_unlock(&em);
+    pthread_mutex_lock(&m);
+    CHECK(pthread_mutex_trylock(&m) == EBUSY);
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += 30 * 1000000;
+    if (ts.tv_nsec >= 1000000000) ts.tv_sec++, ts.tv_nsec -= 1000000000;
+    CHECK(pthread_mutex_timedlock(&m, &ts) == ETIMEDOUT);
+    CHECK(pthread_cond_timedwait(&qc, &m, &ts) == ETIMEDOUT);
+    pthread_mutex_unlock(&m);
+
+    CHECK(pthread_key_create(&key, destroy) == 0);
+    for (long i = 0; i < 4; i++) pthread_create(&t[i], NULL, keyed, (void*)(i + 1));
+    for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+    CHECK(destroyed == 1 + 2 + 3 + 4);
+
+    for (long i = 0; i < 4; i++) pthread_create(&t[i], NULL, call_once, NULL);
+    for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+    CHECK(inits == 1);
+
+    errno = 3;
+    for (long i = 0; i < 4; i++) pthread_create(&t[i], NULL, own_errno, (void*)(i + 50));
+    for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+    CHECK(errno == 3);
+
+    // Detached threads give their memory back.
+    sem_init(&sem, 0, 0);
+    long before = (long)mem_free();
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    for (int i = 0; i < 40; i++) {
+        pthread_t d;
+        CHECK(pthread_create(&d, &a, detached, NULL) == 0);
+        CHECK(sem_wait(&sem) == 0);
+    }
+    usleep(50000);
+    long after = (long)mem_free();
+    CHECK(before - after < 1024 * 1024);
+    CHECK(sem_trywait(&sem) == -1 && errno == EAGAIN);
+
+    pthread_barrier_init(&barrier, NULL, 4);
+    for (long i = 0; i < 4; i++) pthread_create(&t[i], NULL, at_barrier, NULL);
+    for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+    CHECK(serial == 1);
+
+    pthread_rwlock_t rw = PTHREAD_RWLOCK_INITIALIZER;
+    CHECK(pthread_rwlock_rdlock(&rw) == 0 && pthread_rwlock_rdlock(&rw) == 0);
+    CHECK(pthread_rwlock_trywrlock(&rw) == EBUSY);
+    pthread_rwlock_unlock(&rw);
+    pthread_rwlock_unlock(&rw);
+    CHECK(pthread_rwlock_wrlock(&rw) == 0 && pthread_rwlock_tryrdlock(&rw) == EBUSY);
+    pthread_rwlock_unlock(&rw);
+
+    // A signal to one thread, and one the others block reaching the one that doesn't.
+    signal(SIGUSR1, on_usr1);
+    pthread_create(&t[0], NULL, spin, NULL);
+    usleep(10000);
+    CHECK(pthread_kill(t[0], SIGUSR1) == 0);
+    for (int i = 0; i < 200 && !usr1_tid; i++) usleep(1000);
+    CHECK(usr1_tid == pthread_gettid_np(t[0]));
+    usr1_tid = 0;
+    sigset_t s;
+    sigemptyset(&s);
+    sigaddset(&s, SIGUSR1);
+    pthread_sigmask(SIG_BLOCK, &s, NULL);
+    kill(getpid(), SIGUSR1);
+    for (int i = 0; i < 200 && !usr1_tid; i++) usleep(1000);
+    CHECK(usr1_tid == pthread_gettid_np(t[0]));
+    pthread_sigmask(SIG_UNBLOCK, &s, NULL);
+    stop = 1;
+    pthread_join(t[0], NULL);
+    CHECK(pthread_self() == pthread_self() && gettid() == getpid());
+
+    CHECK(run_self("exit") == 42);
+    CHECK(run_self("crash") == 139);
+
+    printf("%d failed\n", failures);
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc failed: {}", printed);
+    let (status, printed) = run_program(PROGRAM, "", 60_000);
+    assert_eq!((status, printed.as_str()), (0, "0 failed\n"));
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
+/// A clang-built program with `__thread` variables (/programs/threads_demo):
+/// each thread gets its own copies, starting as the program's image.
+fn test_thread_local_storage() {
+    let (status, printed) = run_program("/programs/threads_demo.elf.b64", "", 20_000);
+    assert_eq!((status, printed.as_str()), (0, "threads ok\n"));
+}
+
 /// A program clang built that starts at main() (/bin/echo) gets its
 /// arguments and exits with what main returns.
 fn test_programs_can_start_at_main() {
@@ -1202,6 +1449,8 @@ pub fn run() {
         &test_posix_file_calls,
         &test_posix_process_calls,
         &test_posix_system_calls,
+        &test_pthreads,
+        &test_thread_local_storage,
         &test_programs_can_start_at_main,
         &test_lua_runs_a_script,
         &test_swift_program_runs,

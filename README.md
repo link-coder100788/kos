@@ -447,6 +447,13 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 18 | context → back where the handler interrupted the program | (the libc's dispatcher) |
 | | 19 | → pending signals | `sigpending` |
 | | 20 | mask → waits for a signal with only mask blocked | `sigsuspend`, `pause` |
+| | 21 | entry, stack, arg, thread pointer, clear_tid → a new thread's id; it runs entry(arg) | `pthread_create` |
+| | 22 | → ends the calling thread (the program, if it's the last); 0 goes into its clear_tid, waking joiners | `pthread_exit` |
+| | 23 | `u32*`, expected, timeout ns (or -1) → 0 woken, -2 timed out, -3 a signal came; fails if it isn't expected | mutexes, `pthread_cond_wait`, `sem_wait` |
+| | 24 | `u32*`, n → how many waiters it woke | `pthread_mutex_unlock`, `pthread_cond_signal` |
+| | 25 | → the calling thread's id | `gettid` |
+| | 26 | `u64[4]` → 0; the TLS image: address, `.tdata` size, size, alignment | `pthread_create` |
+| | 27 | thread id, signal → 0 | `pthread_kill` |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
@@ -741,7 +748,7 @@ For editor completion, `make swift-lsp` writes `compile_commands.json` for sourc
 
 ### In V
 
-A command in `userspace/cmd/` can be a [V](https://vlang.io) file (`<name>.v`, or a folder of them), with V's standard library: `os.args`, `os.read_file`, `strings`, `math`... `v` turns it into C, which is built against KOS's C library plus `userspace/v/` (what V's C wants that the libc lacks: pthreads for one thread, `poll`). It runs without a garbage collector (`-gc none`): memory goes back when the program exits. `v` must be on the PATH (or give `V=`); without it, `make disk` leaves the V commands out. `userspace/cmd/seq.v` is the first: `seq [-s sep] [first [step]] last`.
+A command in `userspace/cmd/` can be a [V](https://vlang.io) file (`<name>.v`, or a folder of them), with V's standard library: `os.args`, `os.read_file`, `strings`, `math`... `v` turns it into C, which is built against KOS's C library plus `userspace/v/` (what V's C wants that the libc lacks: `v3_gettid`). It runs without a garbage collector (`-gc none`): memory goes back when the program exits. `v` must be on the PATH (or give `V=`); without it, `make disk` leaves the V commands out. `userspace/cmd/seq.v` is the first: `seq [-s sep] [first [step]] last`.
 
 ### In K
 

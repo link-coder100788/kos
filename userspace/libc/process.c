@@ -112,23 +112,45 @@ static int find_in_path(const char* file, char* buf, size_t size) {
 static pid_t* children;
 static size_t n_children, cap_children;
 
+void __kos_lock(void);
+void __kos_unlock(void);
+
 static void child_add(pid_t pid) {
+    __kos_lock();
     if (n_children == cap_children) {
         size_t cap = cap_children ? cap_children * 2 : 8;
         pid_t* bigger = realloc(children, cap * sizeof *children);
-        if (!bigger) return;  // it can still be waited for by its id
+        if (!bigger) {
+            // It can still be waited for by its id.
+            __kos_unlock();
+            return;
+        }
         children = bigger;
         cap_children = cap;
     }
     children[n_children++] = pid;
+    __kos_unlock();
 }
 
 static void child_remove(pid_t pid) {
+    __kos_lock();
     for (size_t i = 0; i < n_children; i++)
         if (children[i] == pid) {
             children[i] = children[--n_children];
-            return;
+            break;
         }
+    __kos_unlock();
+}
+
+// A child that has ended (0 if none has), and whether there are any.
+static pid_t ended_child(int* any) {
+    __kos_lock();
+    pid_t found = 0;
+    *any = n_children > 0;
+    for (size_t i = 0; i < n_children && !found; i++)
+        if (!proc_running(children[i])) found = children[i];
+    __kos_unlock();
+    return found;
 }
 
 // ---- posix_spawn -------------------------------------------------------------------
@@ -446,12 +468,13 @@ pid_t waitpid(pid_t pid, int* status, int options) {
     }
     // Any child (KOS has no process groups, so 0 and < -1 mean the same).
     while (1) {
-        if (n_children == 0) {
+        int any;
+        pid_t done = ended_child(&any);
+        if (!any) {
             errno = ECHILD;
             return -1;
         }
-        for (size_t i = 0; i < n_children; i++)
-            if (!proc_running(children[i])) return reap(children[i], status);
+        if (done) return reap(done, status);
         if (options & WNOHANG) return 0;
         yield();
     }

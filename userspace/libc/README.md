@@ -49,6 +49,8 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 | `pwd.h`, `grp.h`, `langinfo.h` | `getpwuid`, `getpwnam`, `getgrgid`...; `nl_langinfo` |
 | `dlfcn.h` | `dlopen` (always fails: programs are static) |
 | `sched.h` | `sched_yield` |
+| `pthread.h` | threads, mutexes, condition variables, read-write locks, spinlocks, barriers, once, keys |
+| `semaphore.h` | `sem_init`, `sem_wait`, `sem_post`... |
 | `fcntl.h` | `open`, `creat`, `fcntl` |
 | `sys/stat.h` | `stat`, `lstat`, `fstat`, `mkdir`, `chmod`, `umask` |
 | `dirent.h` | `opendir`, `readdir`, `rewinddir`, `closedir` |
@@ -88,12 +90,12 @@ The headers say each of these where it applies. They're collected here so portin
 - **Signals come from `kill`, `raise`, Ctrl+C and child programs ending** (SIGCHLD). There are no timers (`alarm`, `setitimer`), no SIGSEGV or SIGPIPE (a bad address ends the program, and a write to a closed pipe gives `EPIPE`), and stopping isn't a thing (SIGSTOP ends the program). A handled signal cuts short `sleep`, `nanosleep`, `poll`, `select`, `pause` and `waitpid` (`EINTR`); other calls finish first.
 - **Sockets are TCP and UDP over IPv4.** `bind` only picks the port, `connect` waits until it's connected even on a non-blocking socket, and socket options do nothing. There are no Unix-domain sockets or `socketpair`.
 - **The console is always line by line.** `tcsetattr` is accepted, but raw mode still reads whole lines.
-- **One thread.** There are no pthreads yet (V's runtime gets single-thread stand-ins from `userspace/v/`). There's no thread-local storage, so `TPIDR_EL0` is 0.
+- **Threads** are kernel tasks sharing the program's memory and files, spread over the program cores (two under QEMU). Each has its own `errno`, signal mask and thread-local storage (clang's `__thread`; tcc has none). `exit()` or a crash in any thread ends them all. `pthread_cancel` only sets a flag for `pthread_testcancel`, and mutexes, condition variables and semaphores can't be shared between programs.
 - **Processes start with `posix_spawn`, not `fork`.** A new program gets only descriptors 0-2 (file actions onto those work). `execve` and friends start the program, wait, and exit with its status, so its pid differs from the caller's. Program paths may leave out `.elf`, `.elf.b64` or `.kbin`. `waitpid` statuses always say the program exited (Ctrl+C gives 130, killed 137, crashed 139). `system()` and `popen()` still fail with `ENOSYS`, since there's no `sh -c` yet.
 - **The console only gives input to programs started with `run`.** For any other program, reading stdin from the console gets end-of-file at once. Ctrl+D on an empty line is end-of-file.
 - **Numbers:** `strtol` and friends don't detect overflow (no `ERANGE`). `strtod` has no hex floats. `printf` has no `%n` or `L`. The maths functions don't set `errno`.
 - **Only `"C"`:** there are no other locales, and wide characters aren't supported (`wchar.h` doesn't exist).
-- **Not here yet:** pthreads, `fork`, timers (`alarm`, `setitimer`, `timer_create`), IPv6, links, and `wchar.h`.
+- **Not here yet:** `fork`, timers (`alarm`, `setitimer`, `timer_create`), IPv6, links, and `wchar.h`.
 
 ## The sources
 
@@ -109,6 +111,8 @@ The headers say each of these where it applies. They're collected here so portin
 | `process.c` | `spawn.h`, the exec family, `getppid`, `sys/wait.h` |
 | `posix.c` | `sys/mman.h`, POSIX clocks and sleeping, `signal.h`, `poll`/`select`, `readv`/`writev`, `termios.h`, `sys/resource.h`, `pwd.h`, `dlfcn.h`, `getopt` and the rest of `unistd.h` |
 | `socket.c` | `sys/socket.h`, `arpa/inet.h`, `netdb.h` |
+| `pthread.c` | `pthread.h`, `semaphore.h`, `errno` per thread, the library's own lock |
+| `atomic.s` | Atomic compare-and-swap, swap and add, and the thread pointer (as encodings: tcc's assembler can't write them) |
 | `time.c` | `time.h` and `gettimeofday` |
 | `setjmp.s` | `setjmp`, `longjmp` |
 | `net.c`, `crypto.c` | `net.h`, `crypto.h` (Curve25519 and base64 are done here; the rest by the kernel) |

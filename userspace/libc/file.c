@@ -16,8 +16,6 @@
 #include "dirent.h"
 #include <stdarg.h>
 
-int errno;
-
 // ---- file descriptors ---------------------------------------------------------
 
 // Sets errno from why the kernel said the last call failed (FsError's

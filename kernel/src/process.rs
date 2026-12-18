@@ -228,6 +228,22 @@ impl Memory {
         true
     }
 
+    /// Copies from `va` (all mapped) into `buf`, through the kernel's view
+    /// of the frames.
+    fn read(&self, va: usize, buf: &mut [u8]) -> bool {
+        let mut done = 0;
+        while done < buf.len() {
+            let at = va + done;
+            let Some(pa) = self.page_at(at) else { return false };
+            let offset = at % PAGE_SIZE;
+            let n = (PAGE_SIZE - offset).min(buf.len() - done);
+            let src = phys_to_virt(pa) + offset;
+            unsafe { core::ptr::copy_nonoverlapping(src as *const u8, buf[done..].as_mut_ptr(), n) };
+            done += n;
+        }
+        true
+    }
+
     /// Copies `bytes` to `va` (already mapped) through the kernel's view of
     /// the frames, a page at a time, and makes it visible to instruction
     /// fetch, since it may be code.
@@ -354,6 +370,8 @@ struct Process {
     env: Vec<u8>,
     /// The program that started it, or 0 if the shell or desktop did.
     parent: TaskId,
+    /// Its TLS image (PT_TLS), which every new thread's TLS block copies.
+    tls: crate::loader::elf::TlsImage,
     /// Its current folder: where its relative paths start.
     cwd: String,
     task: TaskId,
@@ -375,16 +393,20 @@ struct Process {
     /// Its mmap regions: start -> (length, PROT_* bits), page-aligned and
     /// never overlapping.
     maps: BTreeMap<usize, (usize, u8)>,
-    /// Signals (bit n = signal n): sent but not yet delivered, blocked from
-    /// delivery, with a handler in the program, and ignored.
+    /// Signals (bit n = signal n) sent to the program but not yet
+    /// delivered to any of its threads, with a handler in the program, and
+    /// ignored. (Each thread has its own blocked mask: see `Thread`.)
     sig_pending: u32,
-    sig_blocked: u32,
     sig_handled: u32,
     sig_ignored: u32,
     /// Where the libc's handler dispatcher is (0: none set up).
     sig_entry: usize,
-    /// While in sigsuspend: the mask to go back to once a handler is done.
-    sig_restore: Option<u32>,
+    /// Counted in PENDING_PROGRAMS: something is pending for it or one of
+    /// its threads.
+    sig_counted: bool,
+    /// Its threads still running (the first is the one it started with,
+    /// until that one ends). The program has ended once there are none.
+    threads: Vec<Thread>,
     windows: Vec<(WindowId, WindowKind)>,
     /// The last HTTP response it asked for, until it asks for another.
     http: Option<HttpReply>,
@@ -395,6 +417,28 @@ struct Process {
     /// Its file descriptors, by number.
     fds: Vec<Option<Fd>>,
 }
+
+/// One thread of a program: a scheduler task in its address space.
+struct Thread {
+    tid: TaskId,
+    /// Signals sent to this thread alone (pthread_kill), and the ones it
+    /// blocks.
+    sig_pending: u32,
+    sig_blocked: u32,
+    /// While in sigsuspend: the mask to go back to once a handler is done.
+    sig_restore: Option<u32>,
+    /// Where to write 0 (and futex-wake) when it ends, for pthread_join.
+    clear_tid: usize,
+}
+
+impl Thread {
+    fn new(tid: TaskId, blocked: u32) -> Self {
+        Self { tid, sig_pending: 0, sig_blocked: blocked, sig_restore: None, clear_tid: 0 }
+    }
+}
+
+/// How many threads a program may have.
+pub const MAX_THREADS: usize = 256;
 
 /// An HTTP response kept for a program to copy out piece by piece.
 pub struct HttpReply {
@@ -442,10 +486,11 @@ pub struct NewProcess {
     name: String,
     /// What followed the program's name on the command line.
     args: String,
-    /// See `Process::argv`, `env` and `parent`.
+    /// See `Process::argv`, `env`, `parent` and `tls`.
     argv: Vec<u8>,
     env: Vec<u8>,
     parent: TaskId,
+    tls: crate::loader::elf::TlsImage,
     /// Its current folder to start with.
     cwd: String,
     console: Console,
@@ -472,7 +517,7 @@ impl NewProcess {
         let stdio = if console == Console::Detached { [fd::null(), fd::null(), fd::null()] } else { [fd::console(), fd::console(), fd::console()] };
         let mut argv = Vec::from(name.as_bytes());
         argv.push(0);
-        Some(Self { name: String::from(name), args: String::new(), argv, env: Vec::new(), parent: 0, cwd: String::from("/"), console, uid, daemon: false, memory, stdio })
+        Some(Self { name: String::from(name), args: String::new(), argv, env: Vec::new(), parent: 0, tls: Default::default(), cwd: String::from("/"), console, uid, daemon: false, memory, stdio })
     }
 
     /// Makes the calling task its parent if that's a program, and gives it
@@ -490,6 +535,16 @@ impl NewProcess {
             }
             None => self.env = default_env(self.uid),
         }
+    }
+
+    /// Its TLS image, for TLS_INFO.
+    pub fn set_tls(&mut self, tls: crate::loader::elf::TlsImage) {
+        self.tls = tls;
+    }
+
+    /// Copies from its memory at `va` into `buf`. False if not all mapped.
+    pub fn read(&self, va: usize, buf: &mut [u8]) -> bool {
+        self.memory.read(va, buf)
     }
 
     /// Gives it argv (NUL-ended strings, argv[0] first) and the `args`
@@ -569,9 +624,9 @@ impl crate::loader::ProgramMemory for NewProcess {
 
 /// Starts a loaded program at `entry`; its image ends at `image_end`, and
 /// its heap starts after that. Fails if 255 programs are already running.
-pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, &'static str> {
+pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Result<TaskId, &'static str> {
     let heap_start = (image_end + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
-    let NewProcess { name, args, argv, env, parent, cwd, console, uid, daemon, memory, stdio } = new;
+    let NewProcess { name, args, argv, env, parent, tls, cwd, console, uid, daemon, memory, stdio } = new;
     let fds = stdio.into_iter().map(Some).collect();
     let mut memory = Some(memory);
     // It's added to the table before the lock is released, so even if it
@@ -581,7 +636,7 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, 
         let asid = table.take_asid().ok_or("too many programs are running")?;
         let memory = memory.take().unwrap();
         let ttbr0 = mmu::ttbr0_value(&memory.space, asid);
-        let task = scheduler::spawn_user(&name, entry, STACK_TOP, EXIT_STUB, ttbr0, uid, 0);
+        let task = scheduler::spawn_user(&name, entry, STACK_TOP, EXIT_STUB, ttbr0, uid, tp as u64);
         let pid = table.next_pid;
         table.next_pid += 1;
         table.processes.push(Process {
@@ -591,6 +646,7 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, 
             argv,
             env,
             parent,
+            tls,
             cwd,
             task,
             uid,
@@ -604,11 +660,11 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, 
             heap_end: heap_start,
             maps: BTreeMap::new(),
             sig_pending: 0,
-            sig_blocked: 0,
             sig_handled: 0,
             sig_ignored: 0,
             sig_entry: 0,
-            sig_restore: None,
+            sig_counted: false,
+            threads: alloc::vec![Thread::new(task, 0)],
             windows: Vec::new(),
             http: None,
             last_error: String::new(),
@@ -625,10 +681,13 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, 
 pub fn exited(id: TaskId) {
     let found = {
         let mut table = TABLE.lock();
-        match table.processes.iter_mut().find(|p| p.task == id) {
+        match table.processes.iter_mut().find(|p| p.threads.iter().any(|t| t.tid == id)) {
             Some(p) => {
-                p.exited = true;
-                true
+                p.threads.retain(|t| t.tid != id);
+                update_pending(p);
+                // The program ends with its last thread.
+                p.exited = p.threads.is_empty();
+                p.exited
             }
             None => false,
         }
@@ -673,9 +732,10 @@ pub fn reap() {
         mmu::flush_asid(process.asid);
         let asid = process.asid;
         let (task, status, parent) = (process.task, process.status.unwrap_or(STATUS_KILLED), process.parent);
-        if process.sig_pending != 0 {
+        if process.sig_counted {
             PENDING_PROGRAMS.fetch_sub(1, Ordering::AcqRel);
         }
+        futex_forget(process.task);
         // Frees its pages and page tables, outside the lock.
         drop(process);
         {
@@ -922,7 +982,20 @@ fn fault_in_maps(va: usize, len: usize) -> bool {
     }) else { return false };
     for (page, flags) in missing {
         let Some(frames) = zeroed_frames(1) else { return false };
-        with_current(|p| p.memory.map_frames(page, PAGE_SIZE, frames, flags));
+        // Another thread may have unmapped it meanwhile: then the frame
+        // goes back, and the access faults as it should.
+        let mapped = with_current(|p| {
+            if map_prot(&p.maps, page).is_some_and(|prot| prot != 0) {
+                p.memory.map_frames(page, PAGE_SIZE, frames, flags);
+                true
+            } else {
+                frames.into_iter().for_each(frame::free);
+                false
+            }
+        }).unwrap_or(false);
+        if !mapped {
+            return false;
+        }
     }
     true
 }
@@ -976,54 +1049,87 @@ pub struct SigContext {
     q: [u128; 32],
 }
 
-fn set_pending(p: &mut Process, pending: u32) {
-    match (p.sig_pending != 0, pending != 0) {
-        (false, true) => { PENDING_PROGRAMS.fetch_add(1, Ordering::AcqRel); }
-        (true, false) => { PENDING_PROGRAMS.fetch_sub(1, Ordering::AcqRel); }
-        _ => {}
+/// Keeps PENDING_PROGRAMS right after `p`'s or its threads' pending
+/// masks change.
+fn update_pending(p: &mut Process) {
+    let any = p.sig_pending != 0 || p.threads.iter().any(|t| t.sig_pending != 0);
+    if any != p.sig_counted {
+        if any {
+            PENDING_PROGRAMS.fetch_add(1, Ordering::AcqRel);
+        } else {
+            PENDING_PROGRAMS.fetch_sub(1, Ordering::AcqRel);
+        }
+        p.sig_counted = any;
     }
-    p.sig_pending = pending;
 }
 
-/// Sends signal `sig` to program `id` as the kernel (no permission check):
-/// queues it if the program handles it, else does the default (nothing,
-/// or ending it with status 128 + sig). 0 just checks it exists.
-pub fn signal(id: TaskId, sig: u32) -> Result<(), &'static str> {
+/// What sending `sig` to `p` does, if it isn't queued: Some(status) ends
+/// the program, None does nothing. Queues it (on `thread`, or the
+/// program) if the program handles it.
+fn signal_action(p: &mut Process, sig: u32, thread: Option<TaskId>) -> Option<i32> {
+    let bit = 1u32 << sig;
+    if sig == SIGKILL || sig == SIGSTOP {
+        Some(128 + sig as i32)
+    } else if p.sig_ignored & bit != 0 {
+        None
+    } else if p.sig_handled & bit != 0 && p.sig_entry != 0 {
+        match thread.and_then(|tid| p.threads.iter_mut().find(|t| t.tid == tid)) {
+            Some(t) => t.sig_pending |= bit,
+            None => p.sig_pending |= bit,
+        }
+        update_pending(p);
+        None
+    } else if SIG_DEFAULT_IGNORED & bit != 0 {
+        None
+    } else {
+        Some(128 + sig as i32)
+    }
+}
+
+/// Sends `sig` to program `id` (or with `thread`, to that one thread of
+/// it) as the kernel, with no permission check: queues it if the program
+/// handles it, else does the default (nothing, or ending the program with
+/// status 128 + sig). 0 just checks it exists.
+fn send_signal(id: TaskId, thread: Option<TaskId>, sig: u32) -> Result<(), &'static str> {
     if sig >= NSIG {
         return Err("bad signal");
     }
-    let action = {
+    let (action, tids) = {
         let mut table = TABLE.lock();
         let Some(p) = table.processes.iter_mut().find(|p| p.task == id && !p.exited) else { return Err("no such program") };
-        let bit = 1u32 << sig;
+        if thread.is_some_and(|tid| !p.threads.iter().any(|t| t.tid == tid)) {
+            return Err("no such thread");
+        }
         if sig == 0 {
             return Ok(());
         }
-        if sig == SIGKILL || sig == SIGSTOP {
-            Some(128 + sig as i32)
-        } else if p.sig_ignored & bit != 0 {
-            None
-        } else if p.sig_handled & bit != 0 && p.sig_entry != 0 {
-            let pending = p.sig_pending | bit;
-            set_pending(p, pending);
-            None
-        } else if SIG_DEFAULT_IGNORED & bit != 0 {
-            None
-        } else {
-            Some(128 + sig as i32)
-        }
+        let action = signal_action(p, sig, thread);
+        let tids: Vec<TaskId> = p.threads.iter().map(|t| t.tid).collect();
+        (action, tids)
     };
     match action {
         Some(status) => {
             set_status_of(id, status);
-            scheduler::kill(id);
+            scheduler::kill_process(id);
         }
         None => {
             SIGNALLED.wake_all();
-            scheduler::wake(id);
+            for tid in tids {
+                scheduler::wake(tid);
+            }
         }
     }
     Ok(())
+}
+
+/// Sends signal `sig` to program `id` as the kernel (no permission check).
+pub fn signal(id: TaskId, sig: u32) -> Result<(), &'static str> {
+    send_signal(id, None, sig)
+}
+
+/// The program thread `tid` belongs to.
+fn program_of_thread(tid: TaskId) -> Option<(TaskId, Uid)> {
+    TABLE.lock().processes.iter().find(|p| !p.exited && p.threads.iter().any(|t| t.tid == tid)).map(|p| (p.task, p.uid))
 }
 
 /// `signal`, as the calling task: only root may signal another user's
@@ -1038,10 +1144,28 @@ pub fn signal_as_caller(id: TaskId, sig: u32) -> Result<(), &'static str> {
     signal(id, sig)
 }
 
-/// Whether the calling program has a signal it would take now.
+/// pthread_kill: sends `sig` to thread `tid` of the calling program.
+pub fn signal_thread(tid: TaskId, sig: u32) -> Result<(), &'static str> {
+    match program_of_thread(tid) {
+        Some((pid, _)) if pid == scheduler::current_pid() => send_signal(pid, Some(tid), sig),
+        _ => Err("no such thread"),
+    }
+}
+
+/// Runs `f` on the calling program and the index of the calling thread in
+/// its `threads`.
+fn with_current_thread<R>(f: impl FnOnce(&mut Process, usize) -> R) -> Option<R> {
+    let tid = scheduler::current_id();
+    with_current(|p| {
+        let i = p.threads.iter().position(|t| t.tid == tid)?;
+        Some(f(p, i))
+    }).flatten()
+}
+
+/// Whether the calling thread has a signal it would take now.
 pub fn signal_pending() -> bool {
     PENDING_PROGRAMS.load(Ordering::Acquire) != 0
-        && with_current(|p| p.sig_pending & !p.sig_blocked != 0).unwrap_or(false)
+        && with_current_thread(|p, i| (p.sig_pending | p.threads[i].sig_pending) & !p.threads[i].sig_blocked != 0).unwrap_or(false)
 }
 
 /// The calling program's libc: its dispatcher, and which signals it
@@ -1052,17 +1176,22 @@ pub fn signal_setup(entry: usize, handled: u32, ignored: u32) {
         p.sig_handled = handled & !SIG_UNCATCHABLE;
         p.sig_ignored = ignored & !SIG_UNCATCHABLE & !p.sig_handled;
         // What's pending and now ignored goes away.
-        let pending = p.sig_pending & !p.sig_ignored;
-        set_pending(p, pending);
+        let ignored = p.sig_ignored;
+        p.sig_pending &= !ignored;
+        for t in &mut p.threads {
+            t.sig_pending &= !ignored;
+        }
+        update_pending(p);
     });
 }
 
-/// sigprocmask: `how` 0 blocks `set` too, 1 unblocks it, 2 makes it the
-/// mask, 3 only asks. Returns the mask before.
+/// sigprocmask, for the calling thread: `how` 0 blocks `set` too, 1
+/// unblocks it, 2 makes it the mask, 3 only asks. Returns the mask before.
 pub fn signal_mask(how: u64, set: u32) -> Result<u32, &'static str> {
-    with_current(|p| {
-        let old = p.sig_blocked;
-        p.sig_blocked = match how {
+    with_current_thread(|p, i| {
+        let t = &mut p.threads[i];
+        let old = t.sig_blocked;
+        t.sig_blocked = match how {
             0 => old | set,
             1 => old & !set,
             2 => set,
@@ -1073,19 +1202,20 @@ pub fn signal_mask(how: u64, set: u32) -> Result<u32, &'static str> {
     }).unwrap_or(Err("not a program"))
 }
 
-/// The calling program's pending signals.
+/// The signals pending for the calling thread (its own and its program's).
 pub fn signals_pending() -> u32 {
-    with_current(|p| p.sig_pending).unwrap_or(0)
+    with_current_thread(|p, i| p.sig_pending | p.threads[i].sig_pending).unwrap_or(0)
 }
 
 /// sigsuspend: blocks just `mask` until a signal it would take arrives,
 /// then the handler runs with the mask from before (and it's back once it
-/// returns). Returns false if the program was killed meanwhile.
+/// returns).
 pub fn signal_suspend(mask: u32) {
-    let restore = with_current(|p| {
-        let old = p.sig_blocked;
-        p.sig_blocked = mask & !SIG_UNCATCHABLE;
-        p.sig_restore = Some(old);
+    let restore = with_current_thread(|p, i| {
+        let t = &mut p.threads[i];
+        let old = t.sig_blocked;
+        t.sig_blocked = mask & !SIG_UNCATCHABLE;
+        t.sig_restore = Some(old);
     });
     if restore.is_none() {
         return;
@@ -1093,9 +1223,9 @@ pub fn signal_suspend(mask: u32) {
     SIGNALLED.wait_until(|| signal_pending() || scheduler::current_killed());
 }
 
-/// Delivers a pending signal to the current program, whose saved
-/// registers `frame` holds, about to return to user mode: saves them on
-/// its stack and points it at its dispatcher. IRQs masked.
+/// Delivers a pending signal to the current thread, whose saved registers
+/// `frame` holds, about to return to user mode: saves them on its stack
+/// and points it at its dispatcher. IRQs masked.
 pub fn deliver_signal(frame: &mut crate::scheduler::task::TrapFrame) {
     if PENDING_PROGRAMS.load(Ordering::Acquire) == 0 || !frame.is_user() {
         return;
@@ -1108,9 +1238,14 @@ pub fn deliver_signal(frame: &mut crate::scheduler::task::TrapFrame) {
         if !mapped && !grow_stack(sp) {
             return;
         }
+    } else if (MMAP_BASE..MMAP_LIMIT).contains(&sp) {
+        // A thread's stack, from mmap.
+        fault_in_maps(sp, size);
     }
-    with_current(|p| {
-        let deliverable = p.sig_pending & !p.sig_blocked;
+    with_current_thread(|p, i| {
+        let blocked = p.threads[i].sig_blocked;
+        let mine = p.threads[i].sig_pending & !blocked;
+        let deliverable = mine | (p.sig_pending & !blocked);
         if deliverable == 0 || p.sig_entry == 0 {
             return;
         }
@@ -1122,7 +1257,7 @@ pub fn deliver_signal(frame: &mut crate::scheduler::task::TrapFrame) {
             sp: frame.sp_el0,
             fpcr: frame.fpcr,
             fpsr: frame.fpsr,
-            blocked: p.sig_restore.take().unwrap_or(p.sig_blocked) as u64,
+            blocked: p.threads[i].sig_restore.take().unwrap_or(blocked) as u64,
             _pad: 0,
             q: frame.q,
         };
@@ -1130,9 +1265,13 @@ pub fn deliver_signal(frame: &mut crate::scheduler::task::TrapFrame) {
         if !p.memory.is_mapped(sp, size) || !p.memory.write(sp, bytes) {
             return;
         }
-        let pending = p.sig_pending & !(1 << sig);
-        set_pending(p, pending);
-        p.sig_blocked |= 1 << sig;
+        if mine & (1 << sig) != 0 {
+            p.threads[i].sig_pending &= !(1 << sig);
+        } else {
+            p.sig_pending &= !(1 << sig);
+        }
+        update_pending(p);
+        p.threads[i].sig_blocked |= 1 << sig;
         frame.regs[0] = sig as u64;
         frame.regs[1] = sp as u64;
         frame.sp_el0 = sp as u64;
@@ -1152,7 +1291,145 @@ pub fn signal_return(frame: &mut crate::scheduler::task::TrapFrame, ctx: usize) 
     frame.fpcr = c.fpcr;
     frame.fpsr = c.fpsr;
     frame.q = c.q;
-    with_current(|p| p.sig_blocked = c.blocked as u32 & !SIG_UNCATCHABLE);
+    with_current_thread(|p, i| p.threads[i].sig_blocked = c.blocked as u32 & !SIG_UNCATCHABLE);
+}
+
+// ---- threads ----------------------------------------------------------------------
+
+/// Starts another thread of the calling program: `entry(arg)` on the
+/// stack `sp`, with TPIDR_EL0 = `tp`. When it ends, 0 is written to the
+/// u32 at `clear_tid` (if not 0) and futex waiters there are woken.
+/// Returns its id.
+pub fn thread_create(entry: usize, sp: usize, arg: u64, tp: u64, clear_tid: usize) -> Result<TaskId, &'static str> {
+    let me = scheduler::current_id();
+    crate::arch::irq::without_irqs(|| {
+        let pid = scheduler::current_pid();
+        let mut table = TABLE.lock();
+        let p = table.processes.iter_mut().find(|p| p.task == pid && !p.exited).ok_or("not a program")?;
+        if p.threads.len() >= MAX_THREADS {
+            return Err("too many threads");
+        }
+        // It starts with its creator's signal mask, as on Unix.
+        let blocked = p.threads.iter().find(|t| t.tid == me).map_or(0, |t| t.sig_blocked);
+        let ttbr0 = mmu::ttbr0_value(&p.memory.space, p.asid);
+        let name = alloc::format!("{}:{}", p.name, p.threads.len() + 1);
+        let tid = scheduler::spawn_thread(&name, entry, sp, arg, tp, ttbr0, p.uid, pid);
+        let mut t = Thread::new(tid, blocked);
+        t.clear_tid = clear_tid;
+        p.threads.push(t);
+        Ok(tid)
+    })
+}
+
+/// The calling thread is ending (THREAD_EXIT): clears and wakes its
+/// `clear_tid`. If it's the program's last thread, the program exits
+/// with status 0 (unless it already has one).
+pub fn thread_exiting() {
+    let Some(clear_tid) = with_current_thread(|p, i| core::mem::take(&mut p.threads[i].clear_tid)) else { return };
+    if clear_tid != 0 && clear_tid % 4 == 0 && user_range_ok(clear_tid, 4) {
+        unsafe { (clear_tid as *mut u32).write_volatile(0) };
+        futex_wake(clear_tid, u32::MAX);
+    }
+    let last = with_current(|p| p.threads.len() == 1).unwrap_or(false);
+    if last {
+        set_exit_status(0);
+    }
+}
+
+/// The whole calling program is ending (exit, or a fault): its other
+/// threads are stopped too.
+pub fn exit_all_threads() {
+    let me = scheduler::current_id();
+    let others: Vec<TaskId> = with_current(|p| p.threads.iter().map(|t| t.tid).filter(|&t| t != me).collect()).unwrap_or_default();
+    for tid in others {
+        scheduler::kill(tid);
+    }
+}
+
+/// Whether the calling thread is its program's only one.
+pub fn only_thread() -> bool {
+    with_current(|p| p.threads.len() <= 1).unwrap_or(true)
+}
+
+// ---- futexes ---------------------------------------------------------------------
+// A thread waits on a u32 in its program's memory until another wakes it:
+// what pthread mutexes, condition variables and joins are built on. Keyed
+// by (program, address).
+
+struct FutexWaiter {
+    pid: TaskId,
+    addr: usize,
+    tid: TaskId,
+    woken: bool,
+}
+
+static FUTEX_WAITERS: IrqMutex<Vec<FutexWaiter>> = IrqMutex::new(Vec::new());
+static FUTEX_QUEUE: WaitQueue = WaitQueue::new();
+
+/// How a futex wait ended.
+pub enum FutexWait {
+    Woken,
+    TimedOut,
+    Signalled,
+    /// The u32 wasn't `expected`, so it didn't wait.
+    Changed,
+}
+
+/// Waits on the calling program's u32 at `addr` (aligned, already checked
+/// with `user_range_ok`, so mapped) if it still holds `expected`, until
+/// `futex_wake`, the deadline, a signal, or being killed.
+pub fn futex_wait(addr: usize, expected: u32, deadline: Option<u64>) -> FutexWait {
+    let pid = scheduler::current_pid();
+    let tid = scheduler::current_id();
+    {
+        let mut waiters = FUTEX_WAITERS.lock();
+        // Checked under the lock, so a wake after the change can't be missed.
+        let now = unsafe { (addr as *const u32).read_volatile() };
+        if now != expected {
+            return FutexWait::Changed;
+        }
+        waiters.push(FutexWaiter { pid, addr, tid, woken: false });
+    }
+    let woken = || FUTEX_WAITERS.lock().iter().any(|w| w.tid == tid && w.woken);
+    FUTEX_QUEUE.wait_until_deadline(deadline, || woken() || signal_pending() || scheduler::current_killed());
+    let was_woken = {
+        let mut waiters = FUTEX_WAITERS.lock();
+        let i = waiters.iter().position(|w| w.tid == tid);
+        i.map(|i| waiters.swap_remove(i).woken).unwrap_or(false)
+    };
+    if was_woken {
+        FutexWait::Woken
+    } else if signal_pending() {
+        FutexWait::Signalled
+    } else {
+        FutexWait::TimedOut
+    }
+}
+
+/// Wakes up to `n` of the calling program's threads waiting on `addr`.
+/// Returns how many.
+pub fn futex_wake(addr: usize, n: u32) -> u32 {
+    let pid = scheduler::current_pid();
+    let mut tids = Vec::new();
+    {
+        let mut waiters = FUTEX_WAITERS.lock();
+        for w in waiters.iter_mut().filter(|w| w.pid == pid && w.addr == addr && !w.woken) {
+            if tids.len() as u32 >= n {
+                break;
+            }
+            w.woken = true;
+            tids.push(w.tid);
+        }
+    }
+    for &tid in &tids {
+        scheduler::wake(tid);
+    }
+    tids.len() as u32
+}
+
+/// Drops whatever a reaped program left waiting.
+fn futex_forget(pid: TaskId) {
+    FUTEX_WAITERS.lock().retain(|w| w.pid != pid);
 }
 
 /// How big a SigContext is, for checking the pointer SIGNAL_RETURN gets.
@@ -1185,6 +1462,11 @@ pub fn argv() -> Option<Vec<u8>> {
 /// The calling program's environment block (see `Process::env`).
 pub fn env() -> Option<Vec<u8>> {
     with_current(|p| p.env.clone())
+}
+
+/// The calling program's TLS image.
+pub fn tls_image() -> Option<crate::loader::elf::TlsImage> {
+    with_current(|p| p.tls)
 }
 
 /// The program that started the calling one, or 0.
@@ -1350,7 +1632,7 @@ pub fn interrupt_foreground() -> bool {
         INTERRUPTED.store(true, Ordering::Release);
     }
     for &id in &ids[..count] {
-        scheduler::kill(id);
+        scheduler::kill_process(id);
     }
     for &id in &handled[..n_handled] {
         let _ = signal(id, SIGINT);
@@ -1409,7 +1691,7 @@ pub fn kill(id: TaskId) -> Result<(), &'static str> {
         return Err("that program belongs to another user");
     }
     set_status_of(id, STATUS_KILLED);
-    scheduler::kill(id);
+    scheduler::kill_process(id);
     Ok(())
 }
 
@@ -1437,7 +1719,7 @@ pub fn kill_all() {
     let tasks: Vec<TaskId> = TABLE.lock().processes.iter().filter(|p| !p.exited && !p.daemon).map(|p| p.task).collect();
     for id in tasks {
         set_status_of(id, STATUS_KILLED);
-        scheduler::kill(id);
+        scheduler::kill_process(id);
     }
 }
 

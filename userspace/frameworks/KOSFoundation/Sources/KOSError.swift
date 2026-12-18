@@ -21,7 +21,8 @@ public struct KOSError: Error, Equatable, CustomStringConvertible {
 
     /// The error the last failed C call left in errno.
     public static func last(path: String? = nil) -> KOSError {
-        KOSError(code: errno, path: path)
+        // errno is a macro for the calling thread's, which Swift can't see.
+        KOSError(code: __errno_location().pointee, path: path)
     }
 
     /// What went wrong, in words (strerror).

@@ -13,6 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use base64::Engine;
+use crate::mm::layout::PAGE_SIZE;
 use crate::filesys::fs_ipc::FsRequest;
 use crate::filesys::fs_ipc::FsResponse;
 use crate::filesys::backend::FsError;
@@ -211,9 +212,36 @@ fn load_and_start(mut new: NewProcess, name: &str, image: &[u8], kbin: bool, con
     };
     // On failure, dropping `new` frees whatever was mapped.
     let (entry, image_end) = loaded?;
-    let id = process::start(new, entry, image_end)?;
+    // The first thread's TLS block, after the image (before the heap).
+    let tls = if kbin { None } else { elf::tls_image(image) };
+    let (tp, image_end) = setup_tls(&mut new, tls, image_end)?;
+    new.set_tls(tls.unwrap_or_default());
+    let id = process::start(new, entry, image_end, tp)?;
     log::debug!("{}: task {}, image {:#x}..{:#x}, {}", name, id, USER_BASE, image_end, console.name());
     Ok(id)
+}
+
+/// Lays out a TLS block at the first page after `image_end` (AArch64's
+/// variant 1): a 16-byte thread control block at the thread pointer, all
+/// zeros (libc keeps its thread pointer in its second word), then the TLS
+/// image at the next multiple of its alignment, `.tdata` copied in and
+/// `.tbss` zero. A program without TLS gets the control block alone.
+/// Returns the thread pointer and where the image (with the block) ends.
+fn setup_tls(mem: &mut NewProcess, tls: Option<elf::TlsImage>, image_end: usize) -> Result<(usize, usize), String> {
+    let tls = tls.unwrap_or(elf::TlsImage { addr: 0, filesz: 0, memsz: 0, align: 16 });
+    let align = tls.align.max(16);
+    let tp = (image_end + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    let offset = 16usize.next_multiple_of(align);
+    let size = offset + tls.memsz;
+    mem.map(tp, size).map_err(String::from)?;
+    if tls.filesz > 0 {
+        let mut tdata = vec![0u8; tls.filesz];
+        if !mem.read(tls.addr, &mut tdata) {
+            return Err(String::from("bad TLS segment"));
+        }
+        mem.write(tp + offset, &tdata).map_err(String::from)?;
+    }
+    Ok((tp, tp + size))
 }
 
 pub extern "C" fn user_task_runner_1() -> ! {

@@ -70,6 +70,7 @@ pub extern "C" fn rust_sync_handler(frame: &mut TrapFrame) -> *mut TrapFrame {
         crate::stats::inc(&crate::stats::PROGRAMS_KILLED);
         crate::sound::ui_bonk();
         crate::process::set_exit_status(crate::process::STATUS_FAULTED);
+        crate::process::exit_all_threads();
         return scheduler::exit_current(frame);
     }
     log::error!("KERNEL FAULT: {} (ec={:#x}) esr={:#x} pc={:#x} address={:#x} lr={:#x}", ec_name(ec), ec, esr, frame.elr, far, frame.regs[30]);

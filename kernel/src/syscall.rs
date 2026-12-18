@@ -100,7 +100,9 @@ fn may_print() -> bool {
 /// before it ends.
 #[syscall(0)]
 pub fn syscall_exit(frame: &mut SyscallContext) {
+    // Every thread of the program ends with it.
     crate::process::set_exit_status(frame[0] as i32);
+    crate::process::exit_all_threads();
     drop(crate::process::fd_take_all());
     frame.request = Request::Exit as u64;
 }
@@ -1322,9 +1324,17 @@ mod proc {
     pub const SIG_RETURN: u64 = 18; // (context) -> back to where the handler interrupted
     pub const SIG_PENDING: u64 = 19; // -> the pending mask
     pub const SIG_SUSPEND: u64 = 20; // (mask) -> waits for a signal with only mask blocked
+    pub const THREAD_CREATE: u64 = 21; // (entry, sp, arg, tp, clear_tid*) -> the new thread's id
+    pub const THREAD_EXIT: u64 = 22;   // () -> ends the calling thread (the program, if it's the last)
+    pub const FUTEX_WAIT: u64 = 23;    // (u32*, expected, timeout ns or u64::MAX) -> 0 woken; u64::MAX - 1 timed out; u64::MAX - 2 a signal came
+    pub const FUTEX_WAKE: u64 = 24;    // (u32*, n) -> how many waiters it woke
+    pub const THREAD_SELF: u64 = 25;   // -> the calling thread's id
+    pub const TLS_INFO: u64 = 26;      // (u64 out[4]) -> 0; the TLS image: its address, .tdata size, whole size, alignment
+    pub const THREAD_SIGNAL: u64 = 27; // (thread id, sig) -> 0; to one thread of the calling program
 
     const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
-        SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND);
+        SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND, THREAD_CREATE, THREAD_EXIT, FUTEX_WAIT, FUTEX_WAKE,
+        THREAD_SELF, TLS_INFO, THREAD_SIGNAL);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1453,6 +1463,63 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             return;
         }
         proc::SIG_PENDING => crate::process::signals_pending() as u64,
+        proc::THREAD_CREATE => {
+            if !frame.is_user() {
+                frame[0] = fail("only programs have threads");
+                return;
+            }
+            let (entry, sp, arg, tp, clear_tid) = (frame[0] as usize, frame[1] as usize, frame[2], frame[3], frame[4] as usize);
+            if sp % 16 != 0 || (clear_tid != 0 && !user_ok(frame, clear_tid as u64, 4, 4)) {
+                frame[0] = fail("bad stack or clear_tid");
+                return;
+            }
+            crate::process::thread_create(entry, sp, arg, tp, clear_tid).map(|t| t as u64).unwrap_or_else(fail)
+        }
+        proc::THREAD_EXIT => {
+            crate::process::thread_exiting();
+            if crate::process::only_thread() {
+                drop(crate::process::fd_take_all());
+            }
+            frame.request = Request::Exit as u64;
+            0
+        }
+        proc::FUTEX_WAIT => {
+            if !user_ok(frame, frame[0], 4, 4) {
+                frame[0] = fail("bad futex address");
+                return;
+            }
+            let deadline = (frame[2] != u64::MAX).then(|| {
+                let ticks = (frame[2] as u128 * crate::arch::timer::frequency() as u128 / 1_000_000_000).min(u64::MAX as u128 / 2) as u64;
+                crate::arch::timer::now().saturating_add(ticks)
+            });
+            match crate::process::futex_wait(frame[0] as usize, frame[1] as u32, deadline) {
+                crate::process::FutexWait::Woken => 0,
+                crate::process::FutexWait::TimedOut => u64::MAX - 1,
+                crate::process::FutexWait::Signalled => u64::MAX - 2,
+                crate::process::FutexWait::Changed => fail("futex value changed"),
+            }
+        }
+        proc::FUTEX_WAKE => {
+            if frame[0] % 4 != 0 {
+                frame[0] = fail("bad futex address");
+                return;
+            }
+            crate::process::futex_wake(frame[0] as usize, frame[1] as u32) as u64
+        }
+        proc::THREAD_SELF => scheduler::current_id(),
+        proc::TLS_INFO => {
+            if !user_ok(frame, frame[0], 32, 8) {
+                frame[0] = fail("bad buffer");
+                return;
+            }
+            let t = crate::process::tls_image().unwrap_or_default();
+            unsafe { (frame[0] as *mut [u64; 4]).write([t.addr as u64, t.filesz as u64, t.memsz as u64, t.align as u64]) };
+            0
+        }
+        proc::THREAD_SIGNAL => match crate::process::signal_thread(frame[0] as scheduler::TaskId, frame[1] as u32) {
+            Ok(()) => 0,
+            Err(e) => fail(e),
+        },
         proc::SIG_SUSPEND => {
             crate::process::signal_suspend(frame[0] as u32);
             0

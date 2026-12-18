@@ -28,6 +28,8 @@
 
 // file.c: errno from the kernel's last error (returns -1), and O_NONBLOCK.
 int __kos_failed(void);
+void __kos_lock(void);
+void __kos_unlock(void);
 int __kos_nonblocking(int fd);
 void __kos_set_nonblocking(int fd, int on);
 
@@ -270,11 +272,13 @@ int sigaction(int sig, const struct sigaction* act, struct sigaction* old) {
         errno = EINVAL;
         return -1;
     }
+    __kos_lock();
     if (old) *old = actions[sig];
     if (act) {
         actions[sig] = *act;
         sync_kernel();
     }
+    __kos_unlock();
     return 0;
 }
 
@@ -886,7 +890,7 @@ long sysconf(int name) {
         case _SC_GETGR_R_SIZE_MAX: return 1024;
         case _SC_TTY_NAME_MAX: return 32;
         case _SC_SYMLOOP_MAX: return 0;
-        case _SC_THREADS: return -1;
+        case _SC_THREADS: return 200809L;
         case _SC_MONOTONIC_CLOCK: return 200809L;
         default: errno = EINVAL; return -1;
     }

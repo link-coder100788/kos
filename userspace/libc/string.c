@@ -243,6 +243,7 @@ char* strerror(int e) {
         case ERANGE: return "result out of range";
         case ENAMETOOLONG: return "file name too long";
         case ENOSYS: return "not supported on KOS";
+        case EOVERFLOW: return "value too large";
         case ENOTEMPTY: return "directory not empty";
         case ENOTSUP: return "not supported";
         case ETIMEDOUT: return "timed out";
