@@ -1578,6 +1578,56 @@ int main(int argc, char** argv) {
 }
 
 /// A clang-built program with `__thread` variables (/programs/threads_demo):
+/// exec hands the console over: a program started with `run` that execs
+/// another (as /bin/iex does beam.smp) gives it the keyboard, or its reads
+/// of the console would be at the end of input at once. A program it
+/// posix_spawns doesn't get it.
+fn test_exec_hands_over_the_console() {
+    const SOURCE: &str = "/exec-console.c";
+    const PROGRAM: &str = "/exec-console.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <string.h>
+#include <unistd.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+int main(int argc, char** argv) {
+    char* child[] = {argv[0], "child", 0};
+    if (argc > 1 && !strcmp(argv[1], "child")) {
+        usleep(1500 * 1000);
+        return 7;
+    }
+    if (argc > 1 && !strcmp(argv[1], "spawn")) {
+        pid_t pid;
+        int st;
+        if (posix_spawn(&pid, argv[0], 0, 0, child, 0)) return 1;
+        waitpid(pid, &st, 0);
+        return WEXITSTATUS(st);
+    }
+    execv(argv[0], child);
+    return 1;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc said:\n{}", printed);
+    for (args, wanted) in [("exec", Console::Foreground), ("spawn", Console::Output)] {
+        let stdio = [crate::fd::null(), crate::fd::null(), crate::fd::null()];
+        let id = loader::spawn(PROGRAM, args, Console::Foreground, Some(stdio)).expect("starting the program");
+        let mut child = None;
+        for _ in 0..300 {
+            child = process::list().into_iter().find(|p| p.task > id);
+            if child.is_some() {
+                break;
+            }
+            sleep_ms(10);
+        }
+        let child = child.unwrap_or_else(|| panic!("{}: no child started", args));
+        assert_eq!(child.console, wanted, "{}", args);
+        assert_eq!(status_within(id, 10_000), 7, "{}", args);
+    }
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// each thread gets its own copies, starting as the program's image.
 fn test_thread_local_storage() {
     let (status, printed) = run_program("/programs/threads_demo.elf.b64", "", 20_000);
@@ -1849,6 +1899,7 @@ pub fn run() {
         &test_posix_process_calls,
         &test_posix_system_calls,
         &test_pthreads,
+        &test_exec_hands_over_the_console,
         &test_thread_local_storage,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,

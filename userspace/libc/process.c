@@ -191,8 +191,9 @@ static int spawn_errno(void) {
 }
 
 // Starts the file `path` (found already) with argv, envp and the given
-// stdin, stdout and stderr (-1: ours). Its id, or -1 with errno set.
-static pid_t start(const char* path, char* const argv[], char* const envp[], const int fds[3]) {
+// stdin, stdout and stderr (-1: ours). `exec`: it takes our place (on the
+// console too). Its id, or -1 with errno set.
+static pid_t start(const char* path, char* const argv[], char* const envp[], const int fds[3], int exec) {
     struct kos_spawn s = {0};
     unsigned long alen, elen;
     char* a = join(argv, &alen);
@@ -220,7 +221,7 @@ static pid_t start(const char* path, char* const argv[], char* const envp[], con
     for (int i = 0; i < 3; i++) s.fds[i] = fds[i];
     // What we've printed comes before what it prints.
     fflush(NULL);
-    long id = (long)KOS_SVC(0xd, 13, path, &s, 0, 0, 0);
+    long id = (long)KOS_SVC(0xd, 13, path, &s, exec ? 1 : 0, 0, 0);
     free(a);
     free(e);
     if (id < 0) {
@@ -337,7 +338,7 @@ static int spawn_found(pid_t* pid, const char* path, const posix_spawn_file_acti
     }
     pid_t id = -1;
     if (!err) {
-        id = start(path, argv, envp, map);
+        id = start(path, argv, envp, map, 0);
         if (id < 0) err = errno;
     }
     for (int i = 0; i < n_opened; i++) close(opened[i]);
@@ -370,7 +371,7 @@ int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t*
 // atexit handlers, which exec would never run either). Its pid isn't ours.
 static int exec_found(const char* path, char* const argv[], char* const envp[]) {
     static const int same[3] = {-1, -1, -1};
-    pid_t id = start(path, argv, envp, same);
+    pid_t id = start(path, argv, envp, same, 1);
     if (id < 0) return -1;
     _Exit((int)proc_wait(id) & 0xff);
 }

@@ -1316,7 +1316,7 @@ mod proc {
     pub const USER_ID: u64 = 10;   // (name) -> that account's uid
     pub const USER_LOGIN: u64 = 11; // (name, password, len) -> that account's uid, if the password is right (slowly)
     pub const SET_UID: u64 = 12;    // (uid) -> 0; act as uid from now on (only programs root started)
-    pub const SPAWN_V: u64 = 13;    // (path, struct kos_spawn*) -> task id; SPAWN_IO with argv and the environment given (see SpawnV)
+    pub const SPAWN_V: u64 = 13;    // (path, struct kos_spawn*, flags) -> task id; SPAWN_IO with argv and the environment given (see SpawnV)
     pub const PARENT: u64 = 14;     // -> the id of the program that started the caller, or 0
     pub const SIGNAL: u64 = 15;     // (id, sig) -> 0; sends a signal (0: only checks it's there)
     pub const SIG_SETUP: u64 = 16;  // (dispatcher, handled mask, ignored mask) -> 0
@@ -1351,6 +1351,11 @@ mod proc {
         /// As SPAWN_IO's.
         pub fds: [i32; 3],
     }
+
+    /// SPAWN_V's flags: the caller is exec'ing it. It only waits for the
+    /// program and exits with its status, so the program takes its place
+    /// on the console (a program started with `run` hands it the keyboard).
+    pub const SPAWN_EXEC: u64 = 1;
 }
 
 #[syscall(13)]
@@ -1404,9 +1409,12 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             } else {
                 None
             };
-            // A program it starts never takes the keyboard from it.
+            // A program it starts never takes the keyboard from it, unless
+            // it's exec'ing that program (and waits, not reading the console).
+            let exec = syscall_num == proc::SPAWN_V && frame[2] & proc::SPAWN_EXEC != 0;
             let console = match crate::process::console() {
                 Some(Console::Detached) => Console::Detached,
+                Some(Console::Foreground) if exec => Console::Foreground,
                 _ => Console::Output,
             };
             let spawned = match blocks {
