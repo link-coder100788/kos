@@ -62,6 +62,12 @@ pub struct Pending<T>(Arc<Slot<T>>);
 
 static RESULT_WAIT: WaitQueue = WaitQueue::new();
 
+/// Wakes whoever waits on a result, connection or socket, and `poll`.
+fn wake_waiters() {
+    RESULT_WAIT.wake_all();
+    crate::fd::POLL_WAKE.wake_all();
+}
+
 impl<T> Pending<T> {
     fn new() -> (Self, Arc<Slot<T>>) {
         let slot = Arc::new(Slot { result: IrqMutex::new(None) });
@@ -97,7 +103,7 @@ impl<T> Pending<T> {
 
 fn complete<T>(slot: &Slot<T>, value: T) {
     *slot.result.lock() = Some(value);
-    RESULT_WAIT.wake_all();
+    wake_waiters();
 }
 
 enum Request {
@@ -300,6 +306,39 @@ pub fn conn_recv(conn: &IrqMutex<Conn>, buf: &mut [u8], wait: Wait) -> Result<Op
     // There may be room to read more from the network now.
     kick();
     Ok(Some(n))
+}
+
+/// Queues what fits of `data` without waiting: how much went (0 if
+/// there was no room).
+pub fn conn_send_nowait(conn: &IrqMutex<Conn>, data: &[u8]) -> Result<usize, String> {
+    let mut c = conn.lock();
+    if let Some(ended) = &c.ended {
+        return Err(ended.clone().unwrap_or_else(|| "the other side closed the connection".to_string()));
+    }
+    let n = (TCP_TX_MAX - c.tx.len().min(TCP_TX_MAX)).min(data.len());
+    c.tx.extend(&data[..n]);
+    drop(c);
+    if n > 0 {
+        kick();
+    }
+    Ok(n)
+}
+
+/// For poll: (something to read or the end, room to send, it's over).
+pub fn conn_ready(conn: &IrqMutex<Conn>) -> (bool, bool, bool) {
+    let c = conn.lock();
+    (!c.rx.is_empty() || c.ended.is_some(), c.tx.len() < TCP_TX_MAX && c.ended.is_none(), c.ended.is_some())
+}
+
+/// For poll: whether a connection is waiting to be accepted.
+pub fn listen_ready(listener: &IrqMutex<Listener>) -> bool {
+    let l = listener.lock();
+    !l.accepted.is_empty() || l.closing
+}
+
+/// For poll: whether a datagram is waiting.
+pub fn sock_ready(sock: &IrqMutex<UdpSock>) -> bool {
+    !sock.lock().rx.is_empty()
 }
 
 /// Who the connection is to, and our port.
@@ -996,7 +1035,7 @@ impl Stack {
                 c.ended = Some(why);
             }
             drop(c);
-            RESULT_WAIT.wake_all();
+            wake_waiters();
             true
         };
         let closing = op.conn.lock().closing;
@@ -1081,7 +1120,7 @@ impl Stack {
         let was_connected = c.connected;
         drop(c);
         if changed {
-            RESULT_WAIT.wake_all();
+            wake_waiters();
         }
         if !over {
             return false;
@@ -1113,7 +1152,7 @@ impl Stack {
             None => {
                 let fail = |op: &mut UdpOp, why: String| {
                     op.sock.lock().failed = Some(why);
-                    RESULT_WAIT.wake_all();
+                    wake_waiters();
                     true
                 };
                 let port = match op.port {
@@ -1134,7 +1173,7 @@ impl Stack {
                 log::debug!("udp: bound port {}", port);
                 op.udp = Some(h);
                 op.sock.lock().port = Some(port);
-                RESULT_WAIT.wake_all();
+                wake_waiters();
                 h
             }
         };
@@ -1178,7 +1217,7 @@ impl Stack {
         }
         drop(s);
         if got {
-            RESULT_WAIT.wake_all();
+            wake_waiters();
         }
         false
     }
@@ -1209,7 +1248,7 @@ impl Stack {
                 self.listen_ports.remove(&port);
                 log::debug!("tcp: stopped listening on port {}", port);
             }
-            RESULT_WAIT.wake_all();
+            wake_waiters();
             return true;
         }
         let bound = op.listener.lock().port;
@@ -1218,7 +1257,7 @@ impl Stack {
             None => {
                 let fail = |op: &mut ListenOp, why: String| {
                     op.listener.lock().failed = Some(why);
-                    RESULT_WAIT.wake_all();
+                    wake_waiters();
                     true
                 };
                 let port = match op.port {
@@ -1229,7 +1268,7 @@ impl Stack {
                 self.listen_ports.insert(port);
                 op.listener.lock().port = Some(port);
                 log::debug!("tcp: listening on port {}", port);
-                RESULT_WAIT.wake_all();
+                wake_waiters();
                 port
             }
         };
@@ -1288,7 +1327,7 @@ impl Stack {
             }
         }
         if accepted {
-            RESULT_WAIT.wake_all();
+            wake_waiters();
         }
         // Keep sockets listening, unless too many connections are waiting
         // to be accepted: then new ones are refused until some are.
@@ -1470,15 +1509,15 @@ fn serve_without_device() -> ! {
                 Request::Resolve { slot, .. } => complete(&slot, Err("no network device".to_string())),
                 Request::Tcp { conn, .. } => {
                     conn.lock().ended = Some(Some("no network device".to_string()));
-                    RESULT_WAIT.wake_all();
+                    wake_waiters();
                 }
                 Request::Udp { sock, .. } => {
                     sock.lock().failed = Some("no network device".to_string());
-                    RESULT_WAIT.wake_all();
+                    wake_waiters();
                 }
                 Request::Listen { listener, .. } => {
                     listener.lock().failed = Some("no network device".to_string());
-                    RESULT_WAIT.wake_all();
+                    wake_waiters();
                 }
             }
         }

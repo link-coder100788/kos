@@ -90,6 +90,103 @@ __attribute__((noreturn)) void _exit(int status);
 // The environment: "NAME=value" strings, ending in NULL (stdlib.h).
 extern char** environ;
 
+// ---- more of the process (posix.c) ----------------------------------------------
+
+// Sleeps for s seconds / us microseconds (rounded up to the scheduler's
+// 10 ms tick). A handled signal ends it early: sleep returns the seconds
+// left, usleep -1 with EINTR.
+unsigned int sleep(unsigned int s);
+int usleep(useconds_t us);
+// Waits for a handled signal: -1 with EINTR once its handler has run.
+int pause(void);
+// KOS has no timers: always 0, and no SIGALRM comes.
+unsigned int alarm(unsigned int s);
+
+// KOS has no groups, sessions or process groups: these say each program is
+// its own (getpgrp() is getpid()), and the set calls change nothing.
+uid_t geteuid(void);
+gid_t getgid(void);
+gid_t getegid(void);
+int getgroups(int size, gid_t list[]);
+pid_t getpgrp(void);
+pid_t getpgid(pid_t pid);
+int setpgid(pid_t pid, pid_t pgid);
+pid_t getsid(pid_t pid);
+pid_t setsid(void);
+int setuid(uid_t uid);     // sys.h's set_uid: only programs root started
+int seteuid(uid_t uid);
+int setgid(gid_t gid);
+int setegid(gid_t gid);
+// The name of the user this program acts as.
+char* getlogin(void);
+int getlogin_r(char* buf, size_t size);
+// The system.hostname setting (uname's nodename).
+int gethostname(char* name, size_t size);
+// "/dev/console" for the console; NULL with ENOTTY for anything else.
+char* ttyname(int fd);
+int ttyname_r(int fd, char* buf, size_t size);
+
+// sysconf's names.
+#define _SC_ARG_MAX 0
+#define _SC_CHILD_MAX 1
+#define _SC_CLK_TCK 2
+#define _SC_NGROUPS_MAX 3
+#define _SC_OPEN_MAX 4
+#define _SC_PAGESIZE 30
+#define _SC_PAGE_SIZE _SC_PAGESIZE
+#define _SC_NPROCESSORS_CONF 83
+#define _SC_NPROCESSORS_ONLN 84
+#define _SC_PHYS_PAGES 85
+#define _SC_AVPHYS_PAGES 86
+#define _SC_HOST_NAME_MAX 180
+#define _SC_LOGIN_NAME_MAX 71
+#define _SC_LINE_MAX 43
+#define _SC_IOV_MAX 60
+#define _SC_GETPW_R_SIZE_MAX 70
+#define _SC_GETGR_R_SIZE_MAX 69
+#define _SC_TTY_NAME_MAX 72
+#define _SC_SYMLOOP_MAX 173
+#define _SC_THREADS 67
+#define _SC_MONOTONIC_CLOCK 149
+#define _PC_NAME_MAX 3
+#define _PC_PATH_MAX 4
+#define _PC_PIPE_BUF 5
+// A system value: page size 4096, cores KOS has, 100 ticks a second, 64
+// open files, its memory in pages... -1 with EINVAL for an unknown name.
+long sysconf(int name);
+long pathconf(const char* path, int name);
+long fpathconf(int fd, int name);
+// 4096.
+int getpagesize(void);
+
+// pread and pwrite read and write at offset without moving fd's position.
+ssize_t pread(int fd, void* buf, size_t n, off_t offset);
+ssize_t pwrite(int fd, const void* buf, size_t n, off_t offset);
+// A pipe, with O_NONBLOCK (and O_CLOEXEC, ignored) on both ends if asked.
+int pipe2(int fds[2], int flags);
+// Writes a changed file back to the disk now (as closing it would).
+int fsync(int fd);
+int fdatasync(int fd);
+void sync(void);
+// Changes a file's length: the file is a copy in memory until it's closed.
+int ftruncate(int fd, off_t length);
+int truncate(const char* path, off_t length);
+// KOS has no links: readlink fails with EINVAL (nothing is a link), link
+// and symlink with ENOSYS.
+ssize_t readlink(const char* path, char* buf, size_t size);
+int link(const char* from, const char* to);
+int symlink(const char* from, const char* to);
+// KOS has no file modes past owner and others' read/write: 0 (chown is
+// sys.h's fs_chown, for root).
+int chown(const char* path, uid_t owner, gid_t group);
+int fchown(int fd, uid_t owner, gid_t group);
+int lchown(const char* path, uid_t owner, gid_t group);
+int nice(int inc);
+// For getopt: the next option letter from argv, or -1 at the end.
+extern char* optarg;
+extern int optind, opterr, optopt;
+int getopt(int argc, char* const argv[], const char* options);
+
 // Runs another program in this one's place. KOS has no fork and can't
 // replace a program, so it does the nearest thing: starts it (posix_spawn,
 // spawn.h) with these descriptors 0-2, waits, and exits with its status;

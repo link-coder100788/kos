@@ -371,6 +371,10 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 5 | → total heap bytes | `mem_total` |
 | | 6 | pointer → 0 | `free` |
 | | 7 | pointer → its size, or 0 | `mem_size`, `realloc` |
+| | 8 | addr, len, prot, fixed → an mmap region's address (its pages are mapped when first touched) | `mmap` |
+| | 9 | addr, len → 0 | `munmap` |
+| | 10 | addr, len, prot → 0 | `mprotect` |
+| | 11 | addr, len → 0; frees the pages, which read as zeros again | `madvise` |
 | 5 files | 0 | path, len, data, len → 0 | `fs_write` |
 | | 1 | path, len, buf, max → file size | `fs_read`, `fs_size`, `fs_read_all` |
 | | 2 | path, len, buf, max → listing size: lines of `d`/`f`, tab, size, tab, name | `fs_list` |
@@ -396,6 +400,9 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 2 | → ms since boot | `uptime_ms` |
 | | 3 | → seconds since 1970 (UTC) | `unix_time`, `time` |
 | | 4 | → time zone's offset from UTC, in seconds | `utc_offset`, `localtime` |
+| | 5 | → nanoseconds since boot | `clock_gettime` |
+| | 6 | → nanoseconds since 1970 (UTC) | `clock_gettime` |
+| | 7 | ns → 0 slept, 1 a signal cut it short | `nanosleep`, `sleep`, `usleep` |
 | 8 | | → (prints the registers) | `dump` |
 | 9 | | → (gives up the time slice) | `yield` |
 | 10 | 0 | buf, max → length of the arguments (what followed the name, as text) | `args`, `get_argv` |
@@ -418,6 +425,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 13 | port → listener id | `tcp_listen` |
 | | 14 | id, from (`{IPv4 address, port}`, may be null), don't wait → connection id; -2 nothing yet | `tcp_accept`, `tcp_try_accept` |
 | | 15 | id → | `tcp_listen_close` |
+| | 16 | host → its IPv4 address (a << 24 \| b << 16 \| c << 8 \| d) | `getaddrinfo`, `gethostbyname` |
 | 13 processes | 0 | path, args → task id (it gets the caller's stdin, stdout and stderr) | `spawn` |
 | | 1 | id → its exit status, once it has ended | `proc_wait`, `run_program` |
 | | 2 | id → 0 | `proc_kill` |
@@ -433,6 +441,12 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 12 | uid → 0; act as uid from now on (only programs root started) | `set_uid` |
 | | 13 | path, `struct kos_spawn*` (argv, environment or null for the caller's, `fds[3]`) → task id | `posix_spawn`, `execve` |
 | | 14 | → the id of the program that started this one, or 0 | `getppid` |
+| | 15 | id, signal → 0 (signal 0 only checks it's there) | `kill`, `raise` |
+| | 16 | dispatcher, handled mask, ignored mask → 0 | `sigaction`, `signal` |
+| | 17 | how (0 block, 1 unblock, 2 set, 3 ask), set → the blocked mask before | `sigprocmask` |
+| | 18 | context → back where the handler interrupted the program | (the libc's dispatcher) |
+| | 19 | → pending signals | `sigpending` |
+| | 20 | mask → waits for a signal with only mask blocked | `sigsuspend`, `pause` |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
@@ -450,7 +464,18 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 6 | fd → a new fd for the same thing | `fd_dup` |
 | | 7 | `int fds[2]` → 0 (`fds[0]` reads what `fds[1]` writes) | `fd_pipe` |
 | | 8 | fd → 1 if it's the console, else 0 | `fd_isatty` |
-| | 9 | fd, `kos_stat_t*` → 0; its kind (file, console, nothing, pipe), size and who opened it | `fd_stat`, `fstat` |
+| | 9 | fd, `kos_stat_t*` → 0; its kind (file, console, nothing, pipe, socket), size and who opened it | `fd_stat`, `fstat` |
+| | 10 | 1 (TCP) or 2 (UDP) → a socket fd | `socket` |
+| | 11 | fd, port → 0 | `bind` |
+| | 12 | fd → 0 | `listen` |
+| | 13 | fd, IPv4 address, port → 0, once connected | `connect` |
+| | 14 | fd, from (`{address, port}`, may be null), don't wait → a new fd; -2 none yet | `accept` |
+| | 15 | fd, data, len, address, port → bytes sent | `send`, `sendto` |
+| | 16 | fd, buf, max, from, don't wait → bytes read; -2 nothing yet | `recv`, `recvfrom` |
+| | 17 | fd, out (`{address, port}`), peer → 0 | `getsockname`, `getpeername` |
+| | 18 | `struct pollfd*`, n, timeout ms (-1 for ever) → how many are ready; -2 a signal came | `poll`, `select` |
+| | 19 | fd, how → 0 | `shutdown` |
+| | 20 | fd, length → 0 | `ftruncate` |
 | 16 sound | 0 | hz → 0 (a steady tone until the next sound; 0 is silence) | `snd` |
 | | 1 | → 0, once the beep is over | `beep` |
 | | 2 | notes, len → 0 once the tune is over, or -1 for bad notes | `play` |

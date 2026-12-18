@@ -165,37 +165,6 @@ struct lconv* localeconv(void) {
     return &c;
 }
 
-// ---- signal.h ------------------------------------------------------------------
-
-static sighandler_t handlers[NSIG];
-
-sighandler_t signal(int sig, sighandler_t handler) {
-    if (sig <= 0 || sig >= NSIG || sig == SIGKILL || sig == SIGSTOP) {
-        errno = EINVAL;
-        return SIG_ERR;
-    }
-    sighandler_t old = handlers[sig];
-    handlers[sig] = handler;
-    return old;
-}
-
-int raise(int sig) {
-    if (sig <= 0 || sig >= NSIG) {
-        errno = EINVAL;
-        return -1;
-    }
-    sighandler_t h = handlers[sig];
-    if (h == SIG_IGN) return 0;
-    if (h == SIG_DFL) {
-        if (sig == SIGCHLD || sig == SIGWINCH || sig == SIGCONT) return 0;
-        _Exit(128 + sig);
-    }
-    // As on Unix's signal(), the handler goes back to the default first.
-    handlers[sig] = SIG_DFL;
-    h(sig);
-    return 0;
-}
-
 // The environment: "name=value" strings, then NULL. It starts as the
 // one whoever started this program gave it (the kernel's block, read the
 // first time it's needed); strings this library made are each their own

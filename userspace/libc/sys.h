@@ -332,7 +332,7 @@ typedef struct {
 fs_entry_t* fs_list(const char* path, int* count);
 
 // What a file, folder or file descriptor is (fs_stat, fd_stat).
-enum { KOS_FILE = 1, KOS_FOLDER, KOS_CONSOLE, KOS_NULL, KOS_PIPE };
+enum { KOS_FILE = 1, KOS_FOLDER, KOS_CONSOLE, KOS_NULL, KOS_PIPE, KOS_SOCKET };
 typedef struct {
     uint64_t size;   // a file's size; 0 for the rest
     uint32_t kind;   // one of the KOS_* kinds above
@@ -462,16 +462,21 @@ long ui_test_window(void);
 // Each field NUL-terminated: sysname "KOS", nodename the system.hostname
 // setting, release "0.1.0", version "KOS Kernel 0.1.0" and machine
 // "aarch64". (`uname -a` prints them.)
-typedef struct {
+// (sys/utsname.h's struct utsname is the same thing.)
+#ifndef C_UTSNAME_DEFINED
+#define C_UTSNAME_DEFINED
+struct utsname {
     char sysname[UTS_LEN];
     char nodename[UTS_LEN];
     char release[UTS_LEN];
     char version[UTS_LEN];
     char machine[UTS_LEN];
-} utsname_t;
+};
+#endif
+typedef struct utsname utsname_t;
 
 // Fills *buf with the system's name, node, release, version and machine.
 // Returns 0, or -1 for a bad buffer.
-long uname(utsname_t* buf);
+int uname(struct utsname* buf);
 
 #endif //C_SYS_H

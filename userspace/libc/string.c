@@ -247,6 +247,26 @@ char* strerror(int e) {
         case ENOTSUP: return "not supported";
         case ETIMEDOUT: return "timed out";
         case ECONNREFUSED: return "connection refused";
+        case ENOTSOCK: return "not a socket";
+        case EDESTADDRREQ: return "destination address required";
+        case EMSGSIZE: return "message too long";
+        case EPROTOTYPE: return "wrong protocol type for socket";
+        case ENOPROTOOPT: return "protocol not available";
+        case EPROTONOSUPPORT: return "protocol not supported";
+        case EAFNOSUPPORT: return "address family not supported";
+        case EADDRINUSE: return "address in use";
+        case EADDRNOTAVAIL: return "address not available";
+        case ENETDOWN: return "network is down";
+        case ENETUNREACH: return "network unreachable";
+        case ECONNABORTED: return "connection aborted";
+        case ECONNRESET: return "connection reset";
+        case ENOBUFS: return "no buffer space available";
+        case EISCONN: return "already connected";
+        case ENOTCONN: return "not connected";
+        case ESHUTDOWN: return "socket shut down";
+        case EHOSTUNREACH: return "host unreachable";
+        case EALREADY: return "operation already in progress";
+        case EINPROGRESS: return "operation in progress";
         default: return "unknown error";
     }
 }

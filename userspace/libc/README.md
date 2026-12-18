@@ -29,16 +29,26 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 | `math.h` | `sin cos tan asin acos atan atan2 exp exp2 log log2 log10 pow sqrt hypot floor ceil round trunc fmod`..., written from scratch (`math.c` explains each) |
 | `time.h`, `sys/time.h` | `time`, `localtime`, `gmtime`, `mktime`, `timegm`, `strftime`, `clock`, `gettimeofday` |
 | `setjmp.h` | `setjmp`, `longjmp` |
-| `signal.h` | `signal`, `raise` (only `raise` sends signals so far) |
+| `signal.h` | `signal`, `sigaction`, `raise`, `kill`, `sigprocmask`, `sigsuspend`, signal sets |
 | `assert.h`, `errno.h`, `limits.h`, `stdint.h`, `inttypes.h`, `locale.h` | The usual definitions; one locale, `"C"` |
 
 ### POSIX
 
 | Header | What's in it |
 |---|---|
-| `unistd.h` | `read`, `write`, `lseek`, `close`, `dup`, `dup2`, `pipe`, `isatty`, `unlink`, `rmdir`, `access`, `getcwd`, `chdir`, `getpid`, `getppid`, `environ`, `execve`/`execv`/`execvp`/`execl`..., `_exit` |
+| `unistd.h` | `read`, `write`, `lseek`, `close`, `dup`, `dup2`, `pipe`, `pipe2`, `isatty`, `unlink`, `rmdir`, `access`, `getcwd`, `chdir`, `getpid`, `getppid`, `environ`, `execve`/`execv`/`execvp`/`execl`..., `_exit`, `sleep`/`usleep`, `pread`/`pwrite`, `ftruncate`, `fsync`, `sysconf`, `gethostname`, `getopt`... |
 | `spawn.h` | `posix_spawn`, `posix_spawnp`, file actions (`adddup2`, `addopen`, `addclose`) |
 | `sys/wait.h` | `waitpid`, `wait`, `WIFEXITED`/`WEXITSTATUS`... |
+| `sys/mman.h` | `mmap`, `munmap`, `mprotect`, `madvise` |
+| `poll.h`, `sys/select.h` | `poll`, `select`, `pselect` |
+| `sys/socket.h`, `netinet/in.h`, `netinet/tcp.h`, `arpa/inet.h`, `netdb.h`, `sys/un.h` | BSD sockets (TCP, UDP), `getaddrinfo`, `gethostbyname`, `inet_pton`... |
+| `sys/uio.h` | `readv`, `writev` |
+| `termios.h`, `sys/ioctl.h` | `tcgetattr`/`tcsetattr` (kept, but the console stays line by line), `TIOCGWINSZ`, `FIONBIO` |
+| `sys/resource.h`, `sys/times.h` | `getrlimit`, `setrlimit`, `getrusage`, `times` |
+| `sys/utsname.h`, `sys/param.h` | `uname`; BSD constants |
+| `pwd.h`, `grp.h`, `langinfo.h` | `getpwuid`, `getpwnam`, `getgrgid`...; `nl_langinfo` |
+| `dlfcn.h` | `dlopen` (always fails: programs are static) |
+| `sched.h` | `sched_yield` |
 | `fcntl.h` | `open`, `creat`, `fcntl` |
 | `sys/stat.h` | `stat`, `lstat`, `fstat`, `mkdir`, `chmod`, `umask` |
 | `dirent.h` | `opendir`, `readdir`, `rewinddir`, `closedir` |
@@ -74,13 +84,16 @@ The headers say each of these where it applies. They're collected here so portin
 - **Streams aren't buffered.** Every `fwrite`, `fputc` and `fprintf` goes straight to the descriptor, so there's nothing to flush, and `printf` and `fprintf(stdout, ...)` mix freely. `setvbuf` and `fflush` are no-ops.
 - **Permissions are simpler.** A file has an owner, who may always read and write it, plus two flags saying whether others may read and write it. There are no groups, execute bits, links or file times. `st_mode` is built from those flags, and the `st_*time` fields are 0.
 - **The environment** comes from whoever started the program: its parent's `environ` (or what it gave `posix_spawn`/`execve`), or `PATH=/bin`, `HOME`, `USER` and `LOGNAME` from the shell and desktop. A program with its own `_start` (no crt1) reads it the first time it calls `getenv`.
+- **Memory mappings are anonymous.** `mmap` gives each mapping its own region (60 GiB of room) whose pages get memory when first touched, so big reservations are cheap. A file mapping is a private copy read in at `mmap`. An untouched page of a `PROT_NONE` region faults, but any touched page stays readable and writable whatever `mprotect` says later.
+- **Signals come from `kill`, `raise`, Ctrl+C and child programs ending** (SIGCHLD). There are no timers (`alarm`, `setitimer`), no SIGSEGV or SIGPIPE (a bad address ends the program, and a write to a closed pipe gives `EPIPE`), and stopping isn't a thing (SIGSTOP ends the program). A handled signal cuts short `sleep`, `nanosleep`, `poll`, `select`, `pause` and `waitpid` (`EINTR`); other calls finish first.
+- **Sockets are TCP and UDP over IPv4.** `bind` only picks the port, `connect` waits until it's connected even on a non-blocking socket, and socket options do nothing. There are no Unix-domain sockets or `socketpair`.
+- **The console is always line by line.** `tcsetattr` is accepted, but raw mode still reads whole lines.
 - **One thread.** There are no pthreads yet (V's runtime gets single-thread stand-ins from `userspace/v/`). There's no thread-local storage, so `TPIDR_EL0` is 0.
 - **Processes start with `posix_spawn`, not `fork`.** A new program gets only descriptors 0-2 (file actions onto those work). `execve` and friends start the program, wait, and exit with its status, so its pid differs from the caller's. Program paths may leave out `.elf`, `.elf.b64` or `.kbin`. `waitpid` statuses always say the program exited (Ctrl+C gives 130, killed 137, crashed 139). `system()` and `popen()` still fail with `ENOSYS`, since there's no `sh -c` yet.
-- **Signals are only raised by the program itself.** Ctrl+C and `kill` end a program outright.
 - **The console only gives input to programs started with `run`.** For any other program, reading stdin from the console gets end-of-file at once. Ctrl+D on an empty line is end-of-file.
 - **Numbers:** `strtol` and friends don't detect overflow (no `ERANGE`). `strtod` has no hex floats. `printf` has no `%n` or `L`. The maths functions don't set `errno`.
 - **Only `"C"`:** there are no other locales, and wide characters aren't supported (`wchar.h` doesn't exist).
-- **Not here yet:** `mmap`, `poll`/`select`, `termios`, pthreads, BSD sockets (use `net.h`), `fork`, `sigaction`/`kill()` and `wchar.h`.
+- **Not here yet:** pthreads, `fork`, timers (`alarm`, `setitimer`, `timer_create`), IPv6, links, and `wchar.h`.
 
 ## The sources
 
@@ -94,6 +107,8 @@ The headers say each of these where it applies. They're collected here so portin
 | `string.c` | `string.h` |
 | `math.c`, `fp.s` | `math.h`. `fp.s` has `sqrt` and rounding as single instructions |
 | `process.c` | `spawn.h`, the exec family, `getppid`, `sys/wait.h` |
+| `posix.c` | `sys/mman.h`, POSIX clocks and sleeping, `signal.h`, `poll`/`select`, `readv`/`writev`, `termios.h`, `sys/resource.h`, `pwd.h`, `dlfcn.h`, `getopt` and the rest of `unistd.h` |
+| `socket.c` | `sys/socket.h`, `arpa/inet.h`, `netdb.h` |
 | `time.c` | `time.h` and `gettimeofday` |
 | `setjmp.s` | `setjmp`, `longjmp` |
 | `net.c`, `crypto.c` | `net.h`, `crypto.h` (Curve25519 and base64 are done here; the rest by the kernel) |

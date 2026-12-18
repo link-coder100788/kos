@@ -13,8 +13,9 @@
 #define O_EXCL 0200
 #define O_TRUNC 01000
 #define O_APPEND 02000
-// Accepted and ignored: KOS has no controlling terminals, non-blocking
-// files, or exec to close descriptors on.
+// O_NONBLOCK makes reads and writes that would wait fail with EAGAIN (see
+// F_SETFL). The rest are accepted and ignored: KOS has no controlling
+// terminals, or exec to close descriptors on.
 #define O_NOCTTY 0400
 #define O_NONBLOCK 04000
 #define O_NDELAY O_NONBLOCK
@@ -37,9 +38,11 @@ int open(const char* path, int flags, ...);
 int creat(const char* path, int mode);
 
 // fcntl() commands. F_DUPFD (and F_DUPFD_CLOEXEC) gives a copy of fd on
-// the lowest free descriptor >= its int argument. The flag commands are
-// accepted, but there's nothing to set: F_GETFD gives 0, F_GETFL O_RDWR
-// (whatever fd was opened for), and F_SETFD / F_SETFL change nothing.
+// the lowest free descriptor >= its int argument. F_GETFL gives O_RDWR
+// (whatever fd was opened for), with O_NONBLOCK if it's set, and F_SETFL
+// sets or clears O_NONBLOCK: then a read or write that would wait fails
+// with EAGAIN instead. F_GETFD gives 0, and F_SETFD changes nothing (no
+// exec to close descriptors on).
 #define F_DUPFD 0
 #define F_GETFD 1
 #define F_SETFD 2

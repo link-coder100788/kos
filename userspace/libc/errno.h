@@ -47,9 +47,27 @@ extern int errno;
 #define ELOOP 40        // too many links to follow
 #define ENOTSUP 95      // not supported
 #define EOPNOTSUPP ENOTSUP
+#define ENOTSOCK 88     // not a socket
+#define EDESTADDRREQ 89 // the socket has nowhere to send to
+#define EMSGSIZE 90     // the datagram is too big
+#define EPROTOTYPE 91   // wrong protocol for the socket
+#define ENOPROTOOPT 92  // no such socket option
+#define EPROTONOSUPPORT 93 // protocol not supported
+#define EAFNOSUPPORT 97 // address family not supported (only AF_INET)
 #define EADDRINUSE 98   // the address is in use
+#define EADDRNOTAVAIL 99 // that address isn't this machine's
+#define ENETDOWN 100    // the network is down
+#define ENETUNREACH 101 // the network can't be reached
+#define ECONNABORTED 103 // the connection was aborted
 #define ECONNRESET 104  // the connection was reset
+#define ENOBUFS 105     // no buffer space
+#define EISCONN 106     // already connected
+#define ENOTCONN 107    // not connected
+#define ESHUTDOWN 108   // the socket was shut down
 #define ETIMEDOUT 110   // timed out
 #define ECONNREFUSED 111 // the connection was refused
+#define EHOSTUNREACH 113 // the host can't be reached
+#define EALREADY 114    // already in progress
+#define EINPROGRESS 115 // in progress
 
 #endif //C_ERRNO_H

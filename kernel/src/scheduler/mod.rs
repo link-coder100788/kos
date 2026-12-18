@@ -367,6 +367,8 @@ fn reap_killed(mut next: *mut TrapFrame) -> *mut TrapFrame {
             !sched.on_idle && sched.current_task().ready_to_reap()
         };
         if !reap {
+            // A program about to go back to user mode takes its signals.
+            crate::process::deliver_signal(unsafe { &mut *next });
             return next;
         }
         next = remove_current();
@@ -406,7 +408,10 @@ pub fn after_syscall(frame: &mut TrapFrame) -> *mut TrapFrame {
     match request {
         r if r == Request::Yield as u64 => schedule(frame),
         r if r == Request::Exit as u64 => exit_current(frame),
-        _ => frame,
+        _ => {
+            crate::process::deliver_signal(frame);
+            frame
+        }
     }
 }
 

@@ -188,8 +188,12 @@ mod memory {
     pub const MEM_TOTAL: u64 = 5; // the program's total heap
     pub const DEALLOC: u64 = 6;   // free(ptr) -> 0, or u64::MAX if ptr isn't the program's
     pub const MEM_SIZE: u64 = 7;  // size(ptr) -> how big the allocation is, or 0
+    pub const MMAP: u64 = 8;      // (addr, len, prot, fixed) -> the region's address (see process::mmap)
+    pub const MUNMAP: u64 = 9;    // (addr, len) -> 0
+    pub const MPROTECT: u64 = 10; // (addr, len, prot) -> 0
+    pub const DISCARD: u64 = 11;  // (addr, len) -> 0; its pages read as zeros again
 
-    const_unique!(ALLOC, ALLOC_N, ALLOC_Z, ALLOC_N_Z, MEM_FREE, MEM_TOTAL, DEALLOC, MEM_SIZE);
+    const_unique!(ALLOC, ALLOC_N, ALLOC_Z, ALLOC_N_Z, MEM_FREE, MEM_TOTAL, DEALLOC, MEM_SIZE, MMAP, MUNMAP, MPROTECT, DISCARD);
 }
 
 /// Programs get heap memory inside their own address space, from
@@ -225,6 +229,16 @@ pub fn syscall_memory(frame: &mut SyscallContext) {
         },
         memory::MEM_SIZE => {
             frame.regs[0] = crate::process::alloc_size(frame.regs[0] as usize).unwrap_or(0) as u64;
+        },
+        memory::MMAP | memory::MUNMAP | memory::MPROTECT | memory::DISCARD => {
+            let (addr, len) = (frame.regs[0] as usize, frame.regs[1] as usize);
+            let result = match syscall_num {
+                memory::MMAP => crate::process::mmap(addr, len, frame.regs[2] as u8, frame.regs[3] != 0).map(|a| a as u64),
+                memory::MUNMAP => crate::process::munmap(addr, len).map(|()| 0),
+                memory::MPROTECT => crate::process::mprotect(addr, len, frame.regs[2] as u8).map(|()| 0),
+                _ => crate::process::mmap_discard(addr, len).map(|()| 0),
+            };
+            frame.regs[0] = result.unwrap_or_else(fail);
         },
         _ => { log::warn!("memory syscall: unknown sub-command {}", frame[16]); }
     }
@@ -268,6 +282,7 @@ pub const STAT_FOLDER: u32 = 2;
 pub const STAT_CONSOLE: u32 = 3;
 pub const STAT_NULL: u32 = 4;
 pub const STAT_PIPE: u32 = 5;
+pub const STAT_SOCKET: u32 = 6;
 
 /// Writes `stat` to the program's `ptr`: 0, or a failure if it can't.
 fn put_stat(frame: &SyscallContext, ptr: u64, stat: KosStat) -> u64 {
@@ -385,8 +400,84 @@ mod fds {
     pub const PIPE: u64 = 7;   // (int[2]) -> 0; [0] reads what [1] writes
     pub const ISATTY: u64 = 8; // (fd) -> 1 if it's the console, else 0
     pub const FSTAT: u64 = 9;  // (fd, *KosStat) -> 0
+    pub const SOCKET: u64 = 10;   // (1 TCP / 2 UDP) -> fd
+    pub const BIND: u64 = 11;     // (fd, port) -> 0
+    pub const LISTEN: u64 = 12;   // (fd) -> 0
+    pub const CONNECT: u64 = 13;  // (fd, IPv4 address, port) -> 0, once connected
+    pub const ACCEPT: u64 = 14;   // (fd, from*, dont_wait) -> a new fd; u64::MAX - 1 = none yet
+    pub const SENDTO: u64 = 15;   // (fd, data, len, IPv4 address, port) -> bytes sent (UDP: one datagram)
+    pub const RECVFROM: u64 = 16; // (fd, buf, max, from*, dont_wait) -> bytes read; u64::MAX - 1 = nothing yet
+    pub const SOCKNAME: u64 = 17; // (fd, out*, peer) -> 0; out = {address, port}: ours, or with peer the other end's
+    pub const POLL: u64 = 18;     // (struct pollfd*, n, timeout ms or -1) -> how many are ready; u64::MAX - 1 = a signal came
+    pub const SHUTDOWN: u64 = 19; // (fd, how) -> 0; any how but SHUT_RD ends a connection's sending
+    pub const TRUNCATE: u64 = 20; // (fd, length) -> 0; an open file's length (zeros if it grows)
 
-    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT);
+    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE);
+}
+
+/// An IPv4 address as a number (a << 24 | b << 16 | c << 8 | d), as text.
+fn ipv4_text(addr: u64) -> alloc::string::String {
+    let a = addr as u32;
+    format!("{}.{}.{}.{}", a >> 24, (a >> 16) & 255, (a >> 8) & 255, a & 255)
+}
+
+/// The socket behind descriptor `f`.
+fn socket_of(f: &crate::fd::Fd) -> Result<&crate::std::lock::irq_mutex::IrqMutex<crate::fd::Socket>, alloc::string::String> {
+    match &**f {
+        crate::fd::Object::Socket(s) => Ok(s),
+        _ => Err("not a socket".to_string()),
+    }
+}
+
+/// poll: waits until one of `fds` is ready (or the deadline, or a signal),
+/// writing each one's revents. How many are ready, or None for a signal.
+fn poll_fds(fds: &mut [[i16; 4]], deadline: Option<u64>) -> Option<u64> {
+    use crate::fd::{POLLERR, POLLHUP, POLLNVAL};
+    let objects: Vec<Option<crate::fd::Fd>> = fds.iter().map(|p| {
+        let fd = p[0] as u16 as u32 | (p[1] as u16 as u32) << 16;
+        if (fd as i32) < 0 { None } else { crate::process::fd_get(fd as u64) }
+    }).collect();
+    let scan = |fds: &mut [[i16; 4]]| -> u64 {
+        let mut ready = 0;
+        for (p, f) in fds.iter_mut().zip(&objects) {
+            let fd = p[0] as u16 as u32 | (p[1] as u16 as u32) << 16;
+            let events = p[2] as u16;
+            let revents = if (fd as i32) < 0 {
+                0
+            } else {
+                match f {
+                    None => POLLNVAL,
+                    Some(f) => f.ready() & (events | POLLERR | POLLHUP),
+                }
+            };
+            p[3] = revents as i16;
+            if revents != 0 {
+                ready += 1;
+            }
+        }
+        ready
+    };
+    loop {
+        let n = scan(fds);
+        if n > 0 {
+            return Some(n);
+        }
+        let now = crate::arch::timer::now();
+        if deadline.is_some_and(|d| now >= d) || scheduler::current_killed() {
+            return Some(0);
+        }
+        if crate::process::signal_pending() {
+            return None;
+        }
+        // Look again at least every 10 ms, in case something changed
+        // without waking POLL_WAKE.
+        let slice = crate::arch::timer::deadline_after_ms(10);
+        let until = deadline.map_or(slice, |d| d.min(slice));
+        crate::fd::POLL_WAKE.wait_until_deadline(Some(until), || {
+            objects.iter().zip(fds.iter()).any(|(f, p)| f.as_ref().is_some_and(|f| f.ready() & (p[2] as u16 | POLLERR | POLLHUP) != 0))
+                || crate::process::signal_pending() || scheduler::current_killed()
+        });
+    }
 }
 
 /// File descriptors (see `fd`): files, pipes and the console. Only
@@ -449,6 +540,163 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
         fds::FSTAT => get(frame[0]).map(|f| {
             let (kind, size, owner) = f.stat();
             put_stat(frame, frame[1], KosStat { size, kind, owner, flags: 0, _pad: 0 })
+        }),
+        fds::SOCKET => match frame[0] {
+            1 | 2 => fd_add(crate::fd::socket(frame[0] == 1)).map_err(|_| "too many open files".to_string()),
+            _ => Err("bad socket kind".to_string()),
+        },
+        fds::BIND => get(frame[0]).and_then(|f| {
+            let Ok(want) = u16::try_from(frame[1]) else { return Err("bad port".to_string()) };
+            let sock = socket_of(&f)?;
+            let mut s = sock.lock();
+            match &mut *s {
+                crate::fd::Socket::Tcp { port } => { *port = want; Ok(0) }
+                crate::fd::Socket::Udp { sock: None, port, .. } => {
+                    // Opening it now makes the port taken (and known).
+                    *port = want;
+                    drop(s);
+                    let u = crate::net::sock_open(want, None)?;
+                    if let crate::fd::Socket::Udp { sock: slot, .. } = &mut *sock.lock() {
+                        *slot = Some(u);
+                    }
+                    Ok(0)
+                }
+                _ => Err("socket already bound".to_string()),
+            }
+        }),
+        fds::LISTEN => get(frame[0]).and_then(|f| {
+            let sock = socket_of(&f)?;
+            let port = match &*sock.lock() {
+                crate::fd::Socket::Tcp { port } => *port,
+                crate::fd::Socket::Listener(_) => return Ok(0),
+                _ => return Err("can't listen on that socket".to_string()),
+            };
+            let listener = crate::net::listen_open(port, None)?;
+            *sock.lock() = crate::fd::Socket::Listener(listener);
+            Ok(0)
+        }),
+        fds::CONNECT => get(frame[0]).and_then(|f| {
+            let Ok(port) = u16::try_from(frame[2]) else { return Err("bad port".to_string()) };
+            let host = ipv4_text(frame[1]);
+            let sock = socket_of(&f)?;
+            let tcp = match &mut *sock.lock() {
+                crate::fd::Socket::Tcp { .. } => true,
+                crate::fd::Socket::Udp { peer, .. } => { *peer = Some((host.clone(), port)); false }
+                crate::fd::Socket::Conn(_) => return Err("already connected".to_string()),
+                crate::fd::Socket::Listener(_) => return Err("that socket is listening".to_string()),
+            };
+            if tcp {
+                let conn = crate::net::conn_open(&host, port, None)?;
+                *sock.lock() = crate::fd::Socket::Conn(conn);
+            }
+            Ok(0)
+        }),
+        fds::ACCEPT => get(frame[0]).and_then(|f| {
+            let (from, dont_wait) = (frame[1], frame[2] != 0);
+            if from != 0 && !user_ok(frame, from, UDP_ADDR_SIZE, 8) {
+                return Err("bad address".to_string());
+            }
+            let sock = socket_of(&f)?;
+            let listener = match &*sock.lock() {
+                crate::fd::Socket::Listener(l) => l.clone(),
+                _ => return Err("socket isn't listening".to_string()),
+            };
+            match crate::net::listen_accept(&listener, if dont_wait { crate::net::Wait::No } else { crate::net::Wait::Forever })? {
+                None => Ok(u64::MAX - 1),
+                Some(conn) => {
+                    write_peer(from as *mut u64, crate::net::conn_ends(&conn).0);
+                    let new = alloc::sync::Arc::new(crate::fd::Object::Socket(crate::std::lock::irq_mutex::IrqMutex::new(crate::fd::Socket::Conn(conn))));
+                    fd_add(new).map_err(|_| "too many open files".to_string())
+                }
+            }
+        }),
+        fds::SENDTO => match (get(frame[0]), user_bytes(frame, frame[1], frame[2])) {
+            (Ok(f), Some(data)) => (|| {
+                let udp = matches!(&*socket_of(&f)?.lock(), crate::fd::Socket::Udp { .. });
+                if udp && frame[4] != 0 {
+                    let Ok(port) = u16::try_from(frame[4]) else { return Err("bad port".to_string()) };
+                    f.send_datagram(&ipv4_text(frame[3]), port, data).map(|()| data.len() as u64)
+                } else {
+                    f.write(data, true).map(|n| n.map_or(u64::MAX - 1, |n| n as u64))
+                }
+            })(),
+            (Err(e), _) => Err(e),
+            (_, None) => Err("bad buffer".to_string()),
+        },
+        fds::RECVFROM => {
+            let (from, dont_wait) = (frame[3], frame[4] != 0);
+            if from != 0 && !user_ok(frame, from, UDP_ADDR_SIZE, 8) {
+                frame[0] = fail("bad address");
+                return;
+            }
+            match (get(frame[0]), user_bytes_mut(frame, frame[1], frame[2])) {
+                (Ok(f), Some(buf)) => (|| {
+                    let (udp, peer) = match &*socket_of(&f)?.lock() {
+                        crate::fd::Socket::Udp { sock, .. } => (sock.clone(), None),
+                        crate::fd::Socket::Conn(c) => (None, crate::net::conn_ends(c).0),
+                        _ => (None, None),
+                    };
+                    match udp {
+                        Some(u) => f.recv_datagram(u, buf, !dont_wait).map(|r| match r {
+                            Some((n, who)) => { write_peer(from as *mut u64, Some(who)); n as u64 }
+                            None => u64::MAX - 1,
+                        }),
+                        None => f.read(buf, !dont_wait).map(|n| {
+                            write_peer(from as *mut u64, peer);
+                            n.map_or(u64::MAX - 1, |n| n as u64)
+                        }),
+                    }
+                })(),
+                (Err(e), _) => Err(e),
+                (_, None) => Err("bad buffer".to_string()),
+            }
+        }
+        fds::SOCKNAME => get(frame[0]).and_then(|f| {
+            if !user_ok(frame, frame[1], UDP_ADDR_SIZE, 8) {
+                return Err("bad address".to_string());
+            }
+            let peer = frame[2] != 0;
+            let me = |port: u16| {
+                let ip = crate::net::status().address.map(|c| c.address().octets()).unwrap_or([0; 4]);
+                Some(core::net::SocketAddr::V4(core::net::SocketAddrV4::new(ip.into(), port)))
+            };
+            let addr = match &*socket_of(&f)?.lock() {
+                crate::fd::Socket::Tcp { port } => if peer { None } else { me(*port) },
+                crate::fd::Socket::Listener(l) => if peer { None } else { me(crate::net::listen_port(l)) },
+                crate::fd::Socket::Conn(c) => {
+                    let (who, port) = crate::net::conn_ends(c);
+                    if peer { who } else { me(port) }
+                }
+                crate::fd::Socket::Udp { sock, port, peer: to } => if peer {
+                    to.as_ref().and_then(|(h, p)| h.parse::<core::net::Ipv4Addr>().ok().map(|ip| core::net::SocketAddr::V4(core::net::SocketAddrV4::new(ip, *p))))
+                } else {
+                    me(sock.as_ref().map_or(*port, |u| crate::net::sock_port(u)))
+                },
+            };
+            match addr {
+                Some(a) => { write_peer(frame[1] as *mut u64, Some(a)); Ok(0) }
+                None => Err("socket not connected".to_string()),
+            }
+        }),
+        fds::POLL => {
+            let n = frame[1] as usize;
+            if n > 1024 || (n > 0 && !user_ok(frame, frame[0], n * 8, 4)) {
+                Err("bad poll array".to_string())
+            } else {
+                let fds = if n == 0 { &mut [][..] } else { unsafe { core::slice::from_raw_parts_mut(frame[0] as *mut [i16; 4], n) } };
+                let timeout = frame[2] as i64;
+                let deadline = (timeout >= 0).then(|| crate::arch::timer::deadline_after_ms(timeout as u64));
+                Ok(poll_fds(fds, deadline).unwrap_or(u64::MAX - 1))
+            }
+        }
+        fds::TRUNCATE => get(frame[0]).and_then(|f| f.truncate(frame[1] as usize).map(|()| 0)),
+        fds::SHUTDOWN => get(frame[0]).and_then(|f| {
+            if frame[1] != 0 {
+                if let crate::fd::Socket::Conn(c) = &*socket_of(&f)?.lock() {
+                    crate::net::conn_close(c);
+                }
+            }
+            Ok(0)
         }),
         _ => Err(format!("unknown file descriptor call {}", syscall_num)),
     };
@@ -664,8 +912,31 @@ mod time {
     pub const TIME_UPTIME_MS: u64 = 2;  // -> milliseconds since boot
     pub const TIME_UNIX: u64 = 3;       // -> seconds since 1970 (UTC), or u64::MAX without a clock
     pub const TIME_UTC_OFFSET: u64 = 4; // -> the local time zone's offset from UTC, in seconds
+    pub const TIME_MONOTONIC_NS: u64 = 5; // -> nanoseconds since boot
+    pub const TIME_REAL_NS: u64 = 6;      // -> nanoseconds since 1970 (UTC), or u64::MAX without a clock
+    pub const TIME_SLEEP_NS: u64 = 7;     // (ns) -> 0 slept, 1 woken early by a signal
 
-    const_unique!(TIME_DELAY_MS, TIME_DELAY_S, TIME_UPTIME_MS, TIME_UNIX, TIME_UTC_OFFSET);
+    const_unique!(TIME_DELAY_MS, TIME_DELAY_S, TIME_UPTIME_MS, TIME_UNIX, TIME_UTC_OFFSET, TIME_MONOTONIC_NS, TIME_REAL_NS, TIME_SLEEP_NS);
+}
+
+/// Timer ticks as nanoseconds.
+fn ticks_to_ns(ticks: u64) -> u64 {
+    (ticks as u128 * 1_000_000_000 / crate::arch::timer::frequency() as u128) as u64
+}
+
+/// The real time in nanoseconds: the clock's seconds when first asked,
+/// then the timer's ticks since.
+fn real_time_ns() -> Option<u64> {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    static BASE_S: AtomicU64 = AtomicU64::new(0);
+    static BASE_TICKS: AtomicU64 = AtomicU64::new(0);
+    if BASE_S.load(Ordering::Acquire) == 0 {
+        let unix = crate::drivers::rtc::unix_time()?;
+        BASE_TICKS.store(crate::arch::timer::now(), Ordering::Relaxed);
+        BASE_S.store(unix, Ordering::Release);
+    }
+    let since = crate::arch::timer::now().saturating_sub(BASE_TICKS.load(Ordering::Relaxed));
+    Some(BASE_S.load(Ordering::Acquire) * 1_000_000_000 + ticks_to_ns(since))
 }
 
 #[syscall(7)]
@@ -683,6 +954,16 @@ pub fn syscall_time(frame: &mut SyscallContext) {
         time::TIME_UPTIME_MS => frame[0] = crate::arch::timer::uptime_ms(),
         time::TIME_UNIX => frame[0] = crate::drivers::rtc::unix_time().unwrap_or(u64::MAX),
         time::TIME_UTC_OFFSET => frame[0] = crate::drivers::rtc::utc_offset() as i64 as u64,
+        time::TIME_MONOTONIC_NS => frame[0] = ticks_to_ns(crate::arch::timer::now()),
+        time::TIME_REAL_NS => frame[0] = real_time_ns().unwrap_or(u64::MAX),
+        time::TIME_SLEEP_NS => {
+            let ticks = (frame[0] as u128 * crate::arch::timer::frequency() as u128 / 1_000_000_000).min(u64::MAX as u128 / 2) as u64;
+            let deadline = crate::arch::timer::now().saturating_add(ticks);
+            let woken = crate::process::SIGNALLED.wait_until_deadline(Some(deadline), || {
+                crate::process::signal_pending() || scheduler::current_killed()
+            });
+            frame[0] = woken as u64;
+        }
         _ => { log::warn!("time syscall: unknown sub-command {}", frame[16]); }
     }
 }
@@ -831,9 +1112,10 @@ mod net {
     pub const TCP_LISTEN: u64 = 13;  // (port) -> listener id
     pub const TCP_ACCEPT: u64 = 14;  // (id, from*, dont_wait) -> connection id; u64::MAX - 1 = nothing yet
     pub const TCP_LISTEN_CLOSE: u64 = 15; // (id)
+    pub const RESOLVE: u64 = 16;     // (host) -> its IPv4 address as a number (a << 24 | ... | d)
 
     const_unique!(HTTP, HTTP_BODY, HTTP_HEADERS, PING, ADDRESS, TCP_CONNECT, TCP_SEND, TCP_RECV, TCP_CLOSE,
-        UDP_OPEN, UDP_SEND, UDP_RECV, UDP_CLOSE, TCP_LISTEN, TCP_ACCEPT, TCP_LISTEN_CLOSE);
+        UDP_OPEN, UDP_SEND, UDP_RECV, UDP_CLOSE, TCP_LISTEN, TCP_ACCEPT, TCP_LISTEN_CLOSE, RESOLVE);
 }
 
 /// What a program passes for an HTTP request (libc's `http_request_t`):
@@ -1002,6 +1284,14 @@ pub fn syscall_net(frame: &mut SyscallContext) {
             crate::net::tcp_listen_close(frame[0]);
             0
         }
+        net::RESOLVE => {
+            let Some(host) = user_cstr(frame, frame[0]) else { frame[0] = fail("bad host name"); return };
+            match crate::net::resolve(host).wait_unless_killed() {
+                Some(Ok(ip)) => u32::from_be_bytes(ip.octets()) as u64,
+                Some(Err(e)) => fail(&e),
+                None => u64::MAX,
+            }
+        }
         _ => { log::warn!("net syscall: unknown sub-command {}", syscall_num); u64::MAX }
     };
 }
@@ -1026,8 +1316,15 @@ mod proc {
     pub const SET_UID: u64 = 12;    // (uid) -> 0; act as uid from now on (only programs root started)
     pub const SPAWN_V: u64 = 13;    // (path, struct kos_spawn*) -> task id; SPAWN_IO with argv and the environment given (see SpawnV)
     pub const PARENT: u64 = 14;     // -> the id of the program that started the caller, or 0
+    pub const SIGNAL: u64 = 15;     // (id, sig) -> 0; sends a signal (0: only checks it's there)
+    pub const SIG_SETUP: u64 = 16;  // (dispatcher, handled mask, ignored mask) -> 0
+    pub const SIG_MASK: u64 = 17;   // (how, set) -> the blocked mask before; how: 0 block, 1 unblock, 2 set, 3 ask
+    pub const SIG_RETURN: u64 = 18; // (context) -> back to where the handler interrupted
+    pub const SIG_PENDING: u64 = 19; // -> the pending mask
+    pub const SIG_SUSPEND: u64 = 20; // (mask) -> waits for a signal with only mask blocked
 
-    const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT);
+    const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
+        SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1115,10 +1412,15 @@ pub fn syscall_process(frame: &mut SyscallContext) {
                 frame[0] = fail("a program can't wait for itself");
                 return;
             }
-            crate::process::EXITED.wait_until(|| crate::process::exit_status(id).is_some() || scheduler::current_killed());
+            // With frame[1] set, a signal stops the wait (u64::MAX - 1).
+            let interruptible = frame[1] != 0;
+            crate::process::EXITED.wait_until(|| {
+                crate::process::exit_status(id).is_some() || scheduler::current_killed() || (interruptible && crate::process::signal_pending())
+            });
             match crate::process::exit_status(id) {
                 Some(Some(status)) => status as u64,
                 Some(None) => fail("no such program"),
+                None if interruptible && crate::process::signal_pending() => u64::MAX - 1,
                 None => u64::MAX,
             }
         }
@@ -1128,6 +1430,30 @@ pub fn syscall_process(frame: &mut SyscallContext) {
         },
         proc::SELF_ID => scheduler::current_id() as u64,
         proc::PARENT => crate::process::parent().unwrap_or(0) as u64,
+        proc::SIGNAL => match crate::process::signal_as_caller(frame[0] as scheduler::TaskId, frame[1] as u32) {
+            Ok(()) => 0,
+            Err(e) => fail(e),
+        },
+        proc::SIG_SETUP => {
+            crate::process::signal_setup(frame[0] as usize, frame[1] as u32, frame[2] as u32);
+            0
+        }
+        proc::SIG_MASK => crate::process::signal_mask(frame[0], frame[1] as u32).map(|m| m as u64).unwrap_or_else(fail),
+        proc::SIG_RETURN => {
+            if !frame.is_user() || !user_ok(frame, frame[0], crate::process::SIG_CONTEXT_SIZE, 16) {
+                frame[0] = fail("bad signal context");
+                return;
+            }
+            // Every register comes back, x0 included.
+            let ctx = frame[0] as usize;
+            crate::process::signal_return(frame, ctx);
+            return;
+        }
+        proc::SIG_PENDING => crate::process::signals_pending() as u64,
+        proc::SIG_SUSPEND => {
+            crate::process::signal_suspend(frame[0] as u32);
+            0
+        }
         proc::RUNNING => crate::process::is_running(frame[0] as scheduler::TaskId) as u64,
         proc::LAST_ERROR => {
             let why = crate::process::last_error().unwrap_or_default();

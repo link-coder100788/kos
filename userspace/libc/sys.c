@@ -481,6 +481,6 @@ fs_entry_t* fs_list(const char* path, int* count) {
     return entries;
 }
 
-long uname(utsname_t* buf) {
+int uname(utsname_t* buf) {
     return (long)KOS_SVC(0xe, 0, buf, 0, 0, 0, 0);
 }

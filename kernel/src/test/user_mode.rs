@@ -795,6 +795,287 @@ int main(int argc, char** argv) {
     remove_file(PROGRAM);
 }
 
+/// What BEAM needs from POSIX, in a tcc-built program: mmap (lazy pages,
+/// MAP_FIXED, PROT_NONE reservations, files, MADV_DONTNEED), clocks and
+/// sleeping, signals (handlers, masks, SA_SIGINFO, interrupted sleeps,
+/// registers kept, SIGCHLD, kill), poll and select, O_NONBLOCK, readv and
+/// writev, pread, ftruncate, TCP sockets (to itself through the test's
+/// port forward), addresses, termios, sysconf and getopt.
+fn test_posix_system_calls() {
+    const SOURCE: &str = "/posix-sys.c";
+    const PROGRAM: &str = "/posix-sys.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <time.h>
+#include <poll.h>
+#include <spawn.h>
+#include <termios.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <sys/uio.h>
+#include <sys/wait.h>
+#include <sys/resource.h>
+#include <pwd.h>
+#include <langinfo.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; } } while (0)
+
+static long long now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static volatile sig_atomic_t usr1, usr2, chld, info_sig;
+static void on_usr1(int sig) { usr1++; errno = 12345; }
+static void on_usr2(int sig) { usr2 = sig; }
+static void on_chld(int sig) { chld++; }
+static void on_info(int sig, siginfo_t* info, void* ctx) { info_sig = info->si_signo; }
+
+static pid_t spawn_self(char** argv) {
+    pid_t pid;
+    return posix_spawn(&pid, "/posix-sys", NULL, NULL, argv, environ) == 0 ? pid : -1;
+}
+
+int main(int argc, char** argv) {
+    // As a child: signal the parent after a while.
+    if (argc == 4 && !strcmp(argv[1], "signal")) {
+        struct timespec t = { 0, atoi(argv[3]) * 1000000L };
+        nanosleep(&t, NULL);
+        return kill(atoi(argv[2]), SIGUSR1) == 0 ? 0 : 1;
+    }
+
+    // ---- mmap
+    char* p = mmap(NULL, 64 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(p != MAP_FAILED);
+    if (p != MAP_FAILED) {
+        CHECK(p[0] == 0 && p[(64 << 20) - 1] == 0);
+        p[12345] = 7;
+        p[50 << 20] = 9;
+        CHECK(p[12345] == 7 && p[50 << 20] == 9);
+        CHECK(madvise(p, 4096 * 4, MADV_DONTNEED) == 0 && p[12345] == 0);
+        CHECK(munmap(p, 64 << 20) == 0);
+    }
+    // A big reservation, then part of it made usable (as BEAM does).
+    char* r = mmap(NULL, 1UL << 30, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    CHECK(r != MAP_FAILED);
+    char* q = mmap(r + (256 << 20), 1 << 20, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(q == r + (256 << 20));
+    q[100] = 'q';
+    CHECK(mprotect(r, 4096, PROT_READ | PROT_WRITE) == 0);
+    r[1] = 'r';
+    CHECK(r[1] == 'r' && q[100] == 'q');
+    CHECK(munmap(r, 1UL << 30) == 0);
+    CHECK(mprotect(r, 4096, PROT_READ) == -1 && errno == ENOMEM);
+    CHECK(mmap(NULL, 0, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == MAP_FAILED && errno == EINVAL);
+    // A file, copied in; and read() into an untouched mmap page.
+    int fd = open("/posix-sys.txt", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    CHECK(write(fd, "mapped file", 11) == 11);
+    char* f = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+    CHECK(f != MAP_FAILED && !memcmp(f, "mapped file", 11) && f[11] == 0);
+    char* buf = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(pread(fd, buf + 4096, 6, 7) == 4 && !memcmp(buf + 4096, "file", 4));
+    CHECK(lseek(fd, 0, SEEK_CUR) == 11);
+    CHECK(ftruncate(fd, 6) == 0 && lseek(fd, 0, SEEK_END) == 6);
+    close(fd);
+    unlink("/posix-sys.txt");
+
+    // ---- clocks
+    struct timespec t;
+    CHECK(clock_gettime(CLOCK_REALTIME, &t) == 0 && t.tv_sec > 1600000000);
+    long long t0 = now_ms();
+    struct timespec nap = { 0, 30 * 1000000L };
+    CHECK(nanosleep(&nap, NULL) == 0);
+    CHECK(now_ms() - t0 >= 30);
+    CHECK(usleep(1000) == 0);
+
+    // ---- signals
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_usr1;
+    CHECK(sigaction(SIGUSR1, &sa, NULL) == 0);
+    errno = 0;
+    CHECK(raise(SIGUSR1) == 0 && usr1 == 1 && errno == 0);
+    sigset_t set, old;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    CHECK(sigprocmask(SIG_BLOCK, &set, &old) == 0);
+    raise(SIGUSR1);
+    CHECK(usr1 == 1);
+    sigset_t pend;
+    CHECK(sigpending(&pend) == 0 && sigismember(&pend, SIGUSR1));
+    CHECK(sigprocmask(SIG_SETMASK, &old, NULL) == 0 && usr1 == 2);
+    CHECK(signal(SIGUSR2, SIG_IGN) != SIG_ERR && raise(SIGUSR2) == 0 && usr2 == 0);
+    CHECK(signal(SIGUSR2, on_usr2) == SIG_IGN && raise(SIGUSR2) == 0 && usr2 == SIGUSR2);
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_info;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigaction(SIGHUP, &sa, NULL);
+    CHECK(raise(SIGHUP) == 0 && info_sig == SIGHUP);
+    struct sigaction now;
+    CHECK(sigaction(SIGHUP, NULL, &now) == 0 && now.sa_handler == SIG_DFL);
+    CHECK(sigaction(SIGKILL, &sa, NULL) == -1 && errno == EINVAL);
+    CHECK(kill(99999, SIGUSR1) == -1 && errno == ESRCH);
+
+    // A signal from another program cuts a sleep short.
+    char me[16], ms[16];
+    snprintf(me, sizeof me, "%d", getpid());
+    char* kid[] = { "posix-sys", "signal", me, "50", NULL };
+    signal(SIGCHLD, on_chld);
+    pid_t pid = spawn_self(kid);
+    CHECK(pid > 0);
+    t0 = now_ms();
+    unsigned left = sleep(10);
+    CHECK(left > 0 && usr1 == 3 && now_ms() - t0 < 5000);
+    int st;
+    CHECK(waitpid(pid, &st, 0) == pid && WEXITSTATUS(st) == 0);
+    for (int i = 0; i < 200 && !chld; i++) usleep(1000);
+    CHECK(chld == 1);
+
+    // ... and arriving in the middle of a computation leaves it right.
+    snprintf(ms, sizeof ms, "%d", 20);
+    kid[3] = ms;
+    pid = spawn_self(kid);
+    double x = 0;
+    long long sum = 0;
+    for (long i = 0; i < 30000000 && usr1 < 4; i++) {
+        x += 0.5;
+        sum += i & 7;
+    }
+    while (usr1 < 4) usleep(1000);
+    long n = (long)(x * 2);
+    long long want = 0;
+    for (long i = 0; i < n; i++) want += i & 7;
+    CHECK(usr1 == 4 && sum == want);
+    waitpid(pid, &st, 0);
+
+    // kill ends a program that doesn't handle the signal: 128 + signal.
+    char* yes[] = { "yes", NULL };
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 1, "/posix-sys.out", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    CHECK(posix_spawnp(&pid, "yes", &fa, NULL, yes, environ) == 0);
+    posix_spawn_file_actions_destroy(&fa);
+    CHECK(kill(pid, SIGTERM) == 0);
+    CHECK(waitpid(pid, &st, 0) == pid && WEXITSTATUS(st) == 128 + SIGTERM);
+    unlink("/posix-sys.out");
+
+    // ---- poll, select, O_NONBLOCK, readv/writev
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    struct pollfd pfd = { fds[0], POLLIN, 0 };
+    CHECK(poll(&pfd, 1, 0) == 0);
+    t0 = now_ms();
+    CHECK(poll(&pfd, 1, 40) == 0 && now_ms() - t0 >= 40);
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    CHECK((fcntl(fds[0], F_GETFL) & O_NONBLOCK) && read(fds[0], buf, 1) == -1 && errno == EAGAIN);
+    struct iovec iov[2] = { { "ab", 2 }, { "cde", 3 } };
+    CHECK(writev(fds[1], iov, 2) == 5);
+    CHECK(poll(&pfd, 1, -1) == 1 && pfd.revents == POLLIN);
+    fd_set rd;
+    FD_ZERO(&rd);
+    FD_SET(fds[0], &rd);
+    struct timeval tv = { 1, 0 };
+    CHECK(select(fds[0] + 1, &rd, NULL, NULL, &tv) == 1 && FD_ISSET(fds[0], &rd));
+    char a[2], b[8] = { 0 };
+    struct iovec in[2] = { { a, 2 }, { b, 8 } };
+    CHECK(readv(fds[0], in, 2) == 5 && !memcmp(a, "ab", 2) && !strcmp(b, "cde"));
+    close(fds[1]);
+    CHECK(poll(&pfd, 1, 1000) == 1 && (pfd.revents & POLLHUP));
+    close(fds[0]);
+
+    // ---- TCP, to ourselves through the port forward
+    int ls = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(ls >= 0);
+    int one = 1;
+    CHECK(setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) == 0);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(7321);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    CHECK(bind(ls, (struct sockaddr*)&addr, sizeof addr) == 0);
+    CHECK(listen(ls, 5) == 0);
+    socklen_t len = sizeof addr;
+    CHECK(getsockname(ls, (struct sockaddr*)&addr, &len) == 0 && ntohs(addr.sin_port) == 7321);
+    fcntl(ls, F_SETFL, O_NONBLOCK);
+    CHECK(accept(ls, NULL, NULL) == -1 && errno == EAGAIN);
+    struct addrinfo hints, *ai = NULL;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_socktype = SOCK_STREAM;
+    CHECK(getaddrinfo("10.0.2.2", "47321", &hints, &ai) == 0 && ai && ai->ai_family == AF_INET);
+    int c = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    CHECK(ai && connect(c, ai->ai_addr, ai->ai_addrlen) == 0);
+    freeaddrinfo(ai);
+    struct pollfd lp = { ls, POLLIN, 0 };
+    CHECK(poll(&lp, 1, 5000) == 1);
+    int s = accept(ls, NULL, NULL);
+    CHECK(s >= 0);
+    CHECK(send(c, "ping", 4, 0) == 4);
+    struct pollfd sp = { s, POLLIN, 0 };
+    CHECK(poll(&sp, 1, 5000) == 1);
+    char got[16] = { 0 };
+    CHECK(recv(s, got, sizeof got, 0) == 4 && !strcmp(got, "ping"));
+    CHECK(write(s, "pong!", 5) == 5);
+    memset(got, 0, sizeof got);
+    int k = 0;
+    while (k < 5) { int m = read(c, got + k, sizeof got - k); if (m <= 0) break; k += m; }
+    CHECK(k == 5 && !strcmp(got, "pong!"));
+    CHECK(recv(c, got, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    len = sizeof addr;
+    CHECK(getpeername(c, (struct sockaddr*)&addr, &len) == 0 && ntohs(addr.sin_port) == 47321);
+    close(s);
+    k = 0;
+    for (int i = 0; i < 100 && (k = recv(c, got, sizeof got, 0)) != 0; i++) {}
+    CHECK(k == 0);
+    close(c);
+    close(ls);
+    CHECK(socket(AF_INET6, SOCK_STREAM, 0) == -1 && errno == EAFNOSUPPORT);
+    CHECK(read(-1, got, 1) == -1);
+
+    // ---- addresses
+    struct in_addr ia;
+    CHECK(inet_pton(AF_INET, "192.168.1.20", &ia) == 1 && ntohl(ia.s_addr) == 0xc0a80114);
+    char text[INET_ADDRSTRLEN];
+    CHECK(inet_ntop(AF_INET, &ia, text, sizeof text) && !strcmp(text, "192.168.1.20"));
+    CHECK(inet_pton(AF_INET, "1.2.3", &ia) == 0 && inet_addr("10.0.0.1") == htonl(0x0a000001));
+
+    // ---- the rest
+    struct termios tio;
+    CHECK(tcgetattr(1, &tio) == -1 && errno == ENOTTY);
+    CHECK(sysconf(_SC_PAGESIZE) == 4096 && sysconf(_SC_NPROCESSORS_ONLN) >= 1);
+    struct rlimit rl;
+    CHECK(getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur == 64);
+    char* gargv[] = { "prog", "-ab", "-c", "val", "rest", NULL };
+    CHECK(getopt(5, gargv, "abc:") == 'a' && getopt(5, gargv, "abc:") == 'b');
+    CHECK(getopt(5, gargv, "abc:") == 'c' && !strcmp(optarg, "val") && getopt(5, gargv, "abc:") == -1 && optind == 4);
+    struct passwd* pw = getpwuid(getuid());
+    CHECK(pw && pw->pw_uid == getuid() && getenv("HOME") && !strcmp(pw->pw_dir, getenv("HOME")));
+    CHECK(pw && getpwnam(pw->pw_name) && getpwuid(4242) == NULL);
+    CHECK(!strcmp(nl_langinfo(CODESET), "UTF-8"));
+
+    printf("%d failed\n", failures);
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc failed: {}", printed);
+    let (status, printed) = run_program(PROGRAM, "", 30_000);
+    assert_eq!((status, printed.as_str()), (0, "0 failed\n"));
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// A program clang built that starts at main() (/bin/echo) gets its
 /// arguments and exits with what main returns.
 fn test_programs_can_start_at_main() {
@@ -920,6 +1201,7 @@ pub fn run() {
         &test_tcc_compiles_and_runs_a_program,
         &test_posix_file_calls,
         &test_posix_process_calls,
+        &test_posix_system_calls,
         &test_programs_can_start_at_main,
         &test_lua_runs_a_script,
         &test_swift_program_runs,

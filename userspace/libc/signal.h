@@ -1,13 +1,26 @@
 #ifndef C_SIGNAL_H
 #define C_SIGNAL_H
 
-// Signals. For now only raise() sends them, to this program: the kernel
-// doesn't deliver any yet (Ctrl+C and kill end a program outright).
-// Without a handler, a signal ends the program with status 128 + its
-// number, unless it's ignored (SIG_IGN, or SIGCHLD by default).
+// Signals (posix.c). The kernel delivers them: a program's handler runs
+// the next time it would go back to running its own code, on its stack.
+// They come from kill() and raise(), Ctrl+C (SIGINT, if the foreground
+// program handles it; otherwise Ctrl+C ends it), and a child program
+// ending (SIGCHLD, to the program that started it). Without a handler, a
+// signal ends the program with status 128 + its number, unless its default
+// is to be ignored (SIGCHLD, SIGCONT, SIGURG, SIGWINCH).
+//
+// A handled signal makes sleep, nanosleep, poll, select, pause and waitpid
+// stop early with EINTR; other calls finish first (as with SA_RESTART).
+// Only one of each signal is ever pending. There are no timers (alarm,
+// setitimer), stopping (SIGSTOP ends the program like SIGKILL), or
+// signals for faults: a bad address or a write to a closed pipe (EPIPE)
+// never sends SIGSEGV or SIGPIPE.
+
+#include "sys/types.h"
 
 typedef int sig_atomic_t;
 typedef void (*sighandler_t)(int);
+typedef unsigned long sigset_t;
 
 #define SIG_DFL ((sighandler_t)0)
 #define SIG_IGN ((sighandler_t)1)
@@ -20,6 +33,7 @@ typedef void (*sighandler_t)(int);
 #define SIGILL 4
 #define SIGTRAP 5
 #define SIGABRT 6
+#define SIGIOT SIGABRT
 #define SIGBUS 7
 #define SIGFPE 8
 #define SIGKILL 9
@@ -29,24 +43,109 @@ typedef void (*sighandler_t)(int);
 #define SIGPIPE 13
 #define SIGALRM 14
 #define SIGTERM 15
+#define SIGSTKFLT 16
 #define SIGCHLD 17
 #define SIGCONT 18
 #define SIGSTOP 19
 #define SIGTSTP 20
 #define SIGTTIN 21
 #define SIGTTOU 22
+#define SIGURG 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
 #define SIGWINCH 28
+#define SIGIO 29
+#define SIGPOLL SIGIO
+#define SIGPWR 30
+#define SIGSYS 31
 #define NSIG 32
+#define _NSIG NSIG
 
-// Sets what signal `sig` does: a function to call, SIG_DFL or SIG_IGN.
-// Returns what it did before, or SIG_ERR with errno EINVAL (a bad number,
-// or SIGKILL and SIGSTOP, which can't change).
+// sa_flags. SA_RESTART is always so; SA_ONSTACK and SA_NOCLDSTOP change
+// nothing.
+#define SA_NOCLDSTOP 1
+#define SA_NOCLDWAIT 2
+#define SA_SIGINFO 4
+#define SA_ONSTACK 0x08000000
+#define SA_RESTART 0x10000000
+#define SA_NODEFER 0x40000000
+#define SA_RESETHAND 0x80000000
+
+// sigprocmask's how.
+#define SIG_BLOCK 0
+#define SIG_UNBLOCK 1
+#define SIG_SETMASK 2
+
+// si_code.
+#define SI_USER 0
+#define SI_KERNEL 0x80
+
+union sigval {
+    int sival_int;
+    void* sival_ptr;
+};
+
+typedef struct {
+    int si_signo;
+    int si_errno;
+    int si_code;
+    pid_t si_pid;    // (0: KOS doesn't say who sent it)
+    uid_t si_uid;
+    int si_status;
+    void* si_addr;
+    union sigval si_value;
+} siginfo_t;
+
+struct sigaction {
+    union {
+        sighandler_t sa_handler;
+        void (*sa_sigaction)(int, siginfo_t*, void*);
+    };
+    sigset_t sa_mask;   // also blocked while the handler runs
+    int sa_flags;
+    void (*sa_restorer)(void);
+};
+
+// Sets what signal `sig` does: a function to call, SIG_DFL or SIG_IGN
+// (it stays set after the handler runs). Returns what it did before, or
+// SIG_ERR with errno EINVAL (a bad number, or SIGKILL and SIGSTOP).
 sighandler_t signal(int sig, sighandler_t handler);
-// Sends `sig` to this program, now: its handler runs before raise
-// returns (and goes back to SIG_DFL first, as with Unix's signal()); an
-// ignored signal does nothing; a default one ends the program with status
-// 128 + sig (SIGCHLD, SIGWINCH and SIGCONT are ignored by default). 0, or
-// -1 with errno EINVAL for a bad signal number.
+// Sets (if act isn't NULL) and gets (if old isn't NULL) sig's action.
+// While the handler runs, sig itself (unless SA_NODEFER) and sa_mask are
+// blocked. 0, or -1 with EINVAL.
+int sigaction(int sig, const struct sigaction* act, struct sigaction* old);
+// Sends sig to this program: a handler runs before raise returns.
 int raise(int sig);
+// Sends sig to program pid (0 for itself; only root may signal another
+// user's programs). sig 0 only checks pid is there. 0, or -1 with errno
+// ESRCH, EPERM or EINVAL.
+int kill(pid_t pid, int sig);
+// KOS has no process groups: kill(pgrp, sig).
+int killpg(pid_t pgrp, int sig);
+
+// Blocks (SIG_BLOCK), unblocks (SIG_UNBLOCK) or sets (SIG_SETMASK) the
+// signals in *set (if not NULL), putting the mask before in *old (if not
+// NULL). A blocked signal stays pending until unblocked. SIGKILL and
+// SIGSTOP can't be blocked.
+int sigprocmask(int how, const sigset_t* set, sigset_t* old);
+// The same (KOS has one thread per program); returns an error number.
+int pthread_sigmask(int how, const sigset_t* set, sigset_t* old);
+// The signals that are pending (blocked ones).
+int sigpending(sigset_t* set);
+// Waits for a signal with *mask as the blocked mask, then runs its handler
+// and returns -1 with EINTR (and the old mask back).
+int sigsuspend(const sigset_t* mask);
+
+int sigemptyset(sigset_t* set);
+int sigfillset(sigset_t* set);
+int sigaddset(sigset_t* set, int sig);
+int sigdelset(sigset_t* set, int sig);
+int sigismember(const sigset_t* set, int sig);
+
+// The signal's name ("Interrupt"...).
+char* strsignal(int sig);
+void psignal(int sig, const char* prefix);
 
 #endif //C_SIGNAL_H

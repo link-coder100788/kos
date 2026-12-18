@@ -49,7 +49,7 @@
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::arch::mmu::{self, AddressSpace, MapFlags};
 use crate::mm::frame;
 use crate::mm::layout::{phys_to_virt, PAGE_SIZE};
@@ -78,6 +78,14 @@ pub const HEAP_LIMIT: usize = 0x30_0000_0000;
 /// The heap's address range grows by at least this much at a time (pages
 /// are only mapped as they're allocated).
 const HEAP_GROW: usize = 64 * 1024;
+/// mmap's region, between the heap and the stack: pages in it are mapped
+/// the first time they're touched.
+pub const MMAP_BASE: usize = HEAP_LIMIT;
+pub const MMAP_LIMIT: usize = 0x3F_0000_0000;
+/// mmap's protections (as the libc's sys/mman.h).
+pub const PROT_READ: u8 = 1;
+pub const PROT_WRITE: u8 = 2;
+pub const PROT_EXEC: u8 = 4;
 /// ASIDs 1..=255 go to programs (0 is the kernel's).
 pub const MAX_PROGRAMS: usize = 255;
 /// `mov x0, #0`, then `svc #0`: returning from `_start` exits with 0.
@@ -364,6 +372,19 @@ struct Process {
     heap: UserHeap,
     /// Where the heap's mapped memory ends; it grows from here.
     heap_end: usize,
+    /// Its mmap regions: start -> (length, PROT_* bits), page-aligned and
+    /// never overlapping.
+    maps: BTreeMap<usize, (usize, u8)>,
+    /// Signals (bit n = signal n): sent but not yet delivered, blocked from
+    /// delivery, with a handler in the program, and ignored.
+    sig_pending: u32,
+    sig_blocked: u32,
+    sig_handled: u32,
+    sig_ignored: u32,
+    /// Where the libc's handler dispatcher is (0: none set up).
+    sig_entry: usize,
+    /// While in sigsuspend: the mask to go back to once a handler is done.
+    sig_restore: Option<u32>,
     windows: Vec<(WindowId, WindowKind)>,
     /// The last HTTP response it asked for, until it asks for another.
     http: Option<HttpReply>,
@@ -581,6 +602,13 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, 
             memory,
             heap: UserHeap::new(heap_start, heap_start),
             heap_end: heap_start,
+            maps: BTreeMap::new(),
+            sig_pending: 0,
+            sig_blocked: 0,
+            sig_handled: 0,
+            sig_ignored: 0,
+            sig_entry: 0,
+            sig_restore: None,
             windows: Vec::new(),
             http: None,
             last_error: String::new(),
@@ -644,7 +672,10 @@ pub fn reap() {
             process.memory.pages.len() * PAGE_SIZE / 1024, process.windows.len());
         mmu::flush_asid(process.asid);
         let asid = process.asid;
-        let (task, status) = (process.task, process.status.unwrap_or(STATUS_KILLED));
+        let (task, status, parent) = (process.task, process.status.unwrap_or(STATUS_KILLED), process.parent);
+        if process.sig_pending != 0 {
+            PENDING_PROGRAMS.fetch_sub(1, Ordering::AcqRel);
+        }
         // Frees its pages and page tables, outside the lock.
         drop(process);
         {
@@ -655,6 +686,9 @@ pub fn reap() {
             }
             table.statuses.push_back((task, status));
             table.reaping.retain(|&t| t != task);
+        }
+        if parent != 0 {
+            let _ = signal(parent, SIGCHLD);
         }
         EXITED.wake_all();
     }
@@ -746,6 +780,380 @@ pub fn grow_stack(va: usize) -> bool {
     log::trace!("stack grew to {} KiB", (STACK_TOP - bottom) / 1024);
     true
 }
+
+// ---- mmap -----------------------------------------------------------------------
+
+/// Takes `start..end` out of `maps`, keeping the parts of regions outside
+/// it, and returns the parts that were inside (start, length, prot).
+fn carve(maps: &mut BTreeMap<usize, (usize, u8)>, start: usize, end: usize) -> Vec<(usize, usize, u8)> {
+    let overlapping: Vec<(usize, usize, u8)> = maps.range(..end).map(|(&s, &(l, p))| (s, l, p)).filter(|&(s, l, _)| s + l > start).collect();
+    let mut inside = Vec::new();
+    for (s, l, prot) in overlapping {
+        maps.remove(&s);
+        let e = s + l;
+        if s < start {
+            maps.insert(s, (start - s, prot));
+        }
+        if e > end {
+            maps.insert(end, (e - end, prot));
+        }
+        let (a, b) = (s.max(start), e.min(end));
+        inside.push((a, b - a, prot));
+    }
+    inside
+}
+
+/// The prot of the region `va` is in, if it's in one.
+fn map_prot(maps: &BTreeMap<usize, (usize, u8)>, va: usize) -> Option<u8> {
+    maps.range(..=va).next_back().map(|(&s, &(l, p))| (s, l, p)).filter(|&(s, l, _)| va < s + l).map(|(_, _, p)| p)
+}
+
+fn map_flags(prot: u8) -> MapFlags {
+    if prot & PROT_EXEC != 0 { MapFlags::USER_RWX } else { MapFlags::USER_RW }
+}
+
+/// Adds a region of `len` bytes with `prot` to the calling program: at
+/// `addr` if `fixed` (replacing whatever was there), else wherever there's
+/// room. Its pages are mapped as they're touched, zero-filled. Returns its
+/// address.
+pub fn mmap(addr: usize, len: usize, prot: u8, fixed: bool) -> Result<usize, &'static str> {
+    if len == 0 {
+        return Err("length is 0");
+    }
+    let len = page_up(len);
+    if fixed {
+        let end = addr.checked_add(len).ok_or("address out of range")?;
+        if addr % PAGE_SIZE != 0 || addr < MMAP_BASE || end > MMAP_LIMIT {
+            return Err("address out of range");
+        }
+        munmap(addr, len)?;
+    }
+    with_current(|p| {
+        let at = if fixed {
+            addr
+        } else {
+            let mut at = MMAP_BASE;
+            for (&s, &(l, _)) in &p.maps {
+                if s >= at + len {
+                    break;
+                }
+                at = at.max(s + l);
+            }
+            if at + len > MMAP_LIMIT {
+                return Err("out of address space");
+            }
+            at
+        };
+        p.maps.insert(at, (len, prot));
+        Ok(at)
+    }).unwrap_or(Err("not a program"))
+}
+
+/// Removes `addr..addr+len` from the calling program's regions, freeing
+/// the pages in it.
+pub fn munmap(addr: usize, len: usize) -> Result<(), &'static str> {
+    if addr % PAGE_SIZE != 0 || len == 0 {
+        return Err("bad address");
+    }
+    let end = addr.checked_add(page_up(len)).ok_or("bad address")?;
+    if addr < MMAP_BASE || end > MMAP_LIMIT {
+        return Err("address out of range");
+    }
+    with_current(|p| {
+        carve(&mut p.maps, addr, end);
+        p.memory.unmap_range(addr, end, p.asid);
+    }).ok_or("not a program")
+}
+
+/// Changes the protection of `addr..addr+len`, which must all be regions.
+/// Only PROT_NONE vs anything else matters: an untouched page of a
+/// PROT_NONE region faults, but pages already touched stay as they are,
+/// and every touched page is readable and writable.
+pub fn mprotect(addr: usize, len: usize, prot: u8) -> Result<(), &'static str> {
+    if addr % PAGE_SIZE != 0 {
+        return Err("bad address");
+    }
+    let end = addr.checked_add(page_up(len)).ok_or("bad address")?;
+    with_current(|p| {
+        let inside = carve(&mut p.maps, addr, end);
+        let covered: usize = inside.iter().map(|&(_, l, _)| l).sum();
+        let ok = covered == end - addr;
+        for (s, l, old) in inside {
+            p.maps.insert(s, (l, if ok { prot } else { old }));
+        }
+        if ok { Ok(()) } else { Err("not all mapped") }
+    }).unwrap_or(Err("not a program"))
+}
+
+/// Frees the pages of `addr..addr+len` that are in regions: they read as
+/// zeros when touched again (madvise's MADV_DONTNEED).
+pub fn mmap_discard(addr: usize, len: usize) -> Result<(), &'static str> {
+    let start = page_down(addr);
+    let end = addr.checked_add(len).map(page_up).ok_or("bad address")?;
+    if start < MMAP_BASE || end > MMAP_LIMIT {
+        return Err("address out of range");
+    }
+    with_current(|p| p.memory.unmap_range(start, end, p.asid)).ok_or("not a program")
+}
+
+/// Maps the pages of `va..va+len` that are in accessible regions and not
+/// mapped yet. False if some page of it isn't in one (or memory ran out).
+fn fault_in_maps(va: usize, len: usize) -> bool {
+    let Some(end) = va.checked_add(len.max(1)) else { return false };
+    if va < MMAP_BASE || end > MMAP_LIMIT {
+        return false;
+    }
+    let (start, end) = (page_down(va), page_up(end));
+    let Some(Some(missing)) = with_current(|p| {
+        let mut missing = Vec::new();
+        for page in (start..end).step_by(PAGE_SIZE) {
+            if p.memory.page_at(page).is_some() {
+                continue;
+            }
+            match map_prot(&p.maps, page) {
+                Some(prot) if prot != 0 => missing.push((page, map_flags(prot))),
+                _ => return None,
+            }
+        }
+        Some(missing)
+    }) else { return false };
+    for (page, flags) in missing {
+        let Some(frames) = zeroed_frames(1) else { return false };
+        with_current(|p| p.memory.map_frames(page, PAGE_SIZE, frames, flags));
+    }
+    true
+}
+
+/// The calling program touched `va`, which isn't mapped: if that's in an
+/// accessible mmap region, maps the page and returns true.
+pub fn mmap_fault(va: usize) -> bool {
+    fault_in_maps(va, 1)
+}
+
+// ---- signals ----------------------------------------------------------------------
+// A program's libc tells the kernel where its dispatcher is and which
+// signals it handles or ignores. A handled signal is delivered just before
+// the program next returns to user mode: its registers are saved on its
+// stack (a SigContext), and it carries on in the dispatcher with x0 = the
+// signal and x1 = the context, which calls the handler and then
+// SIGNAL_RETURN with the context to go back to where it was.
+
+pub const SIGINT: u32 = 2;
+pub const SIGKILL: u32 = 9;
+pub const SIGCHLD: u32 = 17;
+pub const SIGCONT: u32 = 18;
+pub const SIGSTOP: u32 = 19;
+pub const SIGURG: u32 = 23;
+pub const SIGWINCH: u32 = 28;
+pub const NSIG: u32 = 32;
+/// Signals that can't be blocked, handled or ignored.
+const SIG_UNCATCHABLE: u32 = 1 << SIGKILL | 1 << SIGSTOP;
+/// Signals whose default action is to do nothing.
+const SIG_DEFAULT_IGNORED: u32 = 1 << SIGCHLD | 1 << SIGCONT | 1 << SIGURG | 1 << SIGWINCH;
+
+/// Woken when a signal is sent, so interruptible waits notice.
+pub static SIGNALLED: WaitQueue = WaitQueue::new();
+/// How many programs have signals pending: when 0, switching to a program
+/// needn't look.
+static PENDING_PROGRAMS: AtomicUsize = AtomicUsize::new(0);
+
+/// What a signal handler's stack holds: the interrupted registers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SigContext {
+    regs: [u64; 31],
+    elr: u64,
+    spsr: u64,
+    sp: u64,
+    fpcr: u64,
+    fpsr: u64,
+    /// The blocked mask to go back to.
+    blocked: u64,
+    _pad: u64,
+    q: [u128; 32],
+}
+
+fn set_pending(p: &mut Process, pending: u32) {
+    match (p.sig_pending != 0, pending != 0) {
+        (false, true) => { PENDING_PROGRAMS.fetch_add(1, Ordering::AcqRel); }
+        (true, false) => { PENDING_PROGRAMS.fetch_sub(1, Ordering::AcqRel); }
+        _ => {}
+    }
+    p.sig_pending = pending;
+}
+
+/// Sends signal `sig` to program `id` as the kernel (no permission check):
+/// queues it if the program handles it, else does the default (nothing,
+/// or ending it with status 128 + sig). 0 just checks it exists.
+pub fn signal(id: TaskId, sig: u32) -> Result<(), &'static str> {
+    if sig >= NSIG {
+        return Err("bad signal");
+    }
+    let action = {
+        let mut table = TABLE.lock();
+        let Some(p) = table.processes.iter_mut().find(|p| p.task == id && !p.exited) else { return Err("no such program") };
+        let bit = 1u32 << sig;
+        if sig == 0 {
+            return Ok(());
+        }
+        if sig == SIGKILL || sig == SIGSTOP {
+            Some(128 + sig as i32)
+        } else if p.sig_ignored & bit != 0 {
+            None
+        } else if p.sig_handled & bit != 0 && p.sig_entry != 0 {
+            let pending = p.sig_pending | bit;
+            set_pending(p, pending);
+            None
+        } else if SIG_DEFAULT_IGNORED & bit != 0 {
+            None
+        } else {
+            Some(128 + sig as i32)
+        }
+    };
+    match action {
+        Some(status) => {
+            set_status_of(id, status);
+            scheduler::kill(id);
+        }
+        None => {
+            SIGNALLED.wake_all();
+            scheduler::wake(id);
+        }
+    }
+    Ok(())
+}
+
+/// `signal`, as the calling task: only root may signal another user's
+/// programs.
+pub fn signal_as_caller(id: TaskId, sig: u32) -> Result<(), &'static str> {
+    let owner = TABLE.lock().processes.iter().find(|p| p.task == id && !p.exited).map(|p| p.uid);
+    let Some(owner) = owner else { return Err("no such program") };
+    let caller = scheduler::current_uid();
+    if caller != crate::users::ROOT && caller != owner {
+        return Err("that program belongs to another user");
+    }
+    signal(id, sig)
+}
+
+/// Whether the calling program has a signal it would take now.
+pub fn signal_pending() -> bool {
+    PENDING_PROGRAMS.load(Ordering::Acquire) != 0
+        && with_current(|p| p.sig_pending & !p.sig_blocked != 0).unwrap_or(false)
+}
+
+/// The calling program's libc: its dispatcher, and which signals it
+/// handles and ignores.
+pub fn signal_setup(entry: usize, handled: u32, ignored: u32) {
+    with_current(|p| {
+        p.sig_entry = entry;
+        p.sig_handled = handled & !SIG_UNCATCHABLE;
+        p.sig_ignored = ignored & !SIG_UNCATCHABLE & !p.sig_handled;
+        // What's pending and now ignored goes away.
+        let pending = p.sig_pending & !p.sig_ignored;
+        set_pending(p, pending);
+    });
+}
+
+/// sigprocmask: `how` 0 blocks `set` too, 1 unblocks it, 2 makes it the
+/// mask, 3 only asks. Returns the mask before.
+pub fn signal_mask(how: u64, set: u32) -> Result<u32, &'static str> {
+    with_current(|p| {
+        let old = p.sig_blocked;
+        p.sig_blocked = match how {
+            0 => old | set,
+            1 => old & !set,
+            2 => set,
+            3 => old,
+            _ => return Err("bad how"),
+        } & !SIG_UNCATCHABLE;
+        Ok(old)
+    }).unwrap_or(Err("not a program"))
+}
+
+/// The calling program's pending signals.
+pub fn signals_pending() -> u32 {
+    with_current(|p| p.sig_pending).unwrap_or(0)
+}
+
+/// sigsuspend: blocks just `mask` until a signal it would take arrives,
+/// then the handler runs with the mask from before (and it's back once it
+/// returns). Returns false if the program was killed meanwhile.
+pub fn signal_suspend(mask: u32) {
+    let restore = with_current(|p| {
+        let old = p.sig_blocked;
+        p.sig_blocked = mask & !SIG_UNCATCHABLE;
+        p.sig_restore = Some(old);
+    });
+    if restore.is_none() {
+        return;
+    }
+    SIGNALLED.wait_until(|| signal_pending() || scheduler::current_killed());
+}
+
+/// Delivers a pending signal to the current program, whose saved
+/// registers `frame` holds, about to return to user mode: saves them on
+/// its stack and points it at its dispatcher. IRQs masked.
+pub fn deliver_signal(frame: &mut crate::scheduler::task::TrapFrame) {
+    if PENDING_PROGRAMS.load(Ordering::Acquire) == 0 || !frame.is_user() {
+        return;
+    }
+    let size = core::mem::size_of::<SigContext>();
+    let sp = (frame.sp_el0 as usize).wrapping_sub(size) & !15;
+    // The stack may need to grow to fit it.
+    if sp >= STACK_LIMIT && sp < STACK_TOP {
+        let mapped = with_current(|p| p.memory.is_mapped(sp, size)).unwrap_or(false);
+        if !mapped && !grow_stack(sp) {
+            return;
+        }
+    }
+    with_current(|p| {
+        let deliverable = p.sig_pending & !p.sig_blocked;
+        if deliverable == 0 || p.sig_entry == 0 {
+            return;
+        }
+        let sig = deliverable.trailing_zeros();
+        let ctx = SigContext {
+            regs: frame.regs,
+            elr: frame.elr,
+            spsr: frame.spsr,
+            sp: frame.sp_el0,
+            fpcr: frame.fpcr,
+            fpsr: frame.fpsr,
+            blocked: p.sig_restore.take().unwrap_or(p.sig_blocked) as u64,
+            _pad: 0,
+            q: frame.q,
+        };
+        let bytes = unsafe { core::slice::from_raw_parts(&ctx as *const SigContext as *const u8, size) };
+        if !p.memory.is_mapped(sp, size) || !p.memory.write(sp, bytes) {
+            return;
+        }
+        let pending = p.sig_pending & !(1 << sig);
+        set_pending(p, pending);
+        p.sig_blocked |= 1 << sig;
+        frame.regs[0] = sig as u64;
+        frame.regs[1] = sp as u64;
+        frame.sp_el0 = sp as u64;
+        frame.elr = p.sig_entry as u64;
+    });
+}
+
+/// SIGNAL_RETURN: puts back the registers a handler's context (at `ctx`,
+/// in the calling program, already checked) saved. Only the condition
+/// flags of its spsr are taken, so it stays in user mode.
+pub fn signal_return(frame: &mut crate::scheduler::task::TrapFrame, ctx: usize) {
+    let c = unsafe { (ctx as *const SigContext).read() };
+    frame.regs = c.regs;
+    frame.elr = c.elr;
+    frame.spsr = (frame.spsr & !0xf000_0000) | (c.spsr & 0xf000_0000);
+    frame.sp_el0 = c.sp;
+    frame.fpcr = c.fpcr;
+    frame.fpsr = c.fpsr;
+    frame.q = c.q;
+    with_current(|p| p.sig_blocked = c.blocked as u32 & !SIG_UNCATCHABLE);
+}
+
+/// How big a SigContext is, for checking the pointer SIGNAL_RETURN gets.
+pub const SIG_CONTEXT_SIZE: usize = core::mem::size_of::<SigContext>();
 
 /// The calling program's (free, total) heap bytes, counting the memory its
 /// heap could still grow into.
@@ -919,7 +1327,16 @@ pub fn remove_window(id: WindowId) {
 pub fn interrupt_foreground() -> bool {
     let mut ids = [0 as TaskId; 16];
     let mut count = 0;
+    let mut handled = [0 as TaskId; 16];
+    let mut n_handled = 0;
     for p in TABLE.lock().processes.iter_mut().filter(|p| p.console == Console::Foreground && !p.exited) {
+        if p.sig_handled & (1 << SIGINT) != 0 && p.sig_entry != 0 {
+            if n_handled < handled.len() {
+                handled[n_handled] = p.task;
+                n_handled += 1;
+            }
+            continue;
+        }
         if count < ids.len() {
             p.status.get_or_insert(STATUS_INTERRUPTED);
             ids[count] = p.task;
@@ -932,7 +1349,10 @@ pub fn interrupt_foreground() -> bool {
     for &id in &ids[..count] {
         scheduler::kill(id);
     }
-    count > 0
+    for &id in &handled[..n_handled] {
+        let _ = signal(id, SIGINT);
+    }
+    count + n_handled > 0
 }
 
 /// Whether the last foreground program was ended by Ctrl+C (and forgets it).
@@ -1029,6 +1449,7 @@ pub fn user_range_ok(ptr: usize, len: usize) -> bool {
     let mapped = || with_current(|p| p.memory.is_mapped(ptr, len)).unwrap_or(false);
     // A buffer on the stack, below where the program has touched yet.
     mapped() || (ptr >= STACK_LIMIT && end <= STACK_TOP && grow_stack(ptr) && mapped())
+        || (ptr >= MMAP_BASE && end <= MMAP_LIMIT && fault_in_maps(ptr, len) && mapped())
 }
 
 #[cfg(feature = "test")]

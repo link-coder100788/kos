@@ -63,4 +63,47 @@ time_t mktime(const struct tm* tm);
 // Any other conversion is copied as it is.
 size_t strftime(char* buf, size_t size, const char* format, const struct tm* tm);
 
+// ---- POSIX clocks (posix.c) -----------------------------------------------------
+
+#ifndef C_TIMESPEC
+#define C_TIMESPEC
+struct timespec {
+    time_t tv_sec;
+    long tv_nsec;
+};
+#endif
+
+typedef int clockid_t;
+
+// CLOCK_REALTIME is the time since 1970 (UTC); the others all count from
+// when KOS started, and the CPU-time ones are that too (KOS doesn't keep
+// CPU time per program).
+#define CLOCK_REALTIME 0
+#define CLOCK_MONOTONIC 1
+#define CLOCK_PROCESS_CPUTIME_ID 2
+#define CLOCK_THREAD_CPUTIME_ID 3
+#define CLOCK_MONOTONIC_RAW 4
+#define CLOCK_REALTIME_COARSE 5
+#define CLOCK_MONOTONIC_COARSE 6
+#define CLOCK_BOOTTIME 7
+#define TIMER_ABSTIME 1
+
+// The clock's time, in nanoseconds. 0, or -1 with EINVAL.
+int clock_gettime(clockid_t clock, struct timespec* ts);
+// Each clock ticks in nanoseconds (the timer is finer than 1 µs).
+int clock_getres(clockid_t clock, struct timespec* res);
+// Sleeps for *req (rounded up to the scheduler's 10 ms tick). A handled
+// signal stops it early: -1 with EINTR, and what was left in *rem (if
+// not NULL).
+int nanosleep(const struct timespec* req, struct timespec* rem);
+// nanosleep, on clock; with TIMER_ABSTIME, until it reads *req. Returns 0
+// or an error number.
+int clock_nanosleep(clockid_t clock, int flags, const struct timespec* req, struct timespec* rem);
+
+extern char* tzname[2];
+extern long timezone;
+extern int daylight;
+// Reads nothing (KOS's time zone is a fixed offset): sets tzname.
+void tzset(void);
+
 #endif //C_TIME_H

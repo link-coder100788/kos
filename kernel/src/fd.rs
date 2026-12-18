@@ -15,6 +15,14 @@
 //!   write end is closed; a write waits for room, and fails once every read
 //!   end is.
 //!
+//! - `Socket`: a BSD-style socket (TCP or UDP over `net`). It starts
+//!   unconnected; bind, listen and connect (syscall's fd calls) make it a
+//!   listener, a connection or a bound UDP socket. Reading and writing a
+//!   connection are recv and send.
+//!
+//! `ready` says what a descriptor could do now without waiting, for poll;
+//! `POLL_WAKE` is woken whenever that may have changed.
+//!
 //! A descriptor is an `Fd`, shared: `dup2` and starting a program with it
 //! as its stdin or stdout give out more references to the same thing (and
 //! the same position in a file), as on Unix.
@@ -51,7 +59,30 @@ pub enum Object {
     File(IrqMutex<OpenFile>),
     PipeRead(Arc<Pipe>),
     PipeWrite(Arc<Pipe>),
+    Socket(IrqMutex<Socket>),
 }
+
+/// What a socket descriptor is, so far.
+pub enum Socket {
+    /// A TCP socket, not yet listening or connected; `port` is what bind
+    /// gave it (0: any).
+    Tcp { port: u16 },
+    Listener(crate::net::ListenerRef),
+    Conn(crate::net::ConnRef),
+    /// A UDP socket: open once bound or first sent from, with the address
+    /// connect gave it, if any.
+    Udp { sock: Option<crate::net::SockRef>, port: u16, peer: Option<(String, u16)> },
+}
+
+// poll's event bits (Linux's).
+pub const POLLIN: u16 = 0x1;
+pub const POLLOUT: u16 = 0x4;
+pub const POLLERR: u16 = 0x8;
+pub const POLLHUP: u16 = 0x10;
+pub const POLLNVAL: u16 = 0x20;
+
+/// Woken when any descriptor may have become ready: pipes, sockets.
+pub static POLL_WAKE: WaitQueue = WaitQueue::new();
 
 pub struct OpenFile {
     /// Who opened it: it's written back as them, even after they've gone.
@@ -73,6 +104,20 @@ pub struct Pipe {
     writers: AtomicUsize,
     /// Woken when bytes go in or come out, or an end closes.
     changed: WaitQueue,
+}
+
+impl Pipe {
+    /// Wakes its readers and writers, and poll.
+    fn wake(&self) {
+        self.changed.wake_all();
+        POLL_WAKE.wake_all();
+    }
+}
+
+/// A new socket descriptor: TCP if `tcp`, else UDP.
+pub fn socket(tcp: bool) -> Fd {
+    let s = if tcp { Socket::Tcp { port: 0 } } else { Socket::Udp { sock: None, port: 0, peer: None } };
+    Arc::new(Object::Socket(IrqMutex::new(s)))
 }
 
 /// What's left of the line the foreground program is reading from the
@@ -213,7 +258,7 @@ impl Object {
                     }
                 }
                 if n > 0 {
-                    pipe.changed.wake_all();
+                    pipe.wake();
                     return Ok(Some(n));
                 }
                 if pipe.writers.load(Ordering::Acquire) == 0 || wait {
@@ -222,6 +267,28 @@ impl Object {
                 Ok(None)
             }
             Object::PipeWrite(_) => Err(String::from("that's a pipe's write end")),
+            Object::Socket(sock) => {
+                let conn = match &*sock.lock() {
+                    Socket::Conn(c) => Some(c.clone()),
+                    Socket::Udp { sock: Some(u), .. } => return self.recv_datagram(u.clone(), buf, wait).map(|r| r.map(|(n, _)| n)),
+                    _ => None,
+                };
+                let Some(conn) = conn else { return Err(String::from("socket not connected")) };
+                crate::net::conn_recv(&conn, buf, if wait { crate::net::Wait::Forever } else { crate::net::Wait::No })
+            }
+        }
+    }
+
+    /// Takes a datagram from UDP socket `u` into `buf` (cut short if it's
+    /// longer): its length and who sent it.
+    pub fn recv_datagram(&self, u: crate::net::SockRef, buf: &mut [u8], wait: bool) -> Result<Option<(usize, core::net::SocketAddr)>, String> {
+        match crate::net::sock_recv(&u, if wait { crate::net::Wait::Forever } else { crate::net::Wait::No })? {
+            Some(d) => {
+                let n = d.data.len().min(buf.len());
+                buf[..n].copy_from_slice(&d.data[..n]);
+                Ok(Some((n, d.from)))
+            }
+            None => Ok(None),
         }
     }
 
@@ -265,7 +332,7 @@ impl Object {
                         b.extend(&data[done..done + n]);
                         done += n;
                     }
-                    pipe.changed.wake_all();
+                    pipe.wake();
                     if done == data.len() || !wait || scheduler::current_killed() {
                         return Ok(if done == 0 && !wait { None } else { Some(done) });
                     }
@@ -275,6 +342,79 @@ impl Object {
                 }
             }
             Object::PipeRead(_) => Err(String::from("that's a pipe's read end")),
+            Object::Socket(sock) => {
+                let target = match &*sock.lock() {
+                    Socket::Conn(c) => Ok(c.clone()),
+                    Socket::Udp { peer: Some((host, port)), .. } => Err((host.clone(), *port)),
+                    _ => return Err(String::from("socket not connected")),
+                };
+                match target {
+                    Ok(conn) if wait => crate::net::conn_send(&conn, data).map(Some),
+                    Ok(conn) => crate::net::conn_send_nowait(&conn, data).map(|n| if n == 0 && !data.is_empty() { None } else { Some(n) }),
+                    Err((host, port)) => self.send_datagram(&host, port, data).map(|()| Some(data.len())),
+                }
+            }
+        }
+    }
+
+    /// Sends `data` as one datagram from this UDP socket (opening it on
+    /// its bound port first, if it isn't yet) to `host:port`.
+    pub fn send_datagram(&self, host: &str, port: u16, data: &[u8]) -> Result<(), String> {
+        let Object::Socket(sock) = self else { return Err(String::from("not a socket")) };
+        let (opened, port) = match &*sock.lock() {
+            Socket::Udp { sock, port, .. } => (sock.clone(), *port),
+            _ => return Err(String::from("not a UDP socket")),
+        };
+        let u = match opened {
+            Some(u) => u,
+            None => {
+                let u = crate::net::sock_open(port, None)?;
+                if let Socket::Udp { sock: slot, .. } = &mut *sock.lock() {
+                    *slot = Some(u.clone());
+                }
+                u
+            }
+        };
+        crate::net::sock_send(&u, host, port, data)
+    }
+
+    /// For poll: which of POLLIN, POLLOUT, POLLERR and POLLHUP hold now.
+    pub fn ready(&self) -> u16 {
+        match self {
+            Object::Null | Object::File(_) => POLLIN | POLLOUT,
+            Object::Console => {
+                // Only the foreground program gets lines; for anyone else
+                // the console is at its end, which reads at once.
+                POLLOUT | POLLIN
+            }
+            Object::PipeRead(pipe) => {
+                let mut r = 0;
+                if !pipe.buf.lock().is_empty() {
+                    r |= POLLIN;
+                }
+                if pipe.writers.load(Ordering::Acquire) == 0 {
+                    r |= POLLIN | POLLHUP;
+                }
+                r
+            }
+            Object::PipeWrite(pipe) => {
+                if pipe.readers.load(Ordering::Acquire) == 0 {
+                    POLLERR | POLLOUT
+                } else if pipe.buf.lock().len() < PIPE_CAPACITY {
+                    POLLOUT
+                } else {
+                    0
+                }
+            }
+            Object::Socket(sock) => match &*sock.lock() {
+                Socket::Tcp { .. } => POLLOUT | POLLHUP,
+                Socket::Listener(l) => if crate::net::listen_ready(l) { POLLIN } else { 0 },
+                Socket::Conn(c) => {
+                    let (r, w, over) = crate::net::conn_ready(c);
+                    (if r { POLLIN } else { 0 }) | (if w { POLLOUT } else { 0 }) | (if over { POLLHUP } else { 0 })
+                }
+                Socket::Udp { sock, .. } => POLLOUT | if sock.as_ref().is_some_and(|u| crate::net::sock_ready(u)) { POLLIN } else { 0 },
+            },
         }
     }
 
@@ -294,6 +434,18 @@ impl Object {
         Ok(pos as u64)
     }
 
+    /// Makes an open file `len` bytes long, cutting it or adding zeros.
+    pub fn truncate(&self, len: usize) -> Result<(), String> {
+        let Object::File(file) = self else { return Err(String::from("only files can be truncated")) };
+        let mut f = file.lock();
+        if !f.writable {
+            return Err(String::from("not open for writing"));
+        }
+        f.data.resize(len, 0);
+        f.dirty = true;
+        Ok(())
+    }
+
     /// (kind, size, owner) for fstat: one of syscall's `STAT_*` kinds, a
     /// file's size (as it is now, in memory), and who opened it.
     pub fn stat(&self) -> (u32, u64, Uid) {
@@ -306,6 +458,7 @@ impl Object {
                 (STAT_FILE, f.data.len() as u64, f.uid)
             }
             Object::PipeRead(_) | Object::PipeWrite(_) => (STAT_PIPE, 0, scheduler::current_uid()),
+            Object::Socket(_) => (crate::syscall::STAT_SOCKET, 0, scheduler::current_uid()),
         }
     }
 
@@ -339,12 +492,18 @@ impl Drop for Object {
             },
             Object::PipeRead(pipe) => {
                 pipe.readers.fetch_sub(1, Ordering::AcqRel);
-                pipe.changed.wake_all();
+                pipe.wake();
             }
             Object::PipeWrite(pipe) => {
                 pipe.writers.fetch_sub(1, Ordering::AcqRel);
-                pipe.changed.wake_all();
+                pipe.wake();
             }
+            Object::Socket(sock) => match &*sock.lock() {
+                Socket::Conn(c) => crate::net::conn_close(c),
+                Socket::Listener(l) => crate::net::listen_close(l),
+                Socket::Udp { sock: Some(u), .. } => crate::net::sock_close(u),
+                _ => {}
+            },
             Object::Console | Object::Null => {}
         }
     }

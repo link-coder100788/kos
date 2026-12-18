@@ -22,9 +22,27 @@ int errno;
 
 // Sets errno from why the kernel said the last call failed (FsError's
 // and fd.rs's words), and returns -1.
-static int failed(void) {
+int __kos_failed(void) {
     const char* why = last_error();
     if (strstr(why, "no such file")) errno = ENOENT;
+    else if (strstr(why, "timed out")) errno = ETIMEDOUT;
+    else if (strstr(why, "couldn't connect")) errno = ECONNREFUSED;
+    else if (strstr(why, "couldn't find host") || strstr(why, "can't look up") || strstr(why, "has no address")) errno = EHOSTUNREACH;
+    else if (strstr(why, "no network")) errno = ENETDOWN;
+    else if (strstr(why, "is in use") || strstr(why, "DHCP's")) errno = EADDRINUSE;
+    else if (strstr(why, "not a socket")) errno = ENOTSOCK;
+    else if (strstr(why, "not connected")) errno = ENOTCONN;
+    else if (strstr(why, "already connected")) errno = EISCONN;
+    else if (strstr(why, "isn't listening") || strstr(why, "can't listen on that") || strstr(why, "already bound") || strstr(why, "is listening")) errno = EINVAL;
+    else if (strstr(why, "closed the connection") || strstr(why, "socket closed") || strstr(why, "listener closed")) errno = ECONNRESET;
+    else if (strstr(why, "datagram too big")) errno = EMSGSIZE;
+    else if (strstr(why, "bad socket kind")) errno = EPROTONOSUPPORT;
+    else if (strstr(why, "no such program") || strstr(why, "no such task")) errno = ESRCH;
+    else if (strstr(why, "another user")) errno = EPERM;
+    else if (strstr(why, "out of address space") || strstr(why, "out of memory") || strstr(why, "not all mapped")) errno = ENOMEM;
+    else if (strstr(why, "bad signal") || strstr(why, "bad how") || strstr(why, "address out of range") || strstr(why, "bad address")
+             || strstr(why, "length is 0") || strstr(why, "bad port") || strstr(why, "bad poll array")) errno = EINVAL;
+    else if (strstr(why, "only files can be truncated")) errno = EINVAL;
     else if (strstr(why, "already exists")) errno = EEXIST;
     else if (strstr(why, "too many open files")) errno = EMFILE;
     else if (strstr(why, "bad file descriptor") || strstr(why, "not open for")) errno = EBADF;
@@ -41,18 +59,42 @@ static int failed(void) {
     return -1;
 }
 
+#define failed __kos_failed
+
+// O_NONBLOCK, by descriptor (the kernel's reads and writes take "don't
+// wait" each time). Closing a descriptor forgets it; dup2 copies it.
+static unsigned char nonblocking[256];
+
+int __kos_nonblocking(int fd) {
+    return fd >= 0 && fd < 256 && nonblocking[fd];
+}
+
+void __kos_set_nonblocking(int fd, int on) {
+    if (fd >= 0 && fd < 256) nonblocking[fd] = on != 0;
+}
+
 int open(const char* path, int flags, ...) {
-    long fd = fd_open(path, flags);
-    return fd < 0 ? failed() : (int)fd;
+    long fd = fd_open(path, flags & ~(O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
+    if (fd < 0) return failed();
+    __kos_set_nonblocking((int)fd, flags & O_NONBLOCK);
+    return (int)fd;
 }
 
 ssize_t read(int fd, void* buf, size_t n) {
-    long got = fd_read(fd, buf, n);
+    long got = __kos_nonblocking(fd) ? fd_read_now(fd, buf, n) : fd_read(fd, buf, n);
+    if (got == -2) {
+        errno = EAGAIN;
+        return -1;
+    }
     return got < 0 ? failed() : (ssize_t)got;
 }
 
 ssize_t write(int fd, const void* buf, size_t n) {
-    long done = fd_write(fd, buf, n);
+    long done = __kos_nonblocking(fd) ? fd_write_now(fd, buf, n) : fd_write(fd, buf, n);
+    if (done == -2) {
+        errno = EAGAIN;
+        return -1;
+    }
     return done < 0 ? failed() : (ssize_t)done;
 }
 
@@ -79,9 +121,16 @@ int fcntl(int fd, int cmd, ...) {
             return -1;
         }
         case F_GETFD: return 0;
-        case F_GETFL: return O_RDWR;
-        case F_SETFD:
-        case F_SETFL: return 0;
+        case F_GETFL: return O_RDWR | (__kos_nonblocking(fd) ? O_NONBLOCK : 0);
+        case F_SETFL: {
+            va_list args;
+            va_start(args, cmd);
+            int flags = va_arg(args, int);
+            va_end(args);
+            __kos_set_nonblocking(fd, flags & O_NONBLOCK);
+            return 0;
+        }
+        case F_SETFD: return 0;
         default: errno = EINVAL; return -1;
     }
 }
@@ -92,6 +141,7 @@ off_t lseek(int fd, off_t offset, int whence) {
 }
 
 int close(int fd) {
+    __kos_set_nonblocking(fd, 0);
     return fd_close(fd) < 0 ? failed() : 0;
 }
 
@@ -102,7 +152,9 @@ int dup(int fd) {
 
 int dup2(int fd, int to) {
     long n = fd_dup2(fd, to);
-    return n < 0 ? failed() : (int)n;
+    if (n < 0) return failed();
+    __kos_set_nonblocking(to, __kos_nonblocking(fd));
+    return (int)n;
 }
 
 int pipe(int fds[2]) {
@@ -418,6 +470,7 @@ static void to_stat(const kos_stat_t* k, struct stat* st) {
         case KOS_CONSOLE:
         case KOS_NULL: st->st_mode = S_IFCHR; break;
         case KOS_PIPE: st->st_mode = S_IFIFO; break;
+        case KOS_SOCKET: st->st_mode = S_IFSOCK; break;
         default: st->st_mode = S_IFREG; break;
     }
     // The owner may do anything; everyone else what the flags say, with

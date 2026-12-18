@@ -21,5 +21,8 @@ typedef long blkcnt_t;
 typedef int pid_t;            // a process (task) id
 typedef unsigned int uid_t;   // a user id: root is 0, others 1000 and up
 typedef unsigned int gid_t;   // a group id (KOS has no groups)
+typedef unsigned int id_t;    // a pid, uid or gid
+typedef unsigned int useconds_t;
+typedef long suseconds_t;
 
 #endif //C_SYS_TYPES_H

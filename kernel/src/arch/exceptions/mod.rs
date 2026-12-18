@@ -57,11 +57,12 @@ pub extern "C" fn rust_sync_handler(frame: &mut TrapFrame) -> *mut TrapFrame {
         irq::disable();
         return scheduler::after_syscall(frame);
     }
-    // A program touching the page below its stack: grow the stack, and
-    // try the instruction again. (DFSC 0b0001xx is a translation fault:
+    // A program touching the page below its stack (grow the stack) or an
+    // untouched page of an mmap region (map it), then trying the
+    // instruction again. (DFSC 0b0001xx is a translation fault:
     // nothing mapped there.)
     let translation_fault = esr & 0x3c == 0x04;
-    if frame.is_user() && ec == 0x24 && translation_fault && crate::process::grow_stack(far as usize) {
+    if frame.is_user() && ec == 0x24 && translation_fault && (crate::process::grow_stack(far as usize) || crate::process::mmap_fault(far as usize)) {
         return frame;
     }
     if scheduler::is_user_fault(frame) {
