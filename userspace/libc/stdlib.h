@@ -87,9 +87,13 @@ long atol(const char* s);
 double atof(const char* s);
 
 // ---- the environment ---------------------------------------------------------------
-// Environment variables. KOS doesn't pass any to a program, so it starts
-// with none; these are the ones it set itself. Names can't be empty or
-// contain '='.
+// Environment variables. A program starts with its starter's: the
+// program that spawned it (or what it gave posix_spawn/execve), or for one
+// the shell or desktop starts, PATH=/bin, HOME, USER and LOGNAME. Names
+// can't be empty or contain '='.
+
+// "name=value" strings, ending in NULL (unistd.h declares it too).
+extern char** environ;
 
 // name's value (owned by the library: don't free or change it), or NULL.
 char* getenv(const char* name);
@@ -98,6 +102,9 @@ char* getenv(const char* name);
 int setenv(const char* name, const char* value, int overwrite);
 // Removes name, if it's set. 0, or -1 with errno EINVAL (bad name).
 int unsetenv(const char* name);
+// Puts string ("name=value") itself in the environment: changing it later
+// changes the variable. 0, or -1 with errno EINVAL (no '=') or ENOMEM.
+int putenv(char* string);
 
 // KOS paths have no links to resolve, so this copies `path` as it is (not
 // made absolute) into `resolved` (PATH_MAX bytes), or into fresh memory if

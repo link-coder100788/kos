@@ -56,6 +56,9 @@ struct Job {
     /// Its stdin, stdout and stderr, if not the console's.
     stdio: Option<[Fd; 3]>,
     starter: Starter,
+    /// Its argv and environment blocks, if given (see `spawn_v`).
+    argv: Option<Vec<u8>>,
+    env: Option<Vec<u8>>,
 }
 
 static JOBS: IrqMutex<VecDeque<Job>> = IrqMutex::new(VecDeque::new());
@@ -66,7 +69,7 @@ fn queue(path: String, args: String, console: Console) {
     let mut starter = Starter::caller();
     // Root's background programs are servers that outlive a session.
     starter.daemon = console == Console::Detached && starter.uid == crate::users::ROOT;
-    JOBS.lock().push_back(Job { path, args, console, stdio: None, starter });
+    JOBS.lock().push_back(Job { path, args, console, stdio: None, starter, argv: None, env: None });
     // The loader task waits on the same queue as programs exiting.
     process::EXITED.wake_all();
 }
@@ -142,7 +145,14 @@ fn start(job: &Job) -> Result<TaskId, String> {
     log::debug!("{}: {} byte image", job.path, image.len());
     let name = job.path.rsplit('/').next().unwrap_or(&job.path);
     let name = name.trim_end_matches(".b64").trim_end_matches(".elf").trim_end_matches(".kbin");
-    start_image(name, &job.args, &image, job.path.ends_with(".kbin"), job.console, job.stdio.clone(), &job.starter)
+    let mut new = new_process(name, &job.args, job.console, job.stdio.clone(), &job.starter)?;
+    if let Some(argv) = &job.argv {
+        new.set_argv(argv);
+    }
+    if let Some(env) = &job.env {
+        new.set_env(env);
+    }
+    load_and_start(new, name, &image, job.path.ends_with(".kbin"), job.console)
 }
 
 /// Loads and starts program `path` straight away (for a program's
@@ -150,7 +160,14 @@ fn start(job: &Job) -> Result<TaskId, String> {
 /// stderr; without it, it gets what `console` says. It runs as the
 /// caller, in its folder, and is a daemon if the caller is.
 pub fn spawn(path: &str, args: &str, console: Console, stdio: Option<[Fd; 3]>) -> Result<TaskId, String> {
-    start(&Job { path: String::from(path), args: String::from(args), console, stdio, starter: Starter::caller() })
+    start(&Job { path: String::from(path), args: String::from(args), console, stdio, starter: Starter::caller(), argv: None, env: None })
+}
+
+/// `spawn`, given argv (NUL-ended strings, argv[0] first: the program
+/// sees that as its name) and an environment block (None: the caller's).
+pub fn spawn_v(path: &str, argv: &[u8], env: Option<&[u8]>, console: Console, stdio: Option<[Fd; 3]>) -> Result<TaskId, String> {
+    let argv = if argv.is_empty() { None } else { Some(Vec::from(argv)) };
+    start(&Job { path: String::from(path), args: String::new(), console, stdio, starter: Starter::caller(), argv, env: env.map(Vec::from) })
 }
 
 /// Somewhere to load a program: the ELF and K loaders write through this.
@@ -165,8 +182,14 @@ pub trait ProgramMemory {
 /// Starts a program from an ELF (or, if `kbin`, a K program) in memory,
 /// as `starter` says.
 pub fn start_image(name: &str, args: &str, image: &[u8], kbin: bool, console: Console, stdio: Option<[Fd; 3]>, starter: &Starter) -> Result<TaskId, String> {
-    use alloc::format;
+    let new = new_process(name, args, console, stdio, starter)?;
+    load_and_start(new, name, image, kbin, console)
+}
+
+/// A process for program `name`, not loaded yet.
+fn new_process(name: &str, args: &str, console: Console, stdio: Option<[Fd; 3]>, starter: &Starter) -> Result<NewProcess, String> {
     let mut new = NewProcess::new(name, console, starter.uid).ok_or("out of memory")?;
+    new.inherit_from_caller();
     if starter.daemon {
         new.set_daemon();
     }
@@ -175,6 +198,12 @@ pub fn start_image(name: &str, args: &str, image: &[u8], kbin: bool, console: Co
     if let Some(stdio) = stdio {
         new.set_stdio(stdio);
     }
+    Ok(new)
+}
+
+/// Loads `image` into `new` and starts it.
+fn load_and_start(mut new: NewProcess, name: &str, image: &[u8], kbin: bool, console: Console) -> Result<TaskId, String> {
+    use alloc::format;
     let loaded = if kbin {
         crate::k::load::load_kbin(image, USER_BASE..HEAP_LIMIT, &mut new).map_err(|e| format!("bad K program: {:?}", e))
     } else {

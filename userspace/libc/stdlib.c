@@ -5,6 +5,7 @@
 #include "errno.h"
 #include "locale.h"
 #include "signal.h"
+#include "syscall.h"
 
 void* malloc(size_t size) {
     return alloc(size);
@@ -195,14 +196,75 @@ int raise(int sig) {
     return 0;
 }
 
-// "name=value" strings, each its own allocation.
-static char** env;
+// The environment: "name=value" strings, then NULL. It starts as the
+// one whoever started this program gave it (the kernel's block, read the
+// first time it's needed); strings this library made are each their own
+// malloc, which `owned` marks so they can be freed.
+char** environ;
+static char** env_ours;   // the array below, while environ still points at it
+static unsigned char* owned;
 static size_t env_len, env_cap;
 
+// Reads the environment block (args sub-command 2) into environ.
+static void env_load(void) {
+    static int loaded;
+    if (loaded) return;
+    loaded = 1;
+    if (environ) return;  // a program set it before we got here
+    long len = (long)KOS_SVC(0xa, 2, 0, 0, 0, 0, 0);
+    char* block = len > 0 ? malloc(len + 1) : NULL;
+    size_t n = 0;
+    if (block) {
+        KOS_SVC(0xa, 2, block, len, 0, 0, 0);
+        block[len] = 0;
+        for (long i = 0; i < len; i++)
+            if (!block[i]) n++;
+    }
+    env_cap = n + 8;
+    environ = env_ours = calloc(env_cap, sizeof *environ);
+    owned = calloc(env_cap, 1);
+    if (!environ || !owned) {
+        environ = NULL;
+        return;
+    }
+    for (char* p = block; p && p < block + len; p += strlen(p) + 1)
+        if (strchr(p, '=')) environ[env_len++] = p;  // the block is never freed
+}
+
+void __kos_env_init(void) {
+    env_load();
+}
+
+// Makes environ an array this library can grow, if it isn't one already
+// (a program may point environ at its own).
+static int env_own(void) {
+    env_load();
+    if (environ && environ == env_ours) return 0;
+    size_t n = 0;
+    while (environ && environ[n]) n++;
+    char** copy = calloc(n + 8, sizeof *copy);
+    unsigned char* mine = calloc(n + 8, 1);
+    if (!copy || !mine) {
+        free(copy);
+        free(mine);
+        errno = ENOMEM;
+        return -1;
+    }
+    for (size_t i = 0; i < n; i++) copy[i] = environ[i];
+    free(env_ours);
+    free(owned);
+    environ = env_ours = copy;
+    owned = mine;
+    env_len = n;
+    env_cap = n + 8;
+    return 0;
+}
+
 static size_t env_find(const char* name, size_t n) {
-    for (size_t i = 0; i < env_len; i++)
-        if (!strncmp(env[i], name, n) && env[i][n] == '=') return i;
-    return env_len;
+    size_t i = 0;
+    for (; environ && environ[i]; i++)
+        if (!strncmp(environ[i], name, n) && environ[i][n] == '=') return i;
+    return (size_t)-1;
 }
 
 static int env_name_ok(const char* name) {
@@ -210,9 +272,10 @@ static int env_name_ok(const char* name) {
 }
 
 char* getenv(const char* name) {
+    env_load();
     if (!env_name_ok(name)) return NULL;
     size_t n = strlen(name), i = env_find(name, n);
-    return i < env_len ? env[i] + n + 1 : NULL;
+    return i != (size_t)-1 ? environ[i] + n + 1 : NULL;
 }
 
 int setenv(const char* name, const char* value, int overwrite) {
@@ -220,30 +283,41 @@ int setenv(const char* name, const char* value, int overwrite) {
         errno = EINVAL;
         return -1;
     }
+    if (env_own() < 0) return -1;
     size_t n = strlen(name), i = env_find(name, n);
-    if (i < env_len && !overwrite) return 0;
+    if (i != (size_t)-1 && !overwrite) return 0;
     size_t vn = strlen(value);
     char* s = malloc(n + vn + 2);
     if (!s) goto nomem;
     memcpy(s, name, n);
     s[n] = '=';
     memcpy(s + n + 1, value, vn + 1);
-    if (i < env_len) {
-        free(env[i]);
-        env[i] = s;
+    if (i != (size_t)-1) {
+        if (owned[i]) free(environ[i]);
+        environ[i] = s;
+        owned[i] = 1;
         return 0;
     }
-    if (env_len == env_cap) {
-        size_t cap = env_cap ? env_cap * 2 : 8;
-        char** bigger = realloc(env, cap * sizeof *env);
+    if (env_len + 1 >= env_cap) {
+        size_t cap = env_cap * 2;
+        char** bigger = realloc(environ, cap * sizeof *environ);
         if (!bigger) {
             free(s);
             goto nomem;
         }
-        env = bigger;
+        environ = env_ours = bigger;
+        unsigned char* more = realloc(owned, cap);
+        if (!more) {
+            free(s);
+            goto nomem;
+        }
+        memset(more + env_cap, 0, cap - env_cap);
+        owned = more;
         env_cap = cap;
     }
-    env[env_len++] = s;
+    owned[env_len] = 1;
+    environ[env_len++] = s;
+    environ[env_len] = NULL;
     return 0;
 nomem:
     errno = ENOMEM;
@@ -255,11 +329,40 @@ int unsetenv(const char* name) {
         errno = EINVAL;
         return -1;
     }
+    if (env_own() < 0) return -1;
     size_t i = env_find(name, strlen(name));
-    if (i < env_len) {
-        free(env[i]);
-        env[i] = env[--env_len];
+    if (i != (size_t)-1) {
+        if (owned[i]) free(environ[i]);
+        environ[i] = environ[--env_len];
+        owned[i] = owned[env_len];
+        environ[env_len] = NULL;
     }
+    return 0;
+}
+
+int putenv(char* string) {
+    char* eq = string ? strchr(string, '=') : NULL;
+    if (!eq || eq == string) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (env_own() < 0) return -1;
+    size_t i = env_find(string, (size_t)(eq - string));
+    if (i != (size_t)-1) {
+        if (owned[i]) free(environ[i]);
+        environ[i] = string;
+        owned[i] = 0;
+        return 0;
+    }
+    // setenv grows the array; then the copy it made is swapped for string.
+    *eq = 0;
+    int r = setenv(string, eq + 1, 1);
+    *eq = '=';
+    if (r < 0) return -1;
+    i = env_find(string, (size_t)(eq - string));
+    free(environ[i]);
+    environ[i] = string;
+    owned[i] = 0;
     return 0;
 }
 

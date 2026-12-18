@@ -23,7 +23,7 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 | Header | What's in it |
 |---|---|
 | `stdio.h` | `printf` and family (`snprintf`, `asprintf`, `dprintf`...), and `FILE` streams: `fopen`, `fread`, `fgets`, `fprintf`, `fseek`... |
-| `stdlib.h` | `malloc`/`calloc`/`realloc`/`free`, `strtol`/`strtod`/`atoi`, `qsort`/`bsearch`, `rand`, `getenv`/`setenv`, `exit`/`atexit`/`abort` |
+| `stdlib.h` | `malloc`/`calloc`/`realloc`/`free`, `strtol`/`strtod`/`atoi`, `qsort`/`bsearch`, `rand`, `getenv`/`setenv`/`putenv`, `exit`/`atexit`/`abort` |
 | `string.h`, `strings.h` | String and memory functions: `memcpy`, `strlen`, `strcmp`, `strstr`, `strtok_r`, `strdup`, `strerror`... |
 | `ctype.h` | `isdigit`, `isalpha`, `toupper`..., for ASCII |
 | `math.h` | `sin cos tan asin acos atan atan2 exp exp2 log log2 log10 pow sqrt hypot floor ceil round trunc fmod`..., written from scratch (`math.c` explains each) |
@@ -36,7 +36,9 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 
 | Header | What's in it |
 |---|---|
-| `unistd.h` | `read`, `write`, `lseek`, `close`, `dup`, `dup2`, `pipe`, `isatty`, `unlink`, `rmdir`, `access`, `getcwd`, `chdir`, `getpid` |
+| `unistd.h` | `read`, `write`, `lseek`, `close`, `dup`, `dup2`, `pipe`, `isatty`, `unlink`, `rmdir`, `access`, `getcwd`, `chdir`, `getpid`, `getppid`, `environ`, `execve`/`execv`/`execvp`/`execl`..., `_exit` |
+| `spawn.h` | `posix_spawn`, `posix_spawnp`, file actions (`adddup2`, `addopen`, `addclose`) |
+| `sys/wait.h` | `waitpid`, `wait`, `WIFEXITED`/`WEXITSTATUS`... |
 | `fcntl.h` | `open`, `creat`, `fcntl` |
 | `sys/stat.h` | `stat`, `lstat`, `fstat`, `mkdir`, `chmod`, `umask` |
 | `dirent.h` | `opendir`, `readdir`, `rewinddir`, `closedir` |
@@ -71,14 +73,14 @@ The headers say each of these where it applies. They're collected here so portin
 - **Files are copies in memory.** Opening a file reads all of it; reads, writes and seeks work on the copy, and it's written back when its last descriptor is closed or the program ends. So a write error such as a full disk shows up at `close()` / `fclose()`.
 - **Streams aren't buffered.** Every `fwrite`, `fputc` and `fprintf` goes straight to the descriptor, so there's nothing to flush, and `printf` and `fprintf(stdout, ...)` mix freely. `setvbuf` and `fflush` are no-ops.
 - **Permissions are simpler.** A file has an owner, who may always read and write it, plus two flags saying whether others may read and write it. There are no groups, execute bits, links or file times. `st_mode` is built from those flags, and the `st_*time` fields are 0.
-- **No environment comes in.** A program starts with no environment variables. `setenv` and `getenv` work within the program.
+- **The environment** comes from whoever started the program: its parent's `environ` (or what it gave `posix_spawn`/`execve`), or `PATH=/bin`, `HOME`, `USER` and `LOGNAME` from the shell and desktop. A program with its own `_start` (no crt1) reads it the first time it calls `getenv`.
 - **One thread.** There are no pthreads yet (V's runtime gets single-thread stand-ins from `userspace/v/`). There's no thread-local storage, so `TPIDR_EL0` is 0.
-- **Processes start with `spawn`, not `fork`/`exec`.** `system()` fails with `ENOSYS`, since no shell can run a command line without a window yet. Use `spawn` or `run_program` in `sys.h`.
+- **Processes start with `posix_spawn`, not `fork`.** A new program gets only descriptors 0-2 (file actions onto those work). `execve` and friends start the program, wait, and exit with its status, so its pid differs from the caller's. Program paths may leave out `.elf`, `.elf.b64` or `.kbin`. `waitpid` statuses always say the program exited (Ctrl+C gives 130, killed 137, crashed 139). `system()` and `popen()` still fail with `ENOSYS`, since there's no `sh -c` yet.
 - **Signals are only raised by the program itself.** Ctrl+C and `kill` end a program outright.
 - **The console only gives input to programs started with `run`.** For any other program, reading stdin from the console gets end-of-file at once. Ctrl+D on an empty line is end-of-file.
 - **Numbers:** `strtol` and friends don't detect overflow (no `ERANGE`). `strtod` has no hex floats. `printf` has no `%n` or `L`. The maths functions don't set `errno`.
 - **Only `"C"`:** there are no other locales, and wide characters aren't supported (`wchar.h` doesn't exist).
-- **Not here yet:** `mmap`, `poll`/`select`, `termios`, BSD sockets (use `net.h`), `fork`, `execve`, `waitpid` and `wchar.h`.
+- **Not here yet:** `mmap`, `poll`/`select`, `termios`, pthreads, BSD sockets (use `net.h`), `fork`, `sigaction`/`kill()` and `wchar.h`.
 
 ## The sources
 
@@ -91,6 +93,7 @@ The headers say each of these where it applies. They're collected here so portin
 | `stdlib.c` | `malloc` and friends, number parsing, `qsort`, `rand`, the environment, `locale.h` and `signal.h` |
 | `string.c` | `string.h` |
 | `math.c`, `fp.s` | `math.h`. `fp.s` has `sqrt` and rounding as single instructions |
+| `process.c` | `spawn.h`, the exec family, `getppid`, `sys/wait.h` |
 | `time.c` | `time.h` and `gettimeofday` |
 | `setjmp.s` | `setjmp`, `longjmp` |
 | `net.c`, `crypto.c` | `net.h`, `crypto.h` (Curve25519 and base64 are done here; the rest by the kernel) |

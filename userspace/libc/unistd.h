@@ -81,5 +81,30 @@ int chdir(const char* path);
 // This program's process id: its task id, as ps shows it (sys.h's
 // proc_self).
 pid_t getpid(void);
+// The id of the program that started this one, or 0 if the shell or the
+// desktop did.
+pid_t getppid(void);
+// Ends the program now, without atexit handlers or flushing stdio.
+__attribute__((noreturn)) void _exit(int status);
+
+// The environment: "NAME=value" strings, ending in NULL (stdlib.h).
+extern char** environ;
+
+// Runs another program in this one's place. KOS has no fork and can't
+// replace a program, so it does the nearest thing: starts it (posix_spawn,
+// spawn.h) with these descriptors 0-2, waits, and exits with its status;
+// what changes is that it has a pid of its own. Returns only if it couldn't
+// start it: -1 with errno ENOENT, EACCES, ENOEXEC... path may leave out the
+// .elf, .elf.b64 or .kbin extension; argv[0] is the name it sees, and envp
+// its environment (the rest use environ). The p ones look for a name
+// without '/' in PATH's folders; the l ones take argv as arguments ending in
+// NULL (execle's envp comes after the NULL).
+int execve(const char* path, char* const argv[], char* const envp[]);
+int execv(const char* path, char* const argv[]);
+int execvp(const char* file, char* const argv[]);
+int execvpe(const char* file, char* const argv[], char* const envp[]);
+int execl(const char* path, const char* arg0, ...);
+int execlp(const char* file, const char* arg0, ...);
+int execle(const char* path, const char* arg0, ...);
 
 #endif //C_UNISTD_H

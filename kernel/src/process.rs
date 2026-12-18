@@ -340,6 +340,12 @@ struct Process {
     pid: Pid,
     name: String,
     args: String,
+    /// argv[0], argv[1], ..., each ending in a NUL (`args` syscall 1).
+    argv: Vec<u8>,
+    /// Its environment: "NAME=value" strings, each ending in a NUL.
+    env: Vec<u8>,
+    /// The program that started it, or 0 if the shell or desktop did.
+    parent: TaskId,
     /// Its current folder: where its relative paths start.
     cwd: String,
     task: TaskId,
@@ -380,6 +386,9 @@ struct Table {
     processes: Vec<Process>,
     /// Reaped programs' exit statuses, the newest last.
     statuses: alloc::collections::VecDeque<(TaskId, i32)>,
+    /// Programs `reap` has taken out of `processes` but not yet given a
+    /// status in `statuses`: still around, as far as waiting goes.
+    reaping: Vec<TaskId>,
     /// Which ASIDs are taken (bit n = ASID n; 0 is the kernel's).
     asids: [u64; 4],
     next_pid: Pid,
@@ -398,7 +407,7 @@ impl Table {
     }
 }
 
-static TABLE: IrqMutex<Table> = IrqMutex::new(Table { processes: Vec::new(), statuses: alloc::collections::VecDeque::new(), asids: [1, 0, 0, 0], next_pid: 1 });
+static TABLE: IrqMutex<Table> = IrqMutex::new(Table { processes: Vec::new(), statuses: alloc::collections::VecDeque::new(), reaping: Vec::new(), asids: [1, 0, 0, 0], next_pid: 1 });
 /// Woken when a program exits, and when it's been reaped.
 pub static EXITED: WaitQueue = WaitQueue::new();
 /// Some program has exited and not been reaped yet.
@@ -412,6 +421,10 @@ pub struct NewProcess {
     name: String,
     /// What followed the program's name on the command line.
     args: String,
+    /// See `Process::argv`, `env` and `parent`.
+    argv: Vec<u8>,
+    env: Vec<u8>,
+    parent: TaskId,
     /// Its current folder to start with.
     cwd: String,
     console: Console,
@@ -436,7 +449,46 @@ impl NewProcess {
         }
         // A program in the background has nowhere to print or read from.
         let stdio = if console == Console::Detached { [fd::null(), fd::null(), fd::null()] } else { [fd::console(), fd::console(), fd::console()] };
-        Some(Self { name: String::from(name), args: String::new(), cwd: String::from("/"), console, uid, daemon: false, memory, stdio })
+        let mut argv = Vec::from(name.as_bytes());
+        argv.push(0);
+        Some(Self { name: String::from(name), args: String::new(), argv, env: Vec::new(), parent: 0, cwd: String::from("/"), console, uid, daemon: false, memory, stdio })
+    }
+
+    /// Makes the calling task its parent if that's a program, and gives it
+    /// the caller's environment (or, from the shell or desktop, the
+    /// default one: PATH, HOME, USER and LOGNAME).
+    pub fn inherit_from_caller(&mut self) {
+        if !scheduler::can_yield() {
+            return;
+        }
+        let me = scheduler::current_id();
+        match env() {
+            Some(env) => {
+                self.parent = me;
+                self.env = env;
+            }
+            None => self.env = default_env(self.uid),
+        }
+    }
+
+    /// Gives it argv (NUL-ended strings, argv[0] first) and the `args`
+    /// text that goes with it: argv[1..], space-separated.
+    pub fn set_argv(&mut self, argv: &[u8]) {
+        self.argv = Vec::from(argv);
+        if self.argv.last().is_some_and(|&b| b != 0) {
+            self.argv.push(0);
+        }
+        let words: Vec<&str> = self.argv.split(|&b| b == 0).skip(1).filter_map(|w| core::str::from_utf8(w).ok()).collect();
+        self.args = words.join(" ").trim_end().into();
+    }
+
+    /// Gives it an environment ("NAME=value" strings, each NUL-ended)
+    /// instead of its starter's.
+    pub fn set_env(&mut self, env: &[u8]) {
+        self.env = Vec::from(env);
+        if self.env.last().is_some_and(|&b| b != 0) {
+            self.env.push(0);
+        }
     }
 
     /// Gives the program its stdin, stdout and stderr.
@@ -455,9 +507,22 @@ impl NewProcess {
     }
 
     /// Gives the program its command-line arguments (`args` syscall).
+    /// argv becomes its name and the words of `args`.
     pub fn set_args(&mut self, args: &str) {
         self.args = String::from(args);
+        self.argv.truncate(self.argv.iter().position(|&b| b == 0).map_or(0, |i| i + 1));
+        for word in args.split_whitespace() {
+            self.argv.extend_from_slice(word.as_bytes());
+            self.argv.push(0);
+        }
     }
+}
+
+/// The environment a program the shell or desktop starts gets.
+fn default_env(uid: Uid) -> Vec<u8> {
+    let user = crate::users::name_of(uid);
+    let home = if uid == crate::users::ROOT { String::from("/") } else { alloc::format!("/home/{}", user) };
+    alloc::format!("PATH=/bin\0HOME={}\0USER={}\0LOGNAME={}\0", home, user, user).into_bytes()
 }
 
 fn exit_code_bytes() -> [u8; 8] {
@@ -485,7 +550,7 @@ impl crate::loader::ProgramMemory for NewProcess {
 /// its heap starts after that. Fails if 255 programs are already running.
 pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, &'static str> {
     let heap_start = (image_end + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
-    let NewProcess { name, args, cwd, console, uid, daemon, memory, stdio } = new;
+    let NewProcess { name, args, argv, env, parent, cwd, console, uid, daemon, memory, stdio } = new;
     let fds = stdio.into_iter().map(Some).collect();
     let mut memory = Some(memory);
     // It's added to the table before the lock is released, so even if it
@@ -502,6 +567,9 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize) -> Result<TaskId, 
             pid,
             name,
             args,
+            argv,
+            env,
+            parent,
             cwd,
             task,
             uid,
@@ -557,7 +625,9 @@ pub fn reap() {
         let mut process = {
             let mut table = TABLE.lock();
             let Some(i) = table.processes.iter().position(|p| p.exited) else { return };
-            table.processes.swap_remove(i)
+            let process = table.processes.swap_remove(i);
+            table.reaping.push(process.task);
+            process
         };
         // Closing its files writes them back, which waits for the disk.
         process.fds.clear();
@@ -584,6 +654,7 @@ pub fn reap() {
                 table.statuses.pop_front();
             }
             table.statuses.push_back((task, status));
+            table.reaping.retain(|&t| t != task);
         }
         EXITED.wake_all();
     }
@@ -695,6 +766,21 @@ pub fn args() -> Option<String> {
 }
 
 /// The calling program's current folder, or None if it isn't a program.
+/// The calling program's argv block (see `Process::argv`).
+pub fn argv() -> Option<Vec<u8>> {
+    with_current(|p| p.argv.clone())
+}
+
+/// The calling program's environment block (see `Process::env`).
+pub fn env() -> Option<Vec<u8>> {
+    with_current(|p| p.env.clone())
+}
+
+/// The program that started the calling one, or 0.
+pub fn parent() -> Option<TaskId> {
+    with_current(|p| p.parent)
+}
+
 pub fn cwd() -> Option<String> {
     with_current(|p| p.cwd.clone())
 }
@@ -721,7 +807,7 @@ pub fn is_running(id: TaskId) -> bool {
 /// ended too long ago to remember).
 pub fn exit_status(id: TaskId) -> Option<Option<i32>> {
     let table = TABLE.lock();
-    if table.processes.iter().any(|p| p.task == id) {
+    if table.processes.iter().any(|p| p.task == id) || table.reaping.contains(&id) {
         return None;
     }
     Some(table.statuses.iter().rev().find(|(t, _)| *t == id).map(|&(_, s)| s))

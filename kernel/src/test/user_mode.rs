@@ -684,6 +684,117 @@ int main(void) {
     remove_file(PROGRAM);
 }
 
+/// Phase 2's process calls, in a tcc-built program: argv[0], the
+/// environment it starts with and passes on, posix_spawn(p) with a pipe
+/// for stdout, waitpid and its macros, getppid, the exec family, and
+/// their errno values.
+fn test_posix_process_calls() {
+    const SOURCE: &str = "/posix-proc.c";
+    const PROGRAM: &str = "/posix-proc.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <sys.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; } } while (0)
+
+// Runs argv with stdout into a pipe; returns what it printed (in out) and
+// its status.
+static int run(int path_search, char* const argv[], char* const envp[], char* out, int max) {
+    int fds[2];
+    pipe(fds);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    pid_t pid = -1;
+    int err = path_search ? posix_spawnp(&pid, argv[0], &fa, NULL, argv, envp)
+                          : posix_spawn(&pid, "/posix-proc", &fa, NULL, argv, envp);
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    if (err) { printf("spawn: %d\n", err); close(fds[0]); return -1; }
+    int n = 0, got;
+    while (n < max - 1 && (got = read(fds[0], out + n, max - 1 - n)) > 0) n += got;
+    out[n] = 0;
+    close(fds[0]);
+    int status;
+    CHECK(waitpid(pid, &status, 0) == pid);
+    return status;
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "child")) {
+        printf("%s %s %s %d %d\n", argv[0], getenv("FOO"), getenv("PATH") ? getenv("PATH") : "-", getppid() > 0, argc);
+        return 7;
+    }
+    if (argc > 1 && !strcmp(argv[1], "exec")) {
+        execlp("echo", "echo", "from", "exec", (char*)NULL);
+        return 99;
+    }
+    CHECK(!strcmp(argv[0], "posix-proc"));
+    CHECK(getenv("PATH") && !strcmp(getenv("PATH"), "/bin"));
+    CHECK(environ && environ[0]);
+    CHECK(setenv("FOO", "bar baz", 1) == 0);
+
+    char out[256];
+    char* echo[] = { "echo", "hi", "there", NULL };
+    int s = run(1, echo, environ, out, sizeof out);
+    CHECK(WIFEXITED(s) && WEXITSTATUS(s) == 0 && !WIFSIGNALED(s));
+    CHECK(!strcmp(out, "hi there\n"));
+
+    char* child[] = { "kid", "child", "two words", NULL };
+    s = run(0, child, environ, out, sizeof out);
+    CHECK(WIFEXITED(s) && WEXITSTATUS(s) == 7);
+    CHECK(!strcmp(out, "kid bar baz /bin 1 3\n"));
+
+    char* env[] = { "FOO=given", NULL };
+    s = run(0, child, env, out, sizeof out);
+    CHECK(!strcmp(out, "kid given - 1 3\n"));
+
+    char* exec[] = { "posix-proc", "exec", NULL };
+    s = run(0, exec, environ, out, sizeof out);
+    CHECK(WEXITSTATUS(s) == 0 && !strcmp(out, "from exec\n"));
+
+    pid_t pid;
+    char* none[] = { "nope", NULL };
+    CHECK(posix_spawnp(&pid, "no-such-program", NULL, NULL, none, environ) == ENOENT);
+    CHECK(execvp("no-such-program", none) == -1 && errno == ENOENT);
+    CHECK(execv("/posix-proc.c", none) == -1 && errno == ENOEXEC);
+    CHECK(waitpid(-1, &s, 0) == -1 && errno == ECHILD);
+
+    // wait() for any child, and WNOHANG.
+    char* yes[] = { "yes", NULL };
+    pid_t a, b;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 1, "/posix-proc.out", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    CHECK(posix_spawnp(&a, "echo", &fa, NULL, echo, environ) == 0);
+    CHECK(posix_spawnp(&b, "yes", &fa, NULL, yes, environ) == 0);
+    posix_spawn_file_actions_destroy(&fa);
+    CHECK(waitpid(b, &s, WNOHANG) == 0);
+    CHECK(wait(&s) == a && WEXITSTATUS(s) == 0);
+    proc_kill(b);
+    CHECK(wait(&s) == b);
+    CHECK(wait(&s) == -1 && errno == ECHILD);
+    unlink("/posix-proc.out");
+
+    printf("%d failed\n", failures);
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc failed: {}", printed);
+    let (status, printed) = run_program(PROGRAM, "", 20_000);
+    assert_eq!((status, printed.as_str()), (0, "0 failed\n"));
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// A program clang built that starts at main() (/bin/echo) gets its
 /// arguments and exits with what main returns.
 fn test_programs_can_start_at_main() {
@@ -715,7 +826,7 @@ for line in io.lines("/lua-test.txt") do io.write("[", line, "]") end
 print()
 print(os.remove("/lua-test.txt"), io.open("/lua-test.txt") == nil)
 print(math.log(8, 2), math.floor(-2.5), math.max(3, 9, 1), math.huge, -math.huge)
-print(type(os.time()), os.date("!%Y", 0), os.getenv("HOME"))
+print(type(os.time()), os.date("!%Y", 0), os.getenv("PATH"))
 table.sort(t, function(a, b) return a > b end)
 print(table.concat(t, " ", 1, 3), next({}), utf8.char(72, 228))
 "##);
@@ -732,7 +843,7 @@ print(table.concat(t, " ", 1, 3), next({}), utf8.char(72, 228))
          [line one][42]\n\
          true\ttrue\n\
          3.0\t-3\t9\tinf\t-inf\n\
-         number\t1970\tnil\n\
+         number\t1970\t/bin\n\
          100 81 64\tnil\tH\u{e4}\n";
     assert_eq!(printed, expected);
 }
@@ -808,6 +919,7 @@ pub fn run() {
         &test_read_line_from_a_pipe,
         &test_tcc_compiles_and_runs_a_program,
         &test_posix_file_calls,
+        &test_posix_process_calls,
         &test_programs_can_start_at_main,
         &test_lua_runs_a_script,
         &test_swift_program_runs,

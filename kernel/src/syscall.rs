@@ -692,11 +692,20 @@ pub fn syscall_time(frame: &mut SyscallContext) {
 /// returns their full length.
 #[syscall(10)]
 pub fn syscall_args(frame: &mut SyscallContext) {
-    let args = crate::process::args().unwrap_or_default();
+    // Sub-command 0: what followed the name on the command line, as text;
+    // 1: argv, NUL-ended strings with argv[0] first; 2: the environment,
+    // NUL-ended "NAME=value" strings. Each copies up to max bytes into buf
+    // and returns the full length.
+    let block = match frame[16] {
+        0 => crate::process::args().unwrap_or_default().into_bytes(),
+        1 => crate::process::argv().unwrap_or_default(),
+        2 => crate::process::env().unwrap_or_default(),
+        _ => { frame[0] = u64::MAX; return }
+    };
     let Some(buf) = user_bytes_mut(frame, frame[0], frame[1]) else { frame[0] = u64::MAX; return };
-    let n = args.len().min(buf.len());
-    buf[..n].copy_from_slice(&args.as_bytes()[..n]);
-    frame[0] = args.len() as u64;
+    let n = block.len().min(buf.len());
+    buf[..n].copy_from_slice(&block[..n]);
+    frame[0] = block.len() as u64;
 }
 
 // ---- random numbers ------------------------------------------------------------
@@ -1015,16 +1024,50 @@ mod proc {
     pub const USER_ID: u64 = 10;   // (name) -> that account's uid
     pub const USER_LOGIN: u64 = 11; // (name, password, len) -> that account's uid, if the password is right (slowly)
     pub const SET_UID: u64 = 12;    // (uid) -> 0; act as uid from now on (only programs root started)
+    pub const SPAWN_V: u64 = 13;    // (path, struct kos_spawn*) -> task id; SPAWN_IO with argv and the environment given (see SpawnV)
+    pub const PARENT: u64 = 14;     // -> the id of the program that started the caller, or 0
 
-    const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID);
+    const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT);
+
+    /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct SpawnV {
+        /// argv: NUL-ended strings, argv[0] first, argv_len bytes in all.
+        pub argv: u64,
+        pub argv_len: u64,
+        /// The environment, the same way; 0 for the caller's.
+        pub env: u64,
+        pub env_len: u64,
+        /// As SPAWN_IO's.
+        pub fds: [i32; 3],
+    }
 }
 
 #[syscall(13)]
 pub fn syscall_process(frame: &mut SyscallContext) {
     let syscall_num = frame[16];
     frame[0] = match syscall_num {
-        proc::SPAWN | proc::SPAWN_IO => {
-            let args = if frame[1] == 0 { Some("") } else { user_cstr(frame, frame[1]) };
+        proc::SPAWN | proc::SPAWN_IO | proc::SPAWN_V => {
+            let mut given = None;
+            let mut blocks: Option<(alloc::vec::Vec<u8>, Option<alloc::vec::Vec<u8>>)> = None;
+            let args = if syscall_num == proc::SPAWN_V {
+                if !user_ok(frame, frame[1], core::mem::size_of::<proc::SpawnV>(), 8) {
+                    frame[0] = fail("bad spawn arguments");
+                    return;
+                }
+                let v = unsafe { (frame[1] as *const proc::SpawnV).read() };
+                let argv = user_bytes(frame, v.argv, v.argv_len).map(alloc::vec::Vec::from);
+                let env = if v.env == 0 { Some(None) } else { user_bytes(frame, v.env, v.env_len).map(|e| Some(alloc::vec::Vec::from(e))) };
+                let (Some(argv), Some(env)) = (argv, env) else { frame[0] = fail("bad argv or environment"); return };
+                blocks = Some((argv, env));
+                given = Some(v.fds);
+                Some("")
+            } else if frame[1] == 0 {
+                Some("")
+            } else {
+                user_cstr(frame, frame[1])
+            };
             let (Some(path), Some(args)) = (user_cstr(frame, frame[0]), args) else { frame[0] = fail("bad path"); return };
             // Which of the caller's descriptors become the program's 0-2.
             let mut from = [0i32, 1, 2];
@@ -1033,7 +1076,9 @@ pub fn syscall_process(frame: &mut SyscallContext) {
                     frame[0] = fail("bad fds");
                     return;
                 }
-                let given = unsafe { (frame[2] as *const [i32; 3]).read() };
+                given = Some(unsafe { (frame[2] as *const [i32; 3]).read() });
+            }
+            if let Some(given) = given {
                 for i in 0..3 {
                     if given[i] >= 0 {
                         from[i] = given[i];
@@ -1042,7 +1087,7 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             }
             let stdio = if frame.is_user() {
                 let fds = from.map(|n| crate::process::fd_get(n as u64));
-                if syscall_num == proc::SPAWN_IO && fds.iter().any(Option::is_none) {
+                if syscall_num != proc::SPAWN && fds.iter().any(Option::is_none) {
                     frame[0] = fail("bad file descriptor");
                     return;
                 }
@@ -1055,7 +1100,11 @@ pub fn syscall_process(frame: &mut SyscallContext) {
                 Some(Console::Detached) => Console::Detached,
                 _ => Console::Output,
             };
-            match crate::loader::spawn(path, args, console, stdio) {
+            let spawned = match blocks {
+                Some((argv, env)) => crate::loader::spawn_v(path, &argv, env.as_deref(), console, stdio),
+                None => crate::loader::spawn(path, args, console, stdio),
+            };
+            match spawned {
                 Ok(id) => id as u64,
                 Err(e) => fail(&format!("{}: {}", path, e)),
             }
@@ -1078,6 +1127,7 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             Err(e) => fail(e),
         },
         proc::SELF_ID => scheduler::current_id() as u64,
+        proc::PARENT => crate::process::parent().unwrap_or(0) as u64,
         proc::RUNNING => crate::process::is_running(frame[0] as scheduler::TaskId) as u64,
         proc::LAST_ERROR => {
             let why = crate::process::last_error().unwrap_or_default();

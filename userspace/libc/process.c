@@ -1,0 +1,462 @@
+// Starting other programs and waiting for them: posix_spawn (spawn.h),
+// the exec family and getppid (unistd.h), and wait/waitpid (sys/wait.h).
+//
+// KOS has no fork, so a program never turns into another: posix_spawn
+// starts a new one beside it (syscall 13's SPAWN_V, which takes argv and
+// the environment), and execve does that and then exits with its status.
+
+#include "spawn.h"
+#include "sys/wait.h"
+#include "unistd.h"
+#include "fcntl.h"
+#include "sys/stat.h"
+#include "stdlib.h"
+#include "string.h"
+#include "stdio.h"
+#include "errno.h"
+#include "sys.h"
+#include "syscall.h"
+#include <stdarg.h>
+
+// What SPAWN_V's second argument points at (the kernel's SpawnV).
+struct kos_spawn {
+    const char* argv;
+    unsigned long argv_len;
+    const char* env;  // NULL: the caller's
+    unsigned long env_len;
+    int fds[3];
+};
+
+// ---- finding the program ------------------------------------------------------
+
+// The extensions a program's file may have: KOS only runs one that has one.
+static const char* const exts[] = {"", ".elf", ".elf.b64", ".kbin"};
+
+static int has_ext(const char* path) {
+    size_t n = strlen(path);
+    for (int i = 1; i < 4; i++) {
+        size_t e = strlen(exts[i]);
+        if (n >= e && !strcmp(path + n - e, exts[i])) return 1;
+    }
+    return 0;
+}
+
+// Copies into buf (size bytes) the file `path` names, with whichever
+// extension it exists with: "/bin/ls" -> "/bin/ls.elf.b64". 0, or -1 with
+// errno set (ENOENT, EACCES, ENOEXEC for a file that isn't a program,
+// ENAMETOOLONG).
+static int find_file(const char* path, char* buf, size_t size) {
+    int denied = 0, not_program = 0;
+    for (int i = 0; i < 4; i++) {
+        if (strlen(path) + strlen(exts[i]) >= size) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        strcpy(buf, path);
+        strcat(buf, exts[i]);
+        if (access(buf, X_OK) == 0) {
+            struct stat st;
+            if (has_ext(buf) && stat(buf, &st) == 0 && !S_ISDIR(st.st_mode)) return 0;
+            not_program = 1;
+        } else if (errno == EACCES) {
+            denied = 1;
+        }
+        if (i == 0 && has_ext(path)) break;
+    }
+    errno = denied ? EACCES : not_program ? ENOEXEC : ENOENT;
+    return -1;
+}
+
+// find_file, but a name without a '/' is looked for in each of PATH's
+// folders (/bin if PATH isn't set), as execvp and posix_spawnp do.
+static int find_in_path(const char* file, char* buf, size_t size) {
+    if (!*file) {
+        errno = ENOENT;
+        return -1;
+    }
+    if (strchr(file, '/')) return find_file(file, buf, size);
+    const char* path = getenv("PATH");
+    if (!path) path = "/bin";
+    int denied = 0;
+    char dir[512];
+    while (1) {
+        const char* end = strchr(path, ':');
+        size_t n = end ? (size_t)(end - path) : strlen(path);
+        if (n == 0) {
+            strcpy(dir, ".");
+        } else if (n < sizeof dir - 1) {
+            memcpy(dir, path, n);
+            dir[n] = 0;
+        } else {
+            dir[0] = 0;
+        }
+        if (dir[0] && strlen(dir) + 1 + strlen(file) < sizeof dir) {
+            char full[512];
+            strcpy(full, dir);
+            strcat(full, "/");
+            strcat(full, file);
+            if (find_file(full, buf, size) == 0) return 0;
+            if (errno == EACCES) denied = 1;
+        }
+        if (!end) break;
+        path = end + 1;
+    }
+    errno = denied ? EACCES : ENOENT;
+    return -1;
+}
+
+// ---- the children we started ----------------------------------------------------
+
+// For wait() and waitpid(-1): the programs posix_spawn started that
+// haven't been waited for.
+static pid_t* children;
+static size_t n_children, cap_children;
+
+static void child_add(pid_t pid) {
+    if (n_children == cap_children) {
+        size_t cap = cap_children ? cap_children * 2 : 8;
+        pid_t* bigger = realloc(children, cap * sizeof *children);
+        if (!bigger) return;  // it can still be waited for by its id
+        children = bigger;
+        cap_children = cap;
+    }
+    children[n_children++] = pid;
+}
+
+static void child_remove(pid_t pid) {
+    for (size_t i = 0; i < n_children; i++)
+        if (children[i] == pid) {
+            children[i] = children[--n_children];
+            return;
+        }
+}
+
+// ---- posix_spawn -------------------------------------------------------------------
+
+// NUL-ended strings, one after another, in one malloc. NULL if v is NULL
+// (or memory ran out, when *len is -1).
+static char* join(char* const v[], unsigned long* len) {
+    *len = 0;
+    if (!v) return NULL;
+    size_t n = 0;
+    for (size_t i = 0; v[i]; i++) n += strlen(v[i]) + 1;
+    char* block = malloc(n ? n : 1);
+    if (!block) {
+        *len = (unsigned long)-1;
+        return NULL;
+    }
+    char* p = block;
+    for (size_t i = 0; v[i]; i++) {
+        size_t k = strlen(v[i]) + 1;
+        memcpy(p, v[i], k);
+        p += k;
+    }
+    *len = n;
+    return block;
+}
+
+// Why the kernel couldn't start it, as errno.
+static int spawn_errno(void) {
+    const char* why = last_error();
+    if (strstr(why, "permission")) return EACCES;
+    if (strstr(why, "can't read")) return ENOENT;
+    if (strstr(why, "too many")) return EAGAIN;
+    if (strstr(why, "memory")) return ENOMEM;
+    if (strstr(why, "ELF") || strstr(why, "invalid") || strstr(why, "K program") || strstr(why, "base64")) return ENOEXEC;
+    return EINVAL;
+}
+
+// Starts the file `path` (found already) with argv, envp and the given
+// stdin, stdout and stderr (-1: ours). Its id, or -1 with errno set.
+static pid_t start(const char* path, char* const argv[], char* const envp[], const int fds[3]) {
+    struct kos_spawn s = {0};
+    unsigned long alen, elen;
+    char* a = join(argv, &alen);
+    char* e = join(envp, &elen);
+    if (alen == (unsigned long)-1 || elen == (unsigned long)-1) {
+        free(a);
+        free(e);
+        errno = ENOMEM;
+        return -1;
+    }
+    s.argv = a;
+    s.argv_len = alen;
+    // NULL envp means ours as it is now, or if this program never looked
+    // at it, the one it was given (the kernel's).
+    if (!envp && environ) {
+        e = join(environ, &elen);
+        if (elen == (unsigned long)-1) {
+            free(a);
+            errno = ENOMEM;
+            return -1;
+        }
+    }
+    s.env = e ? e : envp ? "" : NULL;
+    s.env_len = elen;
+    for (int i = 0; i < 3; i++) s.fds[i] = fds[i];
+    // What we've printed comes before what it prints.
+    fflush(NULL);
+    long id = (long)KOS_SVC(0xd, 13, path, &s, 0, 0, 0);
+    free(a);
+    free(e);
+    if (id < 0) {
+        errno = spawn_errno();
+        return -1;
+    }
+    return (pid_t)id;
+}
+
+int posix_spawn_file_actions_init(posix_spawn_file_actions_t* fa) {
+    fa->actions = NULL;
+    fa->n = fa->cap = 0;
+    return 0;
+}
+
+int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* fa) {
+    for (int i = 0; i < fa->n; i++) free(fa->actions[i].path);
+    free(fa->actions);
+    fa->actions = NULL;
+    fa->n = fa->cap = 0;
+    return 0;
+}
+
+static struct kos_file_action* fa_add(posix_spawn_file_actions_t* fa) {
+    if (fa->n == fa->cap) {
+        int cap = fa->cap ? fa->cap * 2 : 4;
+        struct kos_file_action* bigger = realloc(fa->actions, cap * sizeof *bigger);
+        if (!bigger) return NULL;
+        fa->actions = bigger;
+        fa->cap = cap;
+    }
+    struct kos_file_action* a = &fa->actions[fa->n++];
+    memset(a, 0, sizeof *a);
+    return a;
+}
+
+int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* fa, int fd, int to) {
+    if (fd < 0 || to < 0) return EBADF;
+    struct kos_file_action* a = fa_add(fa);
+    if (!a) return ENOMEM;
+    a->kind = 'd';
+    a->fd = to;
+    a->from = fd;
+    return 0;
+}
+
+int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* fa, int fd) {
+    if (fd < 0) return EBADF;
+    struct kos_file_action* a = fa_add(fa);
+    if (!a) return ENOMEM;
+    a->kind = 'c';
+    a->fd = fd;
+    return 0;
+}
+
+int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* fa, int fd, const char* path, int flags, mode_t mode) {
+    if (fd < 0) return EBADF;
+    char* copy = strdup(path);
+    if (!copy) return ENOMEM;
+    struct kos_file_action* a = fa_add(fa);
+    if (!a) {
+        free(copy);
+        return ENOMEM;
+    }
+    a->kind = 'o';
+    a->fd = fd;
+    a->path = copy;
+    a->flags = flags;
+    a->mode = mode;
+    return 0;
+}
+
+int posix_spawnattr_init(posix_spawnattr_t* attr) {
+    attr->flags = 0;
+    return 0;
+}
+
+int posix_spawnattr_destroy(posix_spawnattr_t* attr) {
+    (void)attr;
+    return 0;
+}
+
+int posix_spawnattr_setflags(posix_spawnattr_t* attr, short flags) {
+    attr->flags = flags;
+    return 0;
+}
+
+int posix_spawnattr_getflags(const posix_spawnattr_t* attr, short* flags) {
+    *flags = attr->flags;
+    return 0;
+}
+
+// The new program only gets descriptors 0-2, so the file actions are
+// played out on a map of which of ours each of those will be, opening
+// files here (and closing them once it has started).
+static int spawn_found(pid_t* pid, const char* path, const posix_spawn_file_actions_t* fa, char* const argv[], char* const envp[]) {
+    int map[3] = {0, 1, 2};
+    int opened[64], n_opened = 0, err = 0;
+    for (int i = 0; fa && i < fa->n && !err; i++) {
+        const struct kos_file_action* a = &fa->actions[i];
+        if (a->kind == 'd') {
+            if (a->fd < 3) map[a->fd] = a->from < 3 ? map[a->from] : a->from;
+        } else if (a->kind == 'o') {
+            int fd = open(a->path, a->flags, a->mode);
+            if (fd < 0) {
+                err = errno;
+                break;
+            }
+            if (n_opened < 64) opened[n_opened++] = fd;
+            if (a->fd < 3) map[a->fd] = fd;
+        }
+        // 'c': nothing past 2 is passed on anyway; closing 0-2 isn't
+        // possible (the kernel gives it something), so it's left as is.
+    }
+    pid_t id = -1;
+    if (!err) {
+        id = start(path, argv, envp, map);
+        if (id < 0) err = errno;
+    }
+    for (int i = 0; i < n_opened; i++) close(opened[i]);
+    if (err) return err;
+    child_add(id);
+    if (pid) *pid = id;
+    return 0;
+}
+
+int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* fa,
+                const posix_spawnattr_t* attr, char* const argv[], char* const envp[]) {
+    (void)attr;
+    char found[512];
+    if (find_file(path, found, sizeof found) < 0) return errno;
+    return spawn_found(pid, found, fa, argv, envp);
+}
+
+int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* fa,
+                 const posix_spawnattr_t* attr, char* const argv[], char* const envp[]) {
+    (void)attr;
+    char found[512];
+    if (find_in_path(file, found, sizeof found) < 0) return errno;
+    return spawn_found(pid, found, fa, argv, envp);
+}
+
+// ---- exec -----------------------------------------------------------------------------
+
+// Runs the program in this one's place, as far as KOS can: it starts with
+// our descriptors 0-2, we wait for it, and exit with its status (without
+// atexit handlers, which exec would never run either). Its pid isn't ours.
+static int exec_found(const char* path, char* const argv[], char* const envp[]) {
+    static const int same[3] = {-1, -1, -1};
+    pid_t id = start(path, argv, envp, same);
+    if (id < 0) return -1;
+    _Exit((int)proc_wait(id) & 0xff);
+}
+
+int execve(const char* path, char* const argv[], char* const envp[]) {
+    char found[512];
+    if (find_file(path, found, sizeof found) < 0) return -1;
+    return exec_found(found, argv, envp);
+}
+
+int execv(const char* path, char* const argv[]) {
+    return execve(path, argv, environ);
+}
+
+int execvpe(const char* file, char* const argv[], char* const envp[]) {
+    char found[512];
+    if (find_in_path(file, found, sizeof found) < 0) return -1;
+    return exec_found(found, argv, envp);
+}
+
+int execvp(const char* file, char* const argv[]) {
+    return execvpe(file, argv, environ);
+}
+
+// The execl family's arguments, up to the NULL, as an argv. With `env`,
+// the char** after the NULL goes there (execle).
+#define MAX_EXECL 256
+static char** collect(const char* arg0, va_list ap, char** argv, char*** env) {
+    int n = 0;
+    argv[n++] = (char*)arg0;
+    while (arg0 && n < MAX_EXECL) {
+        char* a = va_arg(ap, char*);
+        argv[n++] = a;
+        if (!a) break;
+    }
+    argv[MAX_EXECL] = NULL;
+    if (env) *env = va_arg(ap, char**);
+    return argv;
+}
+
+int execl(const char* path, const char* arg0, ...) {
+    char* argv[MAX_EXECL + 1];
+    va_list ap;
+    va_start(ap, arg0);
+    collect(arg0, ap, argv, NULL);
+    va_end(ap);
+    return execve(path, argv, environ);
+}
+
+int execlp(const char* file, const char* arg0, ...) {
+    char* argv[MAX_EXECL + 1];
+    va_list ap;
+    va_start(ap, arg0);
+    collect(arg0, ap, argv, NULL);
+    va_end(ap);
+    return execvp(file, argv);
+}
+
+int execle(const char* path, const char* arg0, ...) {
+    char* argv[MAX_EXECL + 1];
+    char** env;
+    va_list ap;
+    va_start(ap, arg0);
+    collect(arg0, ap, argv, &env);
+    va_end(ap);
+    return execve(path, argv, env);
+}
+
+pid_t getppid(void) {
+    return (pid_t)KOS_SVC(0xd, 14, 0, 0, 0, 0, 0);
+}
+
+void _exit(int status) {
+    _Exit(status);
+}
+
+// ---- waiting --------------------------------------------------------------------------
+
+// Waits for one program and makes its status what sys/wait.h's macros
+// read. KOS gives only an exit status (130 for Ctrl+C, 137 killed, 139
+// crashed, the same numbers a Unix shell shows), so every program exits.
+static pid_t reap(pid_t pid, int* status) {
+    long s = proc_wait(pid);
+    if (s < 0) {
+        errno = ECHILD;
+        return -1;
+    }
+    child_remove(pid);
+    if (status) *status = ((int)s & 0xff) << 8;
+    return pid;
+}
+
+pid_t waitpid(pid_t pid, int* status, int options) {
+    if (pid > 0) {
+        if ((options & WNOHANG) && proc_running(pid)) return 0;
+        return reap(pid, status);
+    }
+    // Any child (KOS has no process groups, so 0 and < -1 mean the same).
+    while (1) {
+        if (n_children == 0) {
+            errno = ECHILD;
+            return -1;
+        }
+        for (size_t i = 0; i < n_children; i++)
+            if (!proc_running(children[i])) return reap(children[i], status);
+        if (options & WNOHANG) return 0;
+        yield();
+    }
+}
+
+pid_t wait(int* status) {
+    return waitpid(-1, status, 0);
+}

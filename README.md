@@ -398,7 +398,9 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 4 | → time zone's offset from UTC, in seconds | `utc_offset`, `localtime` |
 | 8 | | → (prints the registers) | `dump` |
 | 9 | | → (gives up the time slice) | `yield` |
-| 10 | | buf, max → length of the arguments | `args`, `get_argv` |
+| 10 | 0 | buf, max → length of the arguments (what followed the name, as text) | `args`, `get_argv` |
+| | 1 | buf, max → length of argv: NUL-ended strings, argv[0] first | (crt1's `main`) |
+| | 2 | buf, max → length of the environment: NUL-ended `NAME=value` strings | `environ`, `getenv` |
 | 11 | | buf, len → 0 (fills it with random bytes from the kernel's ChaCha20 generator) | `random_bytes`, `random_u64` |
 | 12 network | 0 | request (`http_request_t*`) → status code; the kernel keeps the response | `http_request`, `http_get`, `http_post` |
 | | 1 | buf, max → the kept response's body length | (inside `http_request`) |
@@ -429,6 +431,8 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 10 | name → that account's uid | `user_id` |
 | | 11 | name, password, len → that account's uid if the password is right (slow on purpose) | `user_login` |
 | | 12 | uid → 0; act as uid from now on (only programs root started) | `set_uid` |
+| | 13 | path, `struct kos_spawn*` (argv, environment or null for the caller's, `fds[3]`) → task id | `posix_spawn`, `execve` |
+| | 14 | → the id of the program that started this one, or 0 | `getppid` |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
