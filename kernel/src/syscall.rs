@@ -1074,7 +1074,10 @@ pub fn syscall_crypto(frame: &mut SyscallContext) {
         }
         crypto::ARGON2ID_HASH => {
             let Some(password) = user_bytes(frame, frame[0], frame[1]) else { frame[0] = fail("bad password"); return };
-            let phc = crate::crypto::argon::hash(password);
+            let phc = match crate::crypto::argon::hash(password) {
+                Ok(phc) => phc,
+                Err(e) => { frame[0] = fail(e); return }
+            };
             // With a NUL after it, if there's room.
             let mut out = phc.into_bytes();
             out.push(0);

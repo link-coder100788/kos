@@ -234,6 +234,7 @@ exec "$here/qemu-system-aarch64" \
     -device virtio-keyboard-device -device virtio-tablet-device \
     -netdev "$netdev" -device virtio-net-device,netdev=net0 \
     -audiodev coreaudio,id=snd0 -device virtio-sound-device,audiodev=snd0,streams=1 \
+    -device virtio-rng-device \
     -rtc base=utc -fw_cfg "name=opt/kos/utc_offset,string=$(date +%z)" \
     "${log[@]}" "${extra[@]}" \
     -device "$display_device" -display cocoa,zoom-to-fit=on -serial vc \

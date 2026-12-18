@@ -128,6 +128,7 @@ QEMU = $(QEMU_BIN) \
 	-device virtio-keyboard-device -device virtio-tablet-device \
 	-netdev user,id=net0$(foreach f,$(FWD),$(comma)hostfwd=$(f)) -device virtio-net-device,netdev=net0 \
 	-audiodev $(AUDIO),id=snd0 -device virtio-sound-device,audiodev=snd0,streams=1 \
+	-device virtio-rng-device \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 

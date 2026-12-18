@@ -108,10 +108,12 @@ fn wake_secondary_cores() {
     // Core 1 runs std::thread tasks, core 2 async tasks and cores 3-4
     // programs (see arch::smp). Core 0 does any of it that's missing.
     log::info!("{} of {} cores online", (0..mm::layout::CORES as u64).filter(|&c| smp::is_online(c)).count(), mm::layout::CORES);
+    crate::drivers::virtio::rng::init();
     if crate::rand::available() {
-        log::info!("rand: ChaCha20 seeded by the RNDR hardware RNG, sample {:#018x}", crate::rand::u64());
+        let source = if crate::rand::has_rndr() { "the RNDR hardware RNG" } else { "virtio-rng" };
+        log::info!("rand: ChaCha20 seeded by {}, sample {:#018x}", source, crate::rand::u64());
     } else {
-        log::warn!("rand: no RNDR on this CPU; TLS won't work");
+        log::warn!("rand: no RNDR on this CPU and no virtio-rng device; TLS and setting passwords won't work");
     }
     if !smp::is_online(1) {
         log::info!("no thread core; running thread tasks on core 0");
@@ -171,6 +173,8 @@ fn test_if_enabled() {
         crate::process::tests::run();
         #[cfg(feature = "test")]
         crate::rand::tests::run();
+        #[cfg(feature = "test")]
+        crate::drivers::virtio::rng::tests::run();
         #[cfg(feature = "test")]
         crate::crypto::tests::run();
         #[cfg(feature = "test")]

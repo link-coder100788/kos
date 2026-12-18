@@ -6,4 +6,5 @@ pub mod input;
 pub mod kgl;
 pub mod mmio;
 pub mod net;
+pub mod rng;
 pub mod snd;

@@ -11,13 +11,16 @@ const SALT_LEN: usize = 16;
 /// Hashes `password` with a fresh random salt, using OWASP's Argon2id
 /// parameters (19 MiB, 2 passes, 1 lane). The memory comes from the
 /// kernel heap, and a hash takes a while: keep it off the UI task.
-pub fn hash(password: &[u8]) -> String {
+pub fn hash(password: &[u8]) -> Result<String, &'static str> {
+    if !crate::rand::available() {
+        return Err("no random number generator to salt the password with");
+    }
     let mut salt = [0u8; SALT_LEN];
     crate::rand::fill(&mut salt);
-    Argon2::default()
+    Ok(Argon2::default()
         .hash_password_with_salt(password, &salt)
         .expect("the default parameters and a 16-byte salt are valid")
-        .to_string()
+        .to_string())
 }
 
 /// Checks `password` against a PHC string from `hash`, with the parameters
@@ -33,7 +36,7 @@ pub mod tests {
 
     fn test_hash_pipeline() {
         let password = b"password67";
-        let hash = hash(password);
+        let hash = hash(password).unwrap();
         println!("{:?}'s hash is {}", password, hash);
         let result = verify(password, &hash);
         assert!(result);

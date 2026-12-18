@@ -13,7 +13,6 @@ defmodule Freq do
         |> Enum.frequencies()
         |> Enum.sort_by(fn {word, count} -> {-count, word} end)
         |> Enum.each(fn {word, count} -> IO.puts("#{count}\t#{word}") end)
-
         0
 
       {:error, file, reason} ->

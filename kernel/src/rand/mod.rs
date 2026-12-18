@@ -25,22 +25,34 @@ struct Generator {
 
 impl Generator {
     fn seeded() -> Self {
-        let mut seed = [0u8; 32];
+        Self { chacha: ChaCha20Rng::from_seed(seed()), until_reseed: RESEED_BYTES }
+    }
+}
+
+fn seed() -> [u8; 32] {
+    let mut seed = [0u8; 32];
+    if has_rndr() {
         for chunk in seed.chunks_mut(8) {
             chunk.copy_from_slice(&hardware_u64().to_le_bytes());
         }
-        Self { chacha: ChaCha20Rng::from_seed(seed), until_reseed: RESEED_BYTES }
+    } else if !crate::drivers::virtio::rng::read(&mut seed) {
+        panic!("no random number source: no RNDR and no working virtio-rng (check `available()` first)");
     }
+    seed
 }
 
 /// Seeded on first use.
 static GENERATOR: IrqMutex<Option<Generator>> = IrqMutex::new(None);
 
 /// Whether this CPU has `RNDR`: ID_AA64ISAR0_EL1 bits \[63:60\] are nonzero.
-pub fn available() -> bool {
+pub fn has_rndr() -> bool {
     let isar0: u64;
     unsafe { asm!("mrs {0}, id_aa64isar0_el1", out(reg) isar0); }
     isar0 >> 60 != 0
+}
+
+pub fn available() -> bool {
+    has_rndr() || crate::drivers::virtio::rng::present()
 }
 
 /// 64 bits straight from `RNDR`. On a CPU without it the read is an

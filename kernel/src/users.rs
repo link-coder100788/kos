@@ -163,7 +163,8 @@ pub fn add(name: &str, password: &str) -> Result<Account, String> {
         let uid = accounts.iter().map(|a| a.uid + 1).filter(|&u| u >= FIRST_USER).max().unwrap_or(FIRST_USER);
         (uid, format!("/home/{}", name))
     };
-    let account = Account { name: name.into(), uid, home: home.clone(), hash: crate::crypto::argon::hash(password.as_bytes()) };
+    let hash = crate::crypto::argon::hash(password.as_bytes()).map_err(String::from)?;
+    let account = Account { name: name.into(), uid, home: home.clone(), hash };
     accounts.push(account.clone());
     save(&accounts)?;
     if uid != ROOT {
@@ -190,7 +191,7 @@ pub fn add(name: &str, password: &str) -> Result<Account, String> {
 pub fn set_password(name: &str, password: &str) -> Result<(), String> {
     let mut accounts = all();
     let account = accounts.iter_mut().find(|a| a.name == name).ok_or_else(|| format!("no account named {}", name))?;
-    account.hash = crate::crypto::argon::hash(password.as_bytes());
+    account.hash = crate::crypto::argon::hash(password.as_bytes()).map_err(String::from)?;
     save(&accounts)
 }
 
