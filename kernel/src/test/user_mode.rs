@@ -1673,6 +1673,19 @@ fn test_v_command_runs() {
     assert_eq!(status, 1, "seq x should fail");
 }
 
+/// The shell runs commands in /bin that are plain .elf files as well as
+/// .elf.b64 ones (which win when both are there).
+fn test_commands_can_be_plain_elfs() {
+    use crate::shell::fs::find_command;
+    write_file("/bin/plaincmd.elf", "x");
+    assert_eq!(find_command("plaincmd").as_deref(), Some("/bin/plaincmd.elf"));
+    write_file("/bin/plaincmd.elf.b64", "x");
+    assert_eq!(find_command("plaincmd").as_deref(), Some("/bin/plaincmd.elf.b64"));
+    remove_file("/bin/plaincmd.elf");
+    remove_file("/bin/plaincmd.elf.b64");
+    assert_eq!(find_command("plaincmd"), None);
+}
+
 /// Erlang runs (make otp, then make disk): /bin/erl boots BEAM from /otp,
 /// which evaluates an expression and halts. It checks processes (10,000
 /// spawned), bignums, float printing and parsing, timers (timer:sleep is a
@@ -1827,6 +1840,7 @@ pub fn run() {
         &test_lua_runs_a_script,
         &test_swift_program_runs,
         &test_v_command_runs,
+        &test_commands_can_be_plain_elfs,
         &test_erlang_runs,
         &test_erlang_shell,
         &test_erlang_tcp,

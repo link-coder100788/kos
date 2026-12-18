@@ -56,9 +56,11 @@ when `libc.a` is newer than `beam.smp`. `make clean-otp` removes it all.
 In KOS's shell (arguments are split on spaces, and quotes are passed
 as they are, so write the expression without spaces):
 
-    run /bin/erl.elf -noshell -eval io:format("hello~n"),halt().
-    run /bin/elixir.elf -e IO.puts(Enum.sum(1..10))
-    run /bin/iex.elf
+    erl -noshell -eval io:format("hello~n"),halt().
+    elixir -e IO.puts(Enum.sum(1..10))
+    iex
+
+(They're plain `.elf` files in `/bin`, which the shell runs by name.)
 
 `/bin/erl`, `/bin/elixir` and `/bin/iex` are one C program,
 `launchers/erl.c`, built three ways. It stands in for OTP's `erl` shell
@@ -72,7 +74,7 @@ For Elixir, the Erlang arguments are `-noshell -elixir_root
 start_cli` (`elixir`) or `-user elixir` (`iex`, whose extra arguments start
 `--no-halt +iex`). The command line you give goes after `-extra`.
 
-`run /bin/erl.elf` on its own starts the shell. In the Terminal,
+`erl` on its own starts the shell. In the Terminal,
 `/bin/erl` adds `-oldshell`. KOS's console reads and echoes whole lines
 and has no raw mode, and the old shell is Erlang's shell for terminals
 like that, with no line editing. `gen_tcp` works over KOS's sockets.

@@ -146,7 +146,7 @@ Programs from `/bin` (by name, by path or after `run`) can be joined and sent to
 | `chmod <+\|-><r\|w\|rw> <path>...`, `chown <user> <path>...` | Let others read or write a file or folder, or not (its owner or root); give it away (root) |
 | `encode [in [out]]`, `decode [in [out]]` | To and from base64 (as programs are kept on the disk, `.elf.b64`); stdin and stdout without files |
 | `write <path> <text>` | Create a file |
-| `run <path>.elf.b64` | Run a program; the shell waits until it ends, and it gets the console. Ctrl+C ends it. A bare name (`run grep ...`) is looked up in `/bin` and `/programs` |
+| `run <path>.elf.b64` | Run a program; the shell waits until it ends, and it gets the console. Ctrl+C ends it. A bare name (`run grep ...`) is looked up in `/bin` and `/programs`, as `<name>.elf.b64` or a plain `<name>.elf` |
 | `bg <path>.elf.b64` | Run a program in the background: no input, output thrown away. Names are looked up as for `run`: `bg sshd` |
 | `kill <id>...` | End programs (ids are in `ps` and the Task Manager) |
 | `open <file>` | Show a PNG, JPEG or BMP image in a window, play an MP4 video, or play a WAV sound |
@@ -708,7 +708,7 @@ Each folder in `games/` is a game, built from all of its `.c` and `.s` files (li
 
 ### System commands
 
-A `.c` file in `userspace/cmd/` is a system command instead: `make disk` puts it in `/bin` (not the Programs window), and typing its name in the shell runs it, with whatever follows as its arguments. `args()` / `get_argv()` in `sys.h` read them. `userspace/cmd/grep.c` is the first one: `grep [-i] [-n] <text> [file]...`, which reads stdin with no file, so it works in a pipe (as do `wc` and `sha256`), and exits with 0 if a line matched and 1 if none did. `run` and `bg` pass arguments too: `run /programs/prog.elf.b64 a b`. Programs in `/programs` run by name too, but a command in `/bin` wins if both have the name.
+A `.c` file in `userspace/cmd/` is a system command instead: `make disk` puts it in `/bin` (not the Programs window), and typing its name in the shell runs it, with whatever follows as its arguments. `args()` / `get_argv()` in `sys.h` read them. `userspace/cmd/grep.c` is the first one: `grep [-i] [-n] <text> [file]...`, which reads stdin with no file, so it works in a pipe (as do `wc` and `sha256`), and exits with 0 if a line matched and 1 if none did. `run` and `bg` pass arguments too: `run /programs/prog.elf.b64 a b`. Programs in `/programs` run by name too, but a command in `/bin` wins if both have the name. A command may also be a plain `.elf` (as `make otp`'s `erl`, `elixir` and `iex` are); `<name>.elf.b64` wins over `<name>.elf` in the same folder.
 
 `ssh [-p port] user@host [command]` logs in to another computer with a password (OpenSSH servers work out of the box: curve25519-sha256, ssh-ed25519 host keys, aes256-gcm@openssh.com), or runs one command there. The Terminal is line-based, so it is too: each line typed goes to the remote shell and the output comes back with escape codes stripped, so full-screen programs like vim don't work; `~.` on its own disconnects. Host keys are remembered in `/.kos/ssh/known_hosts`, and a changed one is refused. X25519 and Ed25519 are in the libc's `crypto.c`, alongside the kernel's hashes and ciphers.
 
@@ -726,7 +726,7 @@ A `.c` file in `userspace/cmd/` is a system command instead: `make disk` puts it
 
 `ports/` holds software from elsewhere, built unchanged against KOS's C library, as the yardstick for how much of POSIX and standard C it has. Each folder's `KOS.md` says where it came from. The first is Lua 5.4.7 (`ports/lua/`): `lua script.lua` runs a script. Strings, tables, coroutines, `io` files, `os.time`/`os.date` and the whole `math` library work; `os.execute` doesn't yet, since KOS has no shell that runs a command line without a window.
 
-Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `run /bin/erl.elf` starts Erlang's shell, and `run /bin/erl.elf -noshell -eval io:format("hi~n"),halt().` runs Erlang code. With Elixir installed on the Mac too, `make otp` adds Elixir 1.20: `run /bin/elixir.elf -e IO.puts(1+1)` and `run /bin/iex.elf`. Under emulation, Erlang takes about 12 seconds to start and Elixir about a minute.
+Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `erl` starts Erlang's shell, and `erl -noshell -eval io:format("hi~n"),halt().` runs Erlang code. With Elixir installed on the Mac too, `make otp` adds Elixir 1.20: `elixir -e IO.puts(1+1)` and `iex`. Under emulation, Erlang takes about 12 seconds to start and Elixir about a minute.
 
 ### In Swift
 

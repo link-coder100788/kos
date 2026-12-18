@@ -57,15 +57,19 @@ fn split_command(s: &str) -> (&str, &str) {
     }
 }
 
-/// The path of command `name` in `/bin` or else `/programs`
-/// (`<dir>/<name>.elf.b64`), if it's there.
-fn find_command(name: &str) -> Option<String> {
+/// The path of command `name` in `/bin` or else `/programs`, if it's
+/// there: `<dir>/<name>.elf.b64` or a plain `<dir>/<name>.elf` (as
+/// `make otp` puts erl, elixir and iex in /bin), the base64 one first.
+pub(crate) fn find_command(name: &str) -> Option<String> {
     if name.is_empty() || name.contains('/') {
         return None;
     }
-    let file = alloc::format!("{}.elf.b64", name);
+    let files = [alloc::format!("{}.elf.b64", name), alloc::format!("{}.elf", name)];
     [BIN_DIR, PROGRAMS_DIR].into_iter().find_map(|dir| match fs_call(FsRequest::List { cwd: "/".to_string(), path: dir.to_string() }) {
-        FsResponse::Listing(entries) if entries.iter().any(|e| !e.is_dir && e.name == file) => Some(alloc::format!("{}/{}", dir, file)),
+        FsResponse::Listing(entries) => files
+            .iter()
+            .find(|file| entries.iter().any(|e| !e.is_dir && e.name == **file))
+            .map(|file| alloc::format!("{}/{}", dir, file)),
         _ => None,
     })
 }
@@ -141,7 +145,7 @@ impl ShellCommand {
                 println!("  write <path> <data>");
                 println!("  run <path|command> [args]  run a program; the shell waits until it ends");
                 println!("  bg <path|command> [args]   run a program in the background, without the console");
-                println!("  <command> [args]   run <command>.elf.b64 from /bin or /programs: ls, cat, mkdir, rm,");
+                println!("  <command> [args]   run <command>.elf.b64 or .elf from /bin or /programs: ls, cat, rm,");
                 println!("                     ps, kill, grep, wc, encode, decode, ... (Ctrl+D ends typed input)");
                 println!("  a | b, < in, > out, >> out, 2> err, 2>&1   join programs, or send them to files");
                 println!("  open <image.bmp/png/jpeg/heic/mp4/mov, or sound.wav>");
