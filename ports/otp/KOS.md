@@ -59,6 +59,11 @@ erlexec. It sets `ROOTDIR`, `BINDIR`, `EMU` and `PROGNAME`, then runs:
 
     /otp/erts-<vsn>/bin/beam.smp.elf <+flags> -- -root /otp -bindir ... -progname erl -- -home $HOME -- <args> --
 
+`run /bin/erl.elf` on its own starts the shell. In the Terminal,
+`/bin/erl` adds `-oldshell`. KOS's console reads and echoes whole lines
+and has no raw mode, and the old shell is Erlang's shell for terminals
+like that, with no line editing. `gen_tcp` works over KOS's sockets.
+
 Erlang boots in about 15 seconds under QEMU's emulation. `test_erlang_runs`
 checks processes, bignums, floats, timers and the scheduler count (2: the
 program cores).
@@ -95,4 +100,4 @@ What the kernel gained for it:
 ## Not built yet
 
 - Nothing else: `run_erl` and `to_erl` build now, but can't work, since KOS has no named pipes or pseudo-terminals.
-- The interactive shell (M3), Elixir (M4) and ports to other programs (M5) are next.
+- Elixir (M4) is next. Ports to other programs (M5) and a line-editing shell (which needs a raw console mode) come later.

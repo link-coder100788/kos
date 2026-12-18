@@ -7,6 +7,11 @@
 //
 // Emulator flags (+S 2, +A 1...) come first, as with OTP's erl; the rest
 // go to Erlang. ERTS_VSN comes from the build (ports/otp/build.sh).
+//
+// KOS's console is always line by line and echoes what's typed itself: it
+// has no raw mode for Erlang's line-editing shell. So when stdin is the
+// console and Erlang will read it, this adds -oldshell, Erlang's shell for
+// terminals like that (it reads whole lines and leaves echoing to them).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,9 +34,9 @@ int main(int argc, char** argv) {
     setenv("EMU", "beam", 1);
     setenv("PROGNAME", "erl", 1);
 
-    // argv[0], the emulator flags, 10 fixed words, the Erlang arguments, the
-    // closing "--" and NULL.
-    char** args = malloc((size_t)(argc + 16) * sizeof *args);
+    // argv[0], the emulator flags, 11 fixed words, maybe -oldshell, the
+    // Erlang arguments, the closing "--" and NULL.
+    char** args = malloc((size_t)(argc + 17) * sizeof *args);
     if (!args) {
         fprintf(stderr, "erl: out of memory\n");
         return 1;
@@ -46,6 +51,11 @@ int main(int argc, char** argv) {
     }
     const char* fixed[] = { "--", "-root", ROOT, "-bindir", BINDIR, "-progname", "erl", "--", "-home", home, "--" };
     for (size_t k = 0; k < sizeof fixed / sizeof *fixed; k++) args[n++] = (char*)fixed[k];
+    int reads_input = isatty(0);
+    for (int k = i; k < argc; k++)
+        if (!strcmp(argv[k], "-noshell") || !strcmp(argv[k], "-noinput") || !strcmp(argv[k], "-oldshell") || !strcmp(argv[k], "-detached"))
+            reads_input = 0;
+    if (reads_input) args[n++] = "-oldshell";
     while (i < argc) args[n++] = argv[i++];
     args[n++] = "--";
     args[n] = NULL;

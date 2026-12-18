@@ -428,10 +428,30 @@ fn run_program(path: &str, args: &str, ms: u64) -> (i32, String) {
     run_program_in(None, path, args, ms)
 }
 
+/// `run_program`, with `input` as its stdin (then end of file).
+fn run_program_with_input(path: &str, args: &str, input: &str, ms: u64) -> (i32, String) {
+    run_program_full(None, path, args, Some(input), ms)
+}
+
 /// `run_program`, started in folder `cwd` if given.
 fn run_program_in(cwd: Option<&str>, path: &str, args: &str, ms: u64) -> (i32, String) {
+    run_program_full(cwd, path, args, None, ms)
+}
+
+/// Runs `path` with `args` in `cwd` (if given), with `input` as its stdin
+/// (else nothing), and waits up to `ms` for it.
+fn run_program_full(cwd: Option<&str>, path: &str, args: &str, input: Option<&str>, ms: u64) -> (i32, String) {
     let (r, w) = crate::fd::pipe();
-    let stdio = [crate::fd::null(), w.clone(), w];
+    let stdin = match input {
+        Some(text) => {
+            let (in_r, in_w) = crate::fd::pipe();
+            in_w.write(text.as_bytes(), true).expect("writing a test program's input");
+            // Dropping the only writer: end of file after the input.
+            in_r
+        }
+        None => crate::fd::null(),
+    };
+    let stdio = [stdin, w.clone(), w];
     let id = match cwd {
         None => loader::spawn(path, args, Console::Detached, Some(stdio)),
         Some(cwd) => {
@@ -1682,6 +1702,54 @@ fn test_erlang_runs() {
     );
 }
 
+/// The Erlang shell (no -noshell) reads expressions from stdin, line by
+/// line, as it would from the Terminal, and prints their values.
+fn test_erlang_shell() {
+    const PROGRAM: &str = "/bin/erl.elf";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: Erlang shell test skipped (make otp, then make disk)", PROGRAM);
+        return;
+    }
+    let input = "X = 6 * 7.\nio:format(\"answer ~p~n\", [X]).\nlists:reverse([1, 2, 3]).\nhalt().\n";
+    // The usual shell, and -oldshell, which /bin/erl uses in the Terminal.
+    for args in ["", "-oldshell"] {
+        let (status, printed) = run_program_with_input(PROGRAM, args, input, 120_000);
+        assert_eq!(status, 0, "erl {} said:\n{}", args, printed);
+        assert!(printed.contains("answer 42"), "erl {} said:\n{}", args, printed);
+        assert!(printed.contains("[3,2,1]"), "erl {} said:\n{}", args, printed);
+    }
+}
+
+/// Erlang's TCP (gen_tcp, through inet_drv on KOS's sockets): it listens
+/// on the test port and connects to itself through this computer's
+/// forwarded port (KOS has no loopback), and the message comes back.
+fn test_erlang_tcp() {
+    const PROGRAM: &str = "/bin/erl.elf";
+    const SCRIPT: &str = "/erl_tcp.script";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: Erlang TCP test skipped (make otp, then make disk)", PROGRAM);
+        return;
+    }
+    write_file(SCRIPT, r#"
+{ok, L} = gen_tcp:listen(7321, [binary, {active, false}, {reuseaddr, true}]),
+spawn(fun() ->
+    {ok, S} = gen_tcp:accept(L),
+    {ok, D} = gen_tcp:recv(S, 0),
+    ok = gen_tcp:send(S, <<"echo:", D/binary>>),
+    gen_tcp:close(S)
+end),
+{ok, C} = gen_tcp:connect({10, 0, 2, 2}, 47321, [binary, {active, false}]),
+ok = gen_tcp:send(C, <<"hi">>),
+{ok, R} = gen_tcp:recv(C, 0, 10000),
+gen_tcp:close(C),
+gen_tcp:close(L),
+io:format("~s~n", [R]).
+"#);
+    let (status, printed) = run_program(PROGRAM, "-noshell -eval {ok,_}=file:script(\"/erl_tcp.script\"),halt().", 120_000);
+    remove_file(SCRIPT);
+    assert_eq!((status, printed.as_str()), (0, "echo:hi\n"));
+}
+
 pub fn run() {
     // The loader task reaps finished programs; let boot settle first.
     sleep_ms(200);
@@ -1727,5 +1795,7 @@ pub fn run() {
         &test_swift_program_runs,
         &test_v_command_runs,
         &test_erlang_runs,
+        &test_erlang_shell,
+        &test_erlang_tcp,
     ]);
 }
