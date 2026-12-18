@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module type="JAVA_MODULE" version="4">
+  <component name="NewModuleRootManager" inherit-compiler-output="true">
+    <exclude-output />
+    <content url="file://$MODULE_DIR$">
+      <sourceFolder url="file://$MODULE_DIR$/bootloader/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/games/voxel/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/kernel/crates/kai/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/kernel/crates/kai/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/kernel/crates/kos-derive/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/kernel/crates/lighthouse/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/kernel/crates/lighthouse/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/kernel/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/tools/kos-cc/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/tools/kos-wavtomml/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/tools/mkdisk/src" isTestSource="false" />
+      <excludeFolder url="file://$MODULE_DIR$/target" />
+    </content>
+    <orderEntry type="inheritedJdk" />
+    <orderEntry type="sourceFolder" forTests="false" />
+  </component>
+</module>
