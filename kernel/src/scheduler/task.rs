@@ -54,6 +54,11 @@ impl TrapFrame {
     pub fn is_user(&self) -> bool {
         self.spsr & SPSR_MODE == SPSR_EL0T
     }
+
+    /// The value in x16 (the arg register)
+    pub fn arg(&self) -> &u64 {
+        &self[16]
+    }
 }
 
 impl core::ops::Index<usize> for TrapFrame {
