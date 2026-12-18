@@ -242,8 +242,11 @@ Accounts and permissions live in `/.kos/` (KOS's `/etc`, and only root can read 
 
 - everything in `disk/` (K sources in `k/`, sounds in `sounds/`, images in `images/`, sample files);
 - every program in `userspace/prog/`, as `programs/<name>.elf.b64`;
-- every system command in `userspace/cmd/`, as `bin/<name>.elf.b64`; and
-- every game in `games/`, as `games/<name>.elf`.
+- every system command in `userspace/cmd/`, as `bin/<name>.elf.b64` (an Elixir one as `bin/<name>.beams`);
+- every Swift program in `userspace/swift/`, as `bin/<name>.elf.b64`, with the swift.org toolchain;
+- every game in `games/`, as `games/<name>.elf`;
+- `tcc`, as `bin/tcc.elf.b64`, with the libc's headers in `/.kos/include` and its libraries in `/.kos/lib/tcc`; and
+- after `make otp`, Erlang (and Elixir) in `/otp`, with `bin/erl.elf` (and `elixir.elf`, `iex.elf`).
 
 `make run` / `make run-gui` create it if it's missing but never overwrite it, so files you write from inside KOS persist until the next `make disk`.
 
@@ -704,11 +707,15 @@ glslang's HLSL support is deprecated upstream, to be removed in a future major r
 
 ### Games
 
-Each folder in `games/` is a game, built from all of its `.c` and `.s` files (linked with the libc) into one program named after the folder: `make games` builds them, and `make disk` puts each on the disk as `/games/<name>.elf`, so `games/powder/` is `run /games/powder.elf`. There are four so far: Glowfly (`games/glowfly/`), a one-button firefly game; Powder Run (`games/powder/`), a 3D downhill ski game drawn with `render3d.h`; Updraft (`games/updraft/`), a 3D paper glider in a desert canyon, also on `render3d.h`; and Sandbox (`games/sandbox/`), a falling-sand toy of sand, water, oil, fire, lava and more. Each folder's README says how to play.
+Each folder in `games/` is a game, built from all of its `.c` and `.s` files (linked with the libc) into one program named after the folder: `make games` builds them, and `make disk` puts each on the disk as `/games/<name>.elf`, so `games/powder/` is `run /games/powder.elf`. There are five so far: Glowfly (`games/glowfly/`), a one-button firefly game; Powder Run (`games/powder/`), a 3D downhill ski game drawn with `render3d.h`; Updraft (`games/updraft/`), a 3D paper glider in a desert canyon, also on `render3d.h`; Sandbox (`games/sandbox/`), a falling-sand toy of sand, water, oil, fire, lava and more; and Voxel (`games/voxel/`), a 3D voxel world in Rust. Each C game's folder has a README that says how to play.
+
+A game folder with a `Cargo.toml` is a Rust game instead: a workspace member named after the folder, `#![no_std]`, built by cargo for `aarch64-unknown-none` and linked with `build/libc.a`. Unlike a Rust command (below), it can have dependencies (`voxel` uses `glam`).
 
 ### System commands
 
 A `.c` file in `userspace/cmd/` is a system command instead: `make disk` puts it in `/bin` (not the Programs window), and typing its name in the shell runs it, with whatever follows as its arguments. `args()` / `get_argv()` in `sys.h` read them. `userspace/cmd/grep.c` is the first one: `grep [-i] [-n] <text> [file]...`, which reads stdin with no file, so it works in a pipe (as do `wc` and `sha256`), and exits with 0 if a line matched and 1 if none did. `run` and `bg` pass arguments too: `run /programs/prog.elf.b64 a b`. Programs in `/programs` run by name too, but a command in `/bin` wins if both have the name. A command may also be a plain `.elf` (as `make otp`'s `erl`, `elixir` and `iex` are); `<name>.elf.b64` wins over `<name>.elf` in the same folder.
+
+A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd/<name>/`, whose files are built together. The extension says the language, one per command: C or assembly (`.c`, `.s`, `.S`), Embedded Swift (`.swift`, with the frameworks: see [In Swift](#in-swift)), Rust (`.rs`), V (`.v`: [In V](#in-v)) or Elixir (`.ex`). A Rust command is `#![no_std]` and `#![no_main]`, with a panic handler and either `#[unsafe(no_mangle)] extern "C" fn main(argc: i32, argv: *const *const c_char) -> i32`, which the libc's `_start` calls, or a `_start` of its own; a folder's crate root is `main.rs`, and it can't have dependencies. Commands whose toolchain is missing (swift.org's Swift, `v`, `elixir`) are left out of the disk. The Makefile's "system commands" section has the details, including how to add another language.
 
 `ssh [-p port] user@host [command]` logs in to another computer with a password (OpenSSH servers work out of the box: curve25519-sha256, ssh-ed25519 host keys, aes256-gcm@openssh.com), or runs one command there. The Terminal is line-based, so it is too: each line typed goes to the remote shell and the output comes back with escape codes stripped, so full-screen programs like vim don't work; `~.` on its own disconnects. Host keys are remembered in `/.kos/ssh/known_hosts`, and a changed one is refused. X25519 and Ed25519 are in the libc's `crypto.c`, alongside the kernel's hashes and ciphers.
 
@@ -792,6 +799,8 @@ kernel/
   crates/kos-derive/   #[initcall], #[syscall], const_assert! proc macros
   crates/lighthouse/   HTML/CSS rendering engine (no_std port), used by the Browser
   crates/kai/          K-AI's tokenizer and model inference (no_std)
+  crates/embedded-tls/ TLS 1.3 client (vendored), for HTTPS
+  crates/rust_h264/    H.264 video decoder (vendored), for video playback (ui/video.rs)
   src/
     main.rs            rust_main: run initcalls, start the scheduler
     init/              initcall runner and the boot initcalls (calls.rs)
@@ -806,7 +815,12 @@ kernel/
     net/               network task: DHCP, DNS, HTTP client, TLS, ping, TCP + UDP sockets (on smoltcp)
     sound/             the one-voice sound system: tones, tunes and their notation, WAV decoding (wav.rs), the task feeding the sound device
     rand/              random numbers (ChaCha20, seeded by RNDR)
-    crypto.rs          hashes, HMAC, AES-GCM for the crypto syscall
+    crypto/            hashes, HMAC, AES-GCM for the crypto syscall; Argon2id for passwords (argon.rs)
+    users.rs           user accounts (/.kos/users) and permissions
+    klog.rs            kernel logging (the LOG filters)
+    stats.rs           system-wide counters for the shell's `stats` command
+    module/            a kernel module descriptor (a stub; nothing uses it yet)
+    test/              the in-kernel test suite (make test)
     assistant/         K-AI: loading the model, its tools, confirmations
     filesys/           fs_task server, FAT and SimpleFS backends
     shell/             the shell: line input, commands
@@ -820,11 +834,21 @@ userspace/
   cmd/                 system commands, in /bin
   swift/               Swift programs, one per folder, in /bin
   frameworks/          Swift frameworks (KOSFoundation) and the C library as a Swift module (KOSC)
+  tcc/                 test programs built by tcc (make tcc-progs)
+  v/                   what V's generated C needs beyond the libc
+games/                 games, one per folder, in /games (C, or Rust with a Cargo.toml)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
-ports/otp/             Erlang/OTP 29.2: build script, one patch, /bin/erl launcher (make otp)
+ports/otp/             Erlang/OTP 29.2: build script, one patch, /bin/erl launcher (make otp), Elixir commands' compiler and runner (elixir_cmd.exs, kos_cmd.erl)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)
 tools/assistant/       K-AI's training: intents, data generator, model, tests, export
+tools/digitclass/      training for Paint's handwritten-digit reader
+tools/kos-cc/          builds KOS programs from anywhere on the Mac
+tools/kos-wavtomml/    host tool: guesses the notes in a WAV file and prints them as MML
+tools/tinycc/          TinyCC, vendored: the cross compiler for tcc-libs, and /bin/tcc on KOS
+tools/lldb/            lldb helpers (kos.py) for make lldb
+tools/pi5/             the Raspberry Pi 5's config.txt
+tools/package_app.py   make package's KOS.app builder (make_icon.py draws its icon)
 tools/qemu/            QEMU 11.1.1, vendored (minus roms/), with KOS's kos-gl device (hw/display/kos-gl.c)
 tools/kos-hlslc/       the HLSL compiler kos-gl runs: HLSL → SPIR-V (glslang) → GLSL (SPIRV-Cross)
 tools/glslang/         glslang 16.6.0, vendored (minus its tests)
