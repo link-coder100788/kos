@@ -178,6 +178,28 @@ pub fn init_this_core() {
     }
 }
 
+/// Sets up this core's side of the GIC on a worker core (thread or async,
+/// see `arch::smp`): its CPU interface and the kick interrupt only. The
+/// core keeps IRQs masked and uses the kick just to wake from `wfi`.
+pub fn init_worker_core() {
+    init_cpu_interface();
+    unsafe { enable_private(KICK_SGI) };
+}
+
+/// Takes and ends every interrupt pending on this core, without handling
+/// it: for a worker core, after a kick woke it from `wfi`. Otherwise the
+/// kick stays pending and every later `wfi` returns at once.
+pub fn clear_pending() {
+    loop {
+        let iar = acknowledge();
+        let irq = iar & if is_v3() { 0xFF_FFFF } else { 0x3FF };
+        if irq >= SPURIOUS - 3 {
+            break;
+        }
+        end_of_interrupt(iar);
+    }
+}
+
 /// `core`'s GICv2 CPU interface bitmap, or the usual guess if it hasn't
 /// turned its interface on yet.
 fn cpu_mask(core: usize) -> u8 {

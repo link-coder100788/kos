@@ -27,6 +27,9 @@ static ASYNC_WAIT: WaitQueue = WaitQueue::new();
 pub fn notify_thread_work() {
     THREAD_WORK.store(true, Ordering::Release);
     THREAD_WAIT.wake_all();
+    if is_online(1) {
+        crate::arch::gic::kick(1);
+    }
     unsafe { asm!("sev") };
 }
 
@@ -34,6 +37,9 @@ pub fn notify_thread_work() {
 pub fn notify_async_work() {
     ASYNC_WORK.store(true, Ordering::Release);
     ASYNC_WAIT.wake_all();
+    if is_online(2) {
+        crate::arch::gic::kick(2);
+    }
     unsafe { asm!("sev") };
 }
 
@@ -85,6 +91,16 @@ fn run_async_task() -> bool {
     true
 }
 
+/// Sleeps a worker core until `notify_*_work` kicks it. Not `wfe`: under
+/// hvf, QEMU can't see another core's `sev`, so it skips `wfe` and the
+/// core would spin at 100% of a host CPU. `wfi` wakes on the kick even
+/// with IRQs masked, and a kick sent before the `wfi` stays pending, so a
+/// wakeup is never lost.
+fn sleep_until_kicked() {
+    unsafe { asm!("wfi", options(nomem, nostack)) };
+    crate::arch::gic::clear_pending();
+}
+
 /// A secondary core's job.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {
@@ -116,20 +132,24 @@ fn core_main() -> ! {
     let core = crate::arch::psci::get_core_id();
     match role(core) {
         Role::Threads => {
+            crate::arch::irq::disable();
+            crate::arch::gic::init_worker_core();
             mark_online();
             log::debug!("core {}: thread worker", core);
             loop {
                 if !run_thread_task() {
-                    unsafe { asm!("wfe", options(nomem, nostack)); }
+                    sleep_until_kicked();
                 }
             }
         }
         Role::Async => {
+            crate::arch::irq::disable();
+            crate::arch::gic::init_worker_core();
             mark_online();
             log::debug!("core {}: async executor", core);
             loop {
                 if !run_async_task() {
-                    unsafe { asm!("wfe", options(nomem, nostack)); }
+                    sleep_until_kicked();
                 }
             }
         }

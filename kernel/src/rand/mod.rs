@@ -134,6 +134,11 @@ pub mod tests {
 
     /// Not a check, a measurement: how much the generator saves.
     fn test_rand_is_faster_than_rndr() {
+        // hvf's host CPU has no RNDR; there's nothing to compare against.
+        if !super::has_rndr() {
+            log::info!("no RNDR on this CPU: nothing to measure");
+            return;
+        }
         let mut buf = vec![0u8; 256 * 1024];
         let started = timer::now();
         super::fill(&mut buf);
