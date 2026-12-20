@@ -547,11 +547,18 @@ $(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
 #             packed by ports/otp/elixir_cmd.exs), which KOS runs on Erlang
 #             (make otp, with Elixir installed). Left out without `elixir`
 #             on the PATH (or ELIXIR=).
+#   .gleam    Gleam: one module has `pub fn main(args: List(String))` (an
+#             Int result is the exit status), with Gleam's stdlib. Built by
+#             ports/otp/gleam_cmd.sh in the project ports/otp/gleam (which
+#             pins the stdlib's version) to a /bin/<name>.beams like
+#             Elixir's: the command's modules and the stdlib ones it uses.
+#             KOS runs it the same way (make otp). Left out without `gleam`
+#             on the PATH (or GLEAM=).
 # One language per command. Another language is three lines: its
 # extensions in CMD_EXTS, a CMD_LANG_.<ext> for each, and its CMD_DEPS_<lang>
 # and CMD_BUILD_<lang> (the recipe, making $@ from $^).
 
-CMD_EXTS     := c s S swift rs v ex
+CMD_EXTS     := c s S swift rs v ex gleam
 CMD_LANG_.c  := c
 CMD_LANG_.s  := c
 CMD_LANG_.S  := c
@@ -559,6 +566,7 @@ CMD_LANG_.swift := swift
 CMD_LANG_.rs := rust
 CMD_LANG_.v  := v
 CMD_LANG_.ex := elixir
+CMD_LANG_.gleam := gleam
 
 CMD_DEPS_c   := $(LIBC_SRC) $(LIBC_H)
 CMD_BUILD_c   = $(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^)
@@ -612,7 +620,11 @@ endif
 ELIXIR       ?= $(shell command -v elixir 2>/dev/null)
 CMD_EX       := $(if $(ELIXIR),$(foreach n,$(CMD_NAMES),$(if $(filter elixir,$(call CMD_LANG_OF,$(n))),$(n))))
 CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter elixir,$(call CMD_LANG_OF,$(n))),,$(n)))
-CMD_BEAMS    := $(patsubst %,$(CMD_OUT)/disk/bin/%.beams,$(CMD_EX))
+# Gleam ones too.
+GLEAM        ?= $(shell command -v gleam 2>/dev/null)
+CMD_GLEAM    := $(if $(GLEAM),$(foreach n,$(CMD_NAMES),$(if $(filter gleam,$(call CMD_LANG_OF,$(n))),$(n))))
+CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter gleam,$(call CMD_LANG_OF,$(n))),,$(n)))
+CMD_BEAMS    := $(patsubst %,$(CMD_OUT)/disk/bin/%.beams,$(CMD_EX) $(CMD_GLEAM))
 
 CMD_PROGS    := $(patsubst %,$(CMD_OUT)/%.elf,$(CMD_NAMES))
 # Laid out as the disk will be: build/user/cmd/disk/bin/<name>.elf.b64.
@@ -629,6 +641,13 @@ $(CMD_OUT)/disk/bin/$(1).beams: $(call CMD_SRCS_OF,$(1)) ports/otp/elixir_cmd.ex
 	$(ELIXIR) ports/otp/elixir_cmd.exs $$@ $$(filter %.ex,$$^)
 endef
 $(foreach n,$(CMD_EX),$(eval $(call CMD_EX_RULE,$(n))))
+
+GLEAM_CMD_DEPS := ports/otp/gleam_cmd.sh ports/otp/pack_beams.escript ports/otp/gleam/gleam.toml ports/otp/gleam/manifest.toml
+define CMD_GLEAM_RULE
+$(CMD_OUT)/disk/bin/$(1).beams: $(call CMD_SRCS_OF,$(1)) $(GLEAM_CMD_DEPS) | $(CMD_OUT)/disk/bin
+	GLEAM=$(GLEAM) ports/otp/gleam_cmd.sh $$@ $$(filter %.gleam,$$^)
+endef
+$(foreach n,$(CMD_GLEAM),$(eval $(call CMD_GLEAM_RULE,$(n))))
 
 # Ports: software from elsewhere, built unchanged against the libc (see
 # each folder's KOS.md). They go in /bin like the system commands.

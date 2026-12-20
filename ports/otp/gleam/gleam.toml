@@ -1,0 +1,9 @@
+# The project every Gleam command in userspace/cmd is built in (by
+# ports/otp/gleam_cmd.sh). manifest.toml pins the stdlib, so a build only
+# needs the network the first time, to put it in ~/.cache/gleam.
+name = "kos_cmd"
+version = "1.0.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 0.44.0 and < 2.0.0"

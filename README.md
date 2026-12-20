@@ -242,7 +242,7 @@ Accounts and permissions live in `/.kos/` (KOS's `/etc`, and only root can read 
 
 - everything in `disk/` (K sources in `k/`, sounds in `sounds/`, images in `images/`, sample files);
 - every program in `userspace/prog/`, as `programs/<name>.elf.b64`;
-- every system command in `userspace/cmd/`, as `bin/<name>.elf.b64` (an Elixir one as `bin/<name>.beams`);
+- every system command in `userspace/cmd/`, as `bin/<name>.elf.b64` (an Elixir or Gleam one as `bin/<name>.beams`);
 - every Swift program in `userspace/swift/`, as `bin/<name>.elf.b64`, with the swift.org toolchain;
 - every game in `games/`, as `games/<name>.elf`;
 - `tcc`, as `bin/tcc.elf.b64`, with the libc's headers in `/.kos/include` and its libraries in `/.kos/lib/tcc`; and
@@ -715,7 +715,7 @@ A game folder with a `Cargo.toml` is a Rust game instead: a workspace member nam
 
 A `.c` file in `userspace/cmd/` is a system command instead: `make disk` puts it in `/bin` (not the Programs window), and typing its name in the shell runs it, with whatever follows as its arguments. `args()` / `get_argv()` in `sys.h` read them. `userspace/cmd/grep.c` is the first one: `grep [-i] [-n] <text> [file]...`, which reads stdin with no file, so it works in a pipe (as do `wc` and `sha256`), and exits with 0 if a line matched and 1 if none did. `run` and `bg` pass arguments too: `run /programs/prog.elf.b64 a b`. Programs in `/programs` run by name too, but a command in `/bin` wins if both have the name. A command may also be a plain `.elf` (as `make otp`'s `erl`, `elixir` and `iex` are); `<name>.elf.b64` wins over `<name>.elf` in the same folder.
 
-A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd/<name>/`, whose files are built together. The extension says the language, one per command: C or assembly (`.c`, `.s`, `.S`), Embedded Swift (`.swift`, with the frameworks: see [In Swift](#in-swift)), Rust (`.rs`), V (`.v`: [In V](#in-v)) or Elixir (`.ex`). A Rust command is `#![no_std]` and `#![no_main]`, with a panic handler and either `#[unsafe(no_mangle)] extern "C" fn main(argc: i32, argv: *const *const c_char) -> i32`, which the libc's `_start` calls, or a `_start` of its own; a folder's crate root is `main.rs`, and it can't have dependencies. Commands whose toolchain is missing (swift.org's Swift, `v`, `elixir`) are left out of the disk. The Makefile's "system commands" section has the details, including how to add another language.
+A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd/<name>/`, whose files are built together. The extension says the language, one per command: C or assembly (`.c`, `.s`, `.S`), Embedded Swift (`.swift`, with the frameworks: see [In Swift](#in-swift)), Rust (`.rs`), V (`.v`: [In V](#in-v)), Elixir (`.ex`) or Gleam (`.gleam`). A Rust command is `#![no_std]` and `#![no_main]`, with a panic handler and either `#[unsafe(no_mangle)] extern "C" fn main(argc: i32, argv: *const *const c_char) -> i32`, which the libc's `_start` calls, or a `_start` of its own; a folder's crate root is `main.rs`, and it can't have dependencies. Commands whose toolchain is missing (swift.org's Swift, `v`, `elixir`, `gleam`) are left out of the disk. The Makefile's "system commands" section has the details, including how to add another language.
 
 `ssh [-p port] user@host [command]` logs in to another computer with a password (OpenSSH servers work out of the box: curve25519-sha256, ssh-ed25519 host keys, aes256-gcm@openssh.com), or runs one command there. The Terminal is line-based, so it is too: each line typed goes to the remote shell and the output comes back with escape codes stripped, so full-screen programs like vim don't work; `~.` on its own disconnects. Host keys are remembered in `/.kos/ssh/known_hosts`, and a changed one is refused. X25519 and Ed25519 are in the libc's `crypto.c`, alongside the kernel's hashes and ciphers.
 
@@ -762,6 +762,8 @@ For editor completion, `make swift-lsp` writes `compile_commands.json` for sourc
 A command in `userspace/cmd/` can be a [V](https://vlang.io) file (`<name>.v`, or a folder of them), with V's standard library: `os.args`, `os.read_file`, `strings`, `math`... `v` turns it into C, which is built against KOS's C library plus `userspace/v/` (what V's C wants that the libc lacks: `v3_gettid`). It runs without a garbage collector (`-gc none`): memory goes back when the program exits. `v` must be on the PATH (or give `V=`); without it, `make disk` leaves the V commands out. `userspace/cmd/seq.v` is the first: `seq [-s sep] [first [step]] last`.
 
 A command can also be an Elixir file (`<name>.ex`, or a folder of them) with a module that has `main(args)`. `args` is a list of strings, and an integer result is the exit status. `make disk` compiles it with this computer's `elixir` to BEAM bytecode: every module, packed into `/bin/<name>.beams` (by `ports/otp/elixir_cmd.exs`). Typing its name runs it on Erlang, like any other command, in pipes too: KOS's loader starts a `.beams` file with `/bin/elixir`, which loads its modules and calls `main/1`. It needs `make otp` with Elixir installed. Without `elixir` on the PATH (or with `ELIXIR=`), `make disk` leaves Elixir commands out. `userspace/cmd/freq.ex` is the first: `freq [file]...` counts words, most common first. Under QEMU's emulation an Elixir command takes about 50 seconds to start, mostly Elixir starting up.
+
+A command can be Gleam too (`<name>.gleam`, or a folder of them), with a module that has `pub fn main(args: List(String))`; if it returns an `Int`, that's the exit status. Gleam compiles to BEAM bytecode as well: `make disk` builds it with this computer's `gleam` (`ports/otp/gleam_cmd.sh`, in the project `ports/otp/gleam`, whose `manifest.toml` pins `gleam_stdlib`; the first build downloads it into `~/.cache/gleam`), and packs the command's modules and the stdlib ones it uses into `/bin/<name>.beams`, which KOS runs just like an Elixir command's. A module can't share a name with an Erlang module (`lists.gleam`, say). Without `gleam` on the PATH (or with `GLEAM=`), `make disk` leaves Gleam commands out.
 
 ### In K
 
@@ -838,7 +840,7 @@ userspace/
   v/                   what V's generated C needs beyond the libc
 games/                 games, one per folder, in /games (C, or Rust with a Cargo.toml)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
-ports/otp/             Erlang/OTP 29.2: build script, one patch, /bin/erl launcher (make otp), Elixir commands' compiler and runner (elixir_cmd.exs, kos_cmd.erl)
+ports/otp/             Erlang/OTP 29.2: build script, one patch, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)
 tools/assistant/       K-AI's training: intents, data generator, model, tests, export
