@@ -7,6 +7,7 @@
 //! The loader task also cleans up after programs that have exited.
 
 pub mod elf;
+pub mod kbin;
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -244,7 +245,7 @@ fn new_process(name: &str, args: &str, console: Console, stdio: Option<[Fd; 3]>,
 fn load_and_start(mut new: NewProcess, name: &str, image: &[u8], kbin: bool, console: Console) -> Result<TaskId, String> {
     use alloc::format;
     let loaded = if kbin {
-        crate::k::load::load_kbin(image, USER_BASE..HEAP_LIMIT, &mut new).map_err(|e| format!("bad K program: {:?}", e))
+        crate::loader::kbin::load_kbin(image, USER_BASE..HEAP_LIMIT, &mut new).map_err(|e| format!("bad K program: {:?}", e))
     } else {
         load_elf(image, USER_BASE, USER_BASE..HEAP_LIMIT, &mut new).map_err(|e| format!("bad ELF: {:?}", e))
     };

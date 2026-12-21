@@ -5,6 +5,7 @@ members = [
     "kernel/crates/kos-derive",
     "kernel/crates/lighthouse",
     "kernel/crates/kai",
+    "kernel/crates/k",
     "bootloader",
     "tools/mkdisk",
     "tools/kos-cc",

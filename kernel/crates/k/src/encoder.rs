@@ -154,7 +154,6 @@ pub mod tests {
     //! confirming the resulting mnemonic and operands match. See the
     //! commit/PR history (or re-run `examples/dump_encodings.rs` piped
     //! through objdump) to reproduce that verification.
-    use crate::println;
     use super::*;
 
     fn test_movz_movk() {
@@ -255,7 +254,7 @@ pub mod tests {
         assert_eq!(LR, 30);
     }
 
-    pub fn run() {
+    pub fn run(h: &dyn crate::test::Harness) {
         let tests: &[&dyn crate::test::Test] = &[
             &test_movz_movk,
             &test_add_sub_imm,
@@ -271,10 +270,6 @@ pub mod tests {
             &test_condition_code_pairing_invariant,
             &test_registers_distinct_from_encodable_range,
         ];
-        println!("Running {} tests", tests.len());
-        for test in tests {
-            test.run();
-        }
-        println!("OK");
+        crate::test::run_all(h, tests, Some("OK"));
     }
 }

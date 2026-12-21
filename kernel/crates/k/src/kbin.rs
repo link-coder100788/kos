@@ -30,7 +30,6 @@ pub fn write(entry_address: u64, code: &[u8], data: &[u8]) -> Vec<u8> {
 
 #[cfg(feature = "test")]
 pub mod tests {
-    use crate::println;
     use super::*;
     use alloc::vec;
 
@@ -86,7 +85,7 @@ pub mod tests {
         assert_eq!(4 + 4 + 8 + 8 + 8, 32);
     }
 
-    pub fn run() {
+    pub fn run(h: &dyn crate::test::Harness) {
         let tests: &[&dyn crate::test::Test] = &[
             &test_magic_bytes,
             &test_version_field,
@@ -97,10 +96,6 @@ pub mod tests {
             &test_empty_code_and_data,
             &test_header_is_32_bytes,
         ];
-        println!("Running {} tests", tests.len());
-        for test in tests {
-            test.run();
-        }
-        println!("OK");
+        crate::test::run_all(h, tests, Some("OK"));
     }
 }

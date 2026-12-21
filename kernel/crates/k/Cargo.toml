@@ -1,0 +1,15 @@
+[package]
+name = "k"
+version = "0.1.0"
+edition = "2024"
+description = "kc, the compiler for the K language: lexer, parser, typechecker, IR, AArch64 codegen and KBIN writer (no_std)"
+
+[features]
+# The kernel's `test` feature turns this on, so `make test` runs the
+# compiler's tests at boot (see `test`).
+test = []
+
+[dependencies.hashbrown]
+version = "0.17.1"
+default-features = false
+features = ["alloc", "default-hasher"]

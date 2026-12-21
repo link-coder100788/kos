@@ -634,6 +634,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "k"
+version = "0.1.0"
+dependencies = [
+ "hashbrown",
+]
+
+[[package]]
 name = "kai"
 version = "0.1.0"
 dependencies = [
@@ -671,6 +678,7 @@ dependencies = [
  "hashbrown",
  "heic",
  "hmac",
+ "k",
  "kai",
  "kos-derive",
  "lazy_static",

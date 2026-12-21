@@ -10,6 +10,7 @@
 //! `logout` ends their programs and windows and asks again.
 
 pub mod fs;
+pub mod kc;
 
 use alloc::borrow::ToOwned;
 use alloc::string::String;
@@ -33,7 +34,7 @@ enum UartCommand<'a> {
     TestHash(&'a str),
     DumpRegs,
     AllDump,
-    KShellCommand(crate::k::shell::KShellCommand),
+    KShellCommand(crate::shell::kc::KShellCommand),
     TestCoreRestart,
     HeapTest,
     Net,
@@ -96,7 +97,7 @@ impl<'a> UartCommand<'a> {
             return Some(UartCommand::Mmu(arg.trim()));
         }
         if s == "k" || s.starts_with("k ") {
-            return match crate::k::shell::KShellCommand::parse(s[1..].trim()) {
+            return match crate::shell::kc::KShellCommand::parse(s[1..].trim()) {
                 Some(command) => Some(UartCommand::KShellCommand(command)),
                 None => {
                     println!("k: usage: k build|run|ast|tokenize|modules|semantic|ir|disassemble <file>");

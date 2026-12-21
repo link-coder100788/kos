@@ -1,7 +1,8 @@
 //! System-wide counters, shown by the shell's `stats` command.
 
 use core::sync::atomic::{AtomicU64, Ordering};
-use crate::{k::ast::Type::I64, println};
+use crate::println;
+use k::ast::Type::I64;
 
 pub static CONTEXT_SWITCHES: AtomicU64 = AtomicU64::new(0);
 pub static TASKS_SPAWNED: AtomicU64 = AtomicU64::new(0);

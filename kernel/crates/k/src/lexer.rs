@@ -242,7 +242,6 @@ impl<'a> Lexer<'a> {
 
 #[cfg(feature = "test")]
 pub mod tests {
-    use crate::{println, test};
     use super::*;
     use alloc::vec;
 
@@ -380,7 +379,7 @@ pub mod tests {
         assert!(e.contains("unexpected byte"));
     }
 
-    pub fn run() {
+    pub fn run(h: &dyn crate::test::Harness) {
         let tests: &[&dyn crate::test::Test] = &[
             &test_empty_input,
             &test_whitespace_only,
@@ -406,10 +405,6 @@ pub mod tests {
             &test_full_function_snippet,
             &test_unexpected_byte_errors,
         ];
-        println!("Running {} tests", tests.len());
-        for test in tests {
-            test.run();
-        }
-        println!("OK");
+        crate::test::run_all(h, tests, Some("OK"));
     }
 }

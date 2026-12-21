@@ -553,9 +553,8 @@ fn lower_expr(e: &Expr, ctx: &mut FnCtx, out: &mut Vec<Ir>) {
 #[cfg(feature = "test")]
 pub mod tests {
     use super::*;
-    use crate::k::parser::parse;
-    use crate::k::typecheck::analyze;
-    use crate::println;
+    use crate::parser::parse;
+    use crate::typecheck::analyze;
 
     fn lower_fn(src: &str, fn_name: &str) -> Vec<Ir> {
         let m = parse(src).expect("parse");
@@ -623,7 +622,7 @@ pub mod tests {
         assert_eq!(&body[0..3], &[
             Ir::PushImm(1),
             Ir::PushImm(2),
-            Ir::BinOp(crate::k::ast::BinOp::Add),
+            Ir::BinOp(crate::ast::BinOp::Add),
         ]);
     }
 
@@ -712,7 +711,7 @@ pub mod tests {
         assert_eq!(body[start + 2], Ir::Dup);
         assert_eq!(body[start + 3], Ir::Load(8, false));
         assert_eq!(body[start + 4], Ir::PushImm(1));
-        assert_eq!(body[start + 5], Ir::BinOp(crate::k::ast::BinOp::Add));
+        assert_eq!(body[start + 5], Ir::BinOp(crate::ast::BinOp::Add));
         assert_eq!(body[start + 6], Ir::Swap);
         assert_eq!(body[start + 7], Ir::Store(8));
     }
@@ -720,14 +719,14 @@ pub mod tests {
     fn test_postdecr_uses_sub() {
         let src = "module m; fn main() { mut x: u64 = 0; x--; }";
         let body = lower_main(src);
-        assert!(body.contains(&Ir::BinOp(crate::k::ast::BinOp::Sub)));
+        assert!(body.contains(&Ir::BinOp(crate::ast::BinOp::Sub)));
     }
 
     fn test_match_lowers_to_equality_chain() {
         let src = "module m; enum S { A, B, C } fn main() { let s: S = S.B; \
                     match s { S.A => { } S.B => { } S.C => { } } }";
         let body = lower_main(src);
-        let eq_count = body.iter().filter(|op| matches!(op, Ir::BinOp(crate::k::ast::BinOp::Eq))).count();
+        let eq_count = body.iter().filter(|op| matches!(op, Ir::BinOp(crate::ast::BinOp::Eq))).count();
         assert_eq!(eq_count, 3);
         assert!(body.contains(&Ir::PushImm(0)));
         assert!(body.contains(&Ir::PushImm(1)));
@@ -805,7 +804,7 @@ pub mod tests {
 
     fn test_bitwise_and_shift_ops_lower() {
         let body = lower_main("module m; fn main() { let x: u64 = (1 & 2) | (3 ^ 4); let y: u64 = 1 << 2; let z: u64 = 8 >> 1; }");
-        use crate::k::ast::BinOp::*;
+        use crate::ast::BinOp::*;
         assert!(body.contains(&Ir::BinOp(BitAnd)));
         assert!(body.contains(&Ir::BinOp(BitOr)));
         assert!(body.contains(&Ir::BinOp(BitXor)));
@@ -820,7 +819,7 @@ pub mod tests {
         assert!(body.contains(&Ir::BitNot));
     }
 
-    pub fn run() {
+    pub fn run(h: &dyn crate::test::Harness) {
         let tests: &[&dyn crate::test::Test] = &[
             &test_empty_function_just_returns,
             &test_let_with_init_pushes_value_then_addr_then_stores,
@@ -855,10 +854,6 @@ pub mod tests {
             &test_bitwise_and_shift_ops_lower,
             &test_unary_ops_lower,
         ];
-        println!("Running {} tests", tests.len());
-        for test in tests {
-            test.run();
-        }
-        println!("OK");
+        crate::test::run_all(h, tests, Some("OK"));
     }
 }

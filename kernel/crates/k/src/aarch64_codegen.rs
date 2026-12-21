@@ -21,7 +21,7 @@ use super::encoder as e;
 use super::ir::*;
 use hashbrown::HashMap;
 use alloc::string::String;
-use alloc::string::ToString;
+#[cfg(feature = "test")]
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -451,15 +451,13 @@ fn emit_op(
 #[cfg(feature = "test")]
 pub mod tests {
     use super::*;
-    use crate::k::parser::parse;
-    use crate::k::typecheck::analyze;
-    use crate::println;
-    use alloc::format;
+    use crate::parser::parse;
+    use crate::typecheck::analyze;
 
     fn compile(src: &str) -> CodegenOutput {
         let m = parse(src).expect("parse");
         let sema = analyze(&m).expect("analyze");
-        let prog = crate::k::ir::lower(&m, &sema);
+        let prog = crate::ir::lower(&m, &sema);
         generate(&prog)
     }
 
@@ -497,7 +495,7 @@ pub mod tests {
     }
 
     fn test_binop_len_matches_expected_categories() {
-        use crate::k::ast::BinOp::*;
+        use crate::ast::BinOp::*;
         assert_eq!(binop_len(Add), 1);
         assert_eq!(binop_len(Mod), 2);
         assert_eq!(binop_len(Eq), 2);
@@ -506,7 +504,7 @@ pub mod tests {
     }
 
     fn test_op_len_matches_hand_count_for_each_variant() {
-        use crate::k::ast::BinOp;
+        use crate::ast::BinOp;
         assert_eq!(op_len(&Ir::PushImm(0)), 2); // 1 movz + 1 push
         assert_eq!(op_len(&Ir::Load(8, false)), 3);
         assert_eq!(op_len(&Ir::Store(8)), 3);
@@ -593,7 +591,7 @@ pub mod tests {
         assert!(!out.code.is_empty());
     }
 
-    pub fn run() {
+    pub fn run(h: &dyn crate::test::Harness) {
         let tests: &[&dyn crate::test::Test] = &[
             &test_imm_move_words_zero,
             &test_imm_move_words_single_chunk,
@@ -614,10 +612,6 @@ pub mod tests {
             &test_multiple_functions_get_distinct_addresses,
             &test_struct_pointer_and_arrow_field_compiles,
         ];
-        println!("Running {} tests", tests.len());
-        for test in tests {
-            test.run();
-        }
-        println!("All tests passed");
+        crate::test::run_all(h, tests, Some("All tests passed"));
     }
 }

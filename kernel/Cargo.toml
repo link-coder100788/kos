@@ -6,6 +6,7 @@ edition = "2024"
 
 [dependencies]
 kos-derive = { path = "crates/kos-derive" }
+k = { path = "crates/k" }
 
 [dependencies.hashbrown]
 version = "0.17.1"
@@ -116,7 +117,7 @@ features = ["alloc", "password-hash"]
 [features]
 test_exec = []
 test_alloc_overflow = []
-test = []
+test = ["k/test"]
 restart_secondary = []
 # Build for a Raspberry Pi 5 instead of QEMU's virt board (`make pi`).
 pi5 = []

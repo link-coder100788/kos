@@ -22,7 +22,6 @@ mod drivers;
 mod fd;
 mod filesys;
 mod init;
-mod k;
 mod loader;
 mod klog;
 mod mm;

@@ -1,6 +1,7 @@
 use alloc::string::{String, ToString};
 
-use crate::{filesys::{backend::FsError, fs_ipc::{FsRequest, FsResponse, fs_call}, }, shell::fs::current_cwd, k::{aarch64_codegen, ir, kbin, parser, typecheck}, println};
+use crate::{filesys::{backend::FsError, fs_ipc::{FsRequest, FsResponse, fs_call}, }, shell::fs::current_cwd, println};
+use k::{aarch64_codegen, ir, kbin, parser, typecheck};
 
 pub enum KShellCommand {
     Build(String),

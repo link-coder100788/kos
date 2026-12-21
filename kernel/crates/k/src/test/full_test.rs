@@ -5,7 +5,7 @@
 // compiler itself uses (so a regression in either the compiler or the test
 // would have to accidentally agree with itself to slip through undetected).
 
-use super::super::{aarch64_codegen, encoder, ir, kbin, parser, typecheck};
+use crate::{aarch64_codegen, encoder, ir, kbin, parser, typecheck};
 use alloc::vec::Vec;
 use alloc::vec;
 
@@ -302,7 +302,7 @@ fn test_full_program_deterministic_across_runs() {
     assert_eq!(bin1, bin2);
 }
 
-pub fn run() {
+pub fn run(h: &dyn crate::test::Harness) {
     let tests: &[&dyn crate::test::Test] = &[
         &test_full_program_parses_typechecks_and_compiles,
         &test_full_program_has_all_six_functions,
@@ -316,8 +316,5 @@ pub fn run() {
         &test_full_program_contains_ret_instruction_for_every_function,
         &test_full_program_deterministic_across_runs,
     ];
-    crate::println!("Running {} tests", tests.len());
-    for test in tests {
-        test.run();
-    }
+    crate::test::run_all(h, tests, None);
 }

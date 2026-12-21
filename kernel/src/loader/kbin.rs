@@ -40,7 +40,7 @@ pub enum KbinLoadError {
 /// Copies a KBIN image's code and data sections into `mem` at the address
 /// baked into its header, which must be inside `region`. Returns the entry
 /// point and where the image ends.
-pub fn load_kbin(kbin_bytes: &[u8], region: Range<usize>, mem: &mut dyn crate::loader::ProgramMemory) -> Result<(usize, usize), KbinLoadError> {
+pub fn load_kbin(kbin_bytes: &[u8], region: Range<usize>, mem: &mut dyn super::ProgramMemory) -> Result<(usize, usize), KbinLoadError> {
     if kbin_bytes.len() < KBIN_HEADER_LEN {
         return Err(KbinLoadError::TooShort);
     }

@@ -10,7 +10,7 @@ use crate::arch::{exceptions, gic, psci, smp, stacktrace, timer};
 use crate::arch::timer::delay_ms;
 use crate::mm::{self, allocator};
 use crate::sections::*;
-use crate::{filesys, k, loader, println, scheduler, shell, ui};
+use crate::{filesys, loader, println, scheduler, shell, ui};
 
 #[initcall(level = InitLevel::early, priority = 1)]
 pub fn r_zero_bss() {
@@ -159,23 +159,23 @@ fn test_if_enabled() {
     if cfg!(feature = "test") {
         println!("Running tests");
         #[cfg(feature = "test")]
-        k::aarch64_codegen::tests::run();
+        k::aarch64_codegen::tests::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
-        k::ast::tests::run();
+        k::ast::tests::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
-        k::encoder::tests::run();
+        k::encoder::tests::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
-        k::ir::tests::run();
+        k::ir::tests::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
-        k::kbin::tests::run();
+        k::kbin::tests::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
-        k::lexer::tests::run();
+        k::lexer::tests::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
-        k::parser::tests::run();
+        k::parser::tests::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
-        k::typecheck::tests::run();
+        k::typecheck::tests::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
-        k::test::full_test::run();
+        k::test::full_test::run(&crate::test::KHarness);
         #[cfg(feature = "test")]
         crate::fd::tests::run();
         #[cfg(feature = "test")]

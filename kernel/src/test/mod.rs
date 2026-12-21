@@ -28,10 +28,28 @@ impl<T> Test for T
 where T: Fn(),
 {
     fn run(&self) {
-        println!("{}...\t", core::any::type_name::<T>());
-        self();
-        println!("OK");
-        PASSED.fetch_add(1, Ordering::Relaxed);
+        run_one(core::any::type_name::<T>(), self);
+    }
+}
+
+fn run_one(name: &str, f: &dyn Fn()) {
+    println!("{}...\t", name);
+    f();
+    println!("OK");
+    PASSED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Runs the K compiler's tests (the `k` crate) the same way as ours.
+#[cfg(feature = "test")]
+pub struct KHarness;
+
+#[cfg(feature = "test")]
+impl k::test::Harness for KHarness {
+    fn print(&self, args: core::fmt::Arguments) {
+        println!("{}", args);
+    }
+    fn run(&self, test: &dyn k::test::Test) {
+        run_one(test.name(), &|| test.call());
     }
 }
 

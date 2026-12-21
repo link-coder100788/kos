@@ -122,7 +122,6 @@ pub enum BinOp {
 
 #[cfg(feature = "test")]
 pub mod tests {
-    use crate::println;
     use super::*;
     use alloc::string::ToString;
  
@@ -169,7 +168,7 @@ pub mod tests {
         assert!(!Type::Pointer(Box::new(Type::I64)).is_signed());
     }
 
-    pub fn run() {
+    pub fn run(h: &dyn crate::test::Harness) {
         let tests: &[&dyn crate::test::Test] = &[
             &test_integer_type_sizes,
             &test_other_type_sizes,
@@ -177,10 +176,6 @@ pub mod tests {
             &test_named_type_placeholder_size,
             &test_is_signed,
         ];
-        println!("Running {} tests", tests.len());
-        for test in tests {
-            test.run();
-        }
-        println!("OK");
+        crate::test::run_all(h, tests, Some("OK"));
     }
 }

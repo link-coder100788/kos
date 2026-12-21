@@ -256,12 +256,11 @@ fn check_expr(sema: &Sema, e: &Expr, scope: &Scope) -> Result<(), String> {
     }
 }
 
-//#[cfg(feature = "test")]
+#[cfg(feature = "test")]
 pub mod tests {
     use super::*;
-    use crate::k::parser::parse;
+    use crate::parser::parse;
     use alloc::boxed::Box;
-    use crate::println;
 
     fn ok(src: &str) -> Sema {
         let m = parse(src).expect("parse should succeed");
@@ -466,7 +465,7 @@ pub mod tests {
         ok(src);
     }
 
-    pub fn run() {
+    pub fn run(h: &dyn crate::test::Harness) {
         let tests: &[&dyn crate::test::Test] = &[
             &test_minimal_valid_program,
             &test_missing_main_errors,
@@ -504,10 +503,6 @@ pub mod tests {
             &test_pointer_and_array_and_struct_full_check_ok,
             &test_match_arms_checked,
         ];
-        println!("Running {} tests", tests.len());
-        for test in tests {
-            test.run();
-        }
-        println!("OK");
+        crate::test::run_all(h, tests, Some("OK"));
     }
 }

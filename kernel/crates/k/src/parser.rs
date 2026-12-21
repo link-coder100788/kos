@@ -498,7 +498,6 @@ pub fn parse(src: &str) -> PResult<Module> {
 
 #[cfg(feature = "test")]
 pub mod tests {
-    use crate::println;
     use super::*;
     use alloc::string::ToString;
  
@@ -989,7 +988,7 @@ pub mod tests {
         assert_eq!(m.items.len(), 4);
     }
 
-    pub fn run() {
+    pub fn run(h: &dyn crate::test::Harness) {
         let tests: &[&dyn crate::test::Test] = &[
             &test_minimal_module,
             &test_missing_module_keyword_errors,
@@ -1035,10 +1034,6 @@ pub mod tests {
             &test_missing_type_errors,
             &test_full_program_all_constructs,
         ];
-        println!("Running {} tests", tests.len());
-        for test in tests {
-            test.run();
-        }
-        println!("OK");
+        crate::test::run_all(h, tests, Some("OK"));
     }
 }
