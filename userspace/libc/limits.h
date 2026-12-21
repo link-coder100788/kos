@@ -30,5 +30,10 @@
 #define PATH_MAX 4096
 // The most bytes a character can take (UTF-8: 4).
 #define MB_LEN_MAX 4
+// regex.h: the most a {m,n} repeat may count, and the longest [:class:]
+// name.
+#define RE_DUP_MAX 255
+#define CHARCLASS_NAME_MAX 14
+#define SSIZE_MAX LONG_MAX
 
 #endif //C_LIMITS_H

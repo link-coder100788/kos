@@ -44,6 +44,8 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 | `sys/socket.h`, `netinet/in.h`, `netinet/tcp.h`, `arpa/inet.h`, `netdb.h`, `sys/un.h` | BSD sockets (TCP, UDP), `getaddrinfo`, `gethostbyname`, `inet_pton`... |
 | `sys/uio.h` | `readv`, `writev` |
 | `termios.h`, `sys/ioctl.h` | `tcgetattr`/`tcsetattr`/`tcflush`, `cfmakeraw`, `TIOCGWINSZ`, `FIONBIO` |
+| `regex.h` | `regcomp`, `regexec`, `regerror`, `regfree`: POSIX basic and extended regular expressions (musl's, in `regex/`) |
+| `wctype.h` | `iswalpha`, `towlower`, `wctype`/`iswctype`... (ASCII exactly; above it, a rough guess: no Unicode tables) |
 | `term.h`, `curses.h`, `termcap.h` | terminfo and termcap for the console: `setupterm`, `tigetstr`/`tigetnum`/`tigetflag`, `tparm`, `tputs`, `tgetent`, `tgetstr`, `tgoto` (no curses windows) |
 | `sys/resource.h`, `sys/times.h` | `getrlimit`, `setrlimit`, `getrusage`, `times` |
 | `sys/utsname.h`, `sys/param.h` | `uname`; BSD constants |
@@ -121,6 +123,8 @@ The headers say each of these where it applies. They're collected here so portin
 | `process.c` | `spawn.h`, the exec family, `getppid`, `sys/wait.h` |
 | `posix.c` | `sys/mman.h`, POSIX clocks and sleeping, `signal.h`, `poll`/`select`, `readv`/`writev`, `termios.h`, `sys/resource.h`, `pwd.h`, `dlfcn.h`, `getopt` and the rest of `unistd.h` |
 | `socket.c` | `sys/socket.h`, `arpa/inet.h`, `netdb.h` |
+| `regex/` | `regex.h`: musl 1.2.5's TRE matcher, almost unchanged (see `regex/README.md`) |
+| `wctype.c` | `wctype.h` |
 | `terminfo.c` | `term.h`: one built-in terminal, "kos" (VT100/xterm-like), as there's no terminfo database |
 | `pthread.c` | `pthread.h`, `semaphore.h`, `errno` per thread, the library's own lock |
 | `atomic.s` | Atomic compare-and-swap, swap and add, and the thread pointer (as encodings: tcc's assembler can't write them) |

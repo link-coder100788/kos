@@ -1577,6 +1577,62 @@ int main(int argc, char** argv) {
     remove_file(PROGRAM);
 }
 
+/// regex.h (musl's TRE, userspace/libc/regex): extended and basic syntax,
+/// submatches, REG_ICASE, classes, back references, REG_NEWLINE, UTF-8
+/// and error messages, compiled by tcc on KOS.
+fn test_regex() {
+    const SOURCE: &str = "/regex.c";
+    const PROGRAM: &str = "/regex.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <string.h>
+#include <regex.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s\n", __LINE__, #c); failures++; } } while (0)
+
+static int matches(const char* pattern, int flags, const char* text) {
+    regex_t re;
+    if (regcomp(&re, pattern, flags | REG_NOSUB)) return -1;
+    int r = regexec(&re, text, 0, 0, 0) == 0;
+    regfree(&re);
+    return r;
+}
+
+int main(void) {
+    regex_t re;
+    regmatch_t m[3];
+    CHECK(regcomp(&re, "([a-z]+)@([a-z]+)\\.com", REG_EXTENDED) == 0 && re.re_nsub == 2);
+    CHECK(regexec(&re, "mail bob@kos.com now", 3, m, 0) == 0);
+    CHECK(m[0].rm_so == 5 && m[0].rm_eo == 16 && m[1].rm_so == 5 && m[1].rm_eo == 8 && m[2].rm_so == 9 && m[2].rm_eo == 12);
+    CHECK(regexec(&re, "nobody here", 0, 0, 0) == REG_NOMATCH);
+    regfree(&re);
+
+    CHECK(matches("^KOS$", REG_EXTENDED | REG_ICASE, "kos") == 1);
+    CHECK(matches("^[[:digit:]]{3}-[[:alpha:]]+$", REG_EXTENDED, "123-abc") == 1);
+    CHECK(matches("^[[:digit:]]{3}$", REG_EXTENDED, "12a") == 0);
+    CHECK(matches("\\(ab\\)c\\1", 0, "xabcab") == 1);
+    CHECK(matches("a\\{2,3\\}", 0, "caab") == 1 && matches("^a\\{2,3\\}$", 0, "a") == 0);
+    CHECK(matches("^two$", REG_EXTENDED | REG_NEWLINE, "one\ntwo\nthree") == 1);
+    CHECK(matches("^two$", REG_EXTENDED, "one\ntwo\nthree") == 0);
+    CHECK(matches("^caf.$", REG_EXTENDED, "caf\xc3\xa9") == 1);
+    CHECK(matches("^[[:alpha:]]+$", REG_EXTENDED, "na\xc3\xafve") == 1);
+
+    char msg[64];
+    int e = regcomp(&re, "(unclosed", REG_EXTENDED);
+    CHECK(e == REG_EPAREN);
+    CHECK(regerror(e, &re, msg, sizeof msg) > 1 && !strcmp(msg, "Missing ')'"));
+    printf("%s\n", failures ? "failed" : "regex ok");
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc said:\n{}", printed);
+    let (status, printed) = run_program(PROGRAM, "", 20_000);
+    assert_eq!((status, printed.as_str()), (0, "regex ok\n"));
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// The Terminal window's copy of the console follows the ANSI escape codes
 /// libc's terminfo describes (Erlang's line editing uses them): carriage
 /// return, cursor left/right/up/down, erase to the end of the line, insert
@@ -2065,6 +2121,7 @@ pub fn run() {
         &test_exec_hands_over_the_console,
         &test_termios_raw_mode,
         &test_terminal_follows_escape_codes,
+        &test_regex,
         &test_thread_local_storage,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,

@@ -1,0 +1,35 @@
+#ifndef C_WCTYPE_H
+#define C_WCTYPE_H
+
+// Wide character classes (wctype.c). ASCII is classified exactly. Above
+// it, KOS has no Unicode tables: the Unicode spaces are spaces, other
+// printable characters count as letters (so words in any script match
+// [[:alpha:]] and \w), and case maps only within Latin-1.
+
+#include "wchar.h"
+
+typedef unsigned long wctype_t;
+typedef const int* wctrans_t;
+
+int iswalnum(wint_t c);
+int iswalpha(wint_t c);
+int iswblank(wint_t c);
+int iswcntrl(wint_t c);
+int iswdigit(wint_t c);
+int iswgraph(wint_t c);
+int iswlower(wint_t c);
+int iswprint(wint_t c);
+int iswpunct(wint_t c);
+int iswspace(wint_t c);
+int iswupper(wint_t c);
+int iswxdigit(wint_t c);
+wint_t towlower(wint_t c);
+wint_t towupper(wint_t c);
+// A class by name ("alpha", "digit"...; 0 if there's none), and whether c
+// is in it.
+wctype_t wctype(const char* name);
+int iswctype(wint_t c, wctype_t type);
+wctrans_t wctrans(const char* name);
+wint_t towctrans(wint_t c, wctrans_t t);
+
+#endif //C_WCTYPE_H

@@ -43,6 +43,8 @@
 #include "../../libc/arpa/inet.h"
 #include "../../libc/netdb.h"
 #include "../../libc/termios.h"
+#include "../../libc/regex.h"
+#include "../../libc/wctype.h"
 #include "../../libc/sys/ioctl.h"
 #include "../../libc/sys/resource.h"
 #include "../../libc/sys/times.h"
