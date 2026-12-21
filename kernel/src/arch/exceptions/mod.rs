@@ -115,6 +115,11 @@ fn panic(info: &PanicInfo) -> ! {
     }
     let core_id = crate::arch::psci::get_core_id();
     if core_id != 0 && cfg!(feature = "restart_secondary") { println!("Restarting core {}", core_id); crate::arch::exceptions::restart_core::restart_core(); }
+    // Only once: a panic while drawing it would otherwise come back here.
+    static DREW_PANIC_SCREEN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if !DREW_PANIC_SCREEN.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        crate::drivers::panic_screen::draw_panic_screen();
+    }
     #[cfg(feature = "pi5")] crate::drivers::led::blink_forever(5);
     loop {}
 }
