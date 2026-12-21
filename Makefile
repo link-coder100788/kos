@@ -257,17 +257,21 @@ doc:
 # where the Programs window lists them).
 
 USER_CC     := clang -target aarch64-none-elf -fuse-ld=lld -nostdlib \
-	-fPIE -static -Wl,-pie -Wl,--image-base=0
+	-fPIE -static -Wl,-pie -Wl,--image-base=0 -Wl,--gc-sections
 # -g for lldb (`kos prog`): build/user keeps the debug info, the copies on
 # the disk are stripped of it.
-USER_CFLAGS := -ffreestanding -Wall -g -I userspace/libc
+# -ffunction-sections and -fdata-sections let the linker's --gc-sections
+# drop what a program doesn't use, inside the libc objects too.
+USER_CFLAGS := -ffreestanding -Wall -g -ffunction-sections -fdata-sections -I userspace/libc
 # The C library: every .c, .s and .h in userspace/libc and its subfolders,
 # except crti/crtn (empty start files only /bin/tcc links). crt1.c is in:
 # its weak _start calls main() for a program that has no _start of its own.
 LIBC_SRC    := $(filter-out userspace/libc/crt/crti.c userspace/libc/crt/crtn.c,$(wildcard userspace/libc/*.c userspace/libc/*/*.c userspace/libc/*.s))
 LIBC_H      := $(wildcard userspace/libc/*.h userspace/libc/*/*.h)
+LIBC_A      := $(BUILD)/libc.a
 USER_OUT    := $(BUILD)/user
-# Every .c / .s file in userspace/prog is a program. C programs link the libc.
+# Every .c / .s file in userspace/prog is a program. C programs link the libc,
+# build/libc.a (made further down), so they only get the parts they use.
 USER_SRC    := $(wildcard userspace/prog/*.c userspace/prog/*.s)
 USER_PROGS  := $(patsubst userspace/prog/%,$(USER_OUT)/%.elf,$(basename $(USER_SRC)))
 USER_B64    := $(patsubst $(USER_OUT)/%,$(USER_OUT)/disk/programs/%.b64,$(USER_PROGS))
@@ -275,8 +279,8 @@ USER_B64    := $(patsubst $(USER_OUT)/%,$(USER_OUT)/disk/programs/%.b64,$(USER_P
 # down, after Swift, since they can be written in it: see "system commands".
 CMD_OUT     := $(USER_OUT)/cmd
 
-$(USER_OUT)/%.elf: userspace/prog/%.c $(LIBC_SRC) $(LIBC_H) | $(USER_OUT)
-	$(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s,$^)
+$(USER_OUT)/%.elf: userspace/prog/%.c $(LIBC_A) $(LIBC_H) | $(USER_OUT)
+	$(USER_CC) $(USER_CFLAGS) -o $@ $< $(LIBC_A)
 
 $(USER_OUT)/%.elf: userspace/prog/%.s | $(USER_OUT)
 	$(USER_CC) -o $@ $<
@@ -292,14 +296,15 @@ $(CMD_OUT)/disk/bin/%.elf.b64: $(CMD_OUT)/%.elf | $(CMD_OUT)/disk/bin
 	rm $@.tmp
 
 # ---- libc.a -------------------------------------------------------------
-# The C library as a static library, for programs built outside this
-# Makefile: link with build/libc.a and -I userspace/libc. Built like the
+# The C library as a static library, which every program links (and
+# programs built outside this Makefile can: link with build/libc.a and
+# -I userspace/libc). crt1.o's _start comes out of it only for a program
+# without its own, as the linker's entry symbol. Built like the
 # programs (PIE, debug info), with rust-ar (llvm-ar), which writes the
 # archive format lld expects; macOS's ar writes another.
 
 LIBC_OUT  := $(BUILD)/libc
 LIBC_OBJS := $(patsubst userspace/libc/%,$(LIBC_OUT)/%.o,$(basename $(LIBC_SRC)))
-LIBC_A    := $(BUILD)/libc.a
 # USER_CC without its link flags, which -c would only warn about.
 LIBC_CC   := clang -target aarch64-none-elf -fPIE
 
@@ -339,8 +344,8 @@ $(RUST_GAME_DEBUG): $(GAME_OUT)/debug/%.elf: $(LIBC_A) FORCE | $(GAME_OUT)/debug
 	cp $(TARGET)/$* $@
 
 .SECONDEXPANSION:
-$(GAME_OUT)/debug/%.elf: $$(wildcard games/$$*/*.c games/$$*/*.s) $(LIBC_SRC) $(LIBC_H) | $(GAME_OUT)/debug
-	$(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^)
+$(GAME_OUT)/debug/%.elf: $$(wildcard games/$$*/*.c games/$$*/*.s) $(LIBC_A) $(LIBC_H) | $(GAME_OUT)/debug
+	$(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^) $(LIBC_A)
 
 $(GAME_OUT)/disk/games/%.elf: $(GAME_OUT)/debug/%.elf | $(GAME_OUT)/disk/games
 	rust-objcopy --strip-debug $< $@
@@ -568,8 +573,8 @@ CMD_LANG_.v  := v
 CMD_LANG_.ex := elixir
 CMD_LANG_.gleam := gleam
 
-CMD_DEPS_c   := $(LIBC_SRC) $(LIBC_H)
-CMD_BUILD_c   = $(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^)
+CMD_DEPS_c   := $(LIBC_A) $(LIBC_H)
+CMD_BUILD_c   = $(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^) $(LIBC_A)
 
 CMD_DEPS_swift := $(FW_LIBS) $(LIBC_A)
 define CMD_BUILD_swift
@@ -655,8 +660,8 @@ LUA_SRC     := $(filter-out ports/lua/src/luac.c,$(wildcard ports/lua/src/*.c))
 CMD_PROGS   += $(CMD_OUT)/lua.elf
 CMD_B64     += $(CMD_OUT)/disk/bin/lua.elf.b64
 
-$(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(LIBC_SRC) $(LIBC_H) | $(CMD_OUT)
-	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(filter %.c %.s,$(LIBC_SRC))
+$(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(LIBC_A) $(LIBC_H) | $(CMD_OUT)
+	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(LIBC_A)
 
 user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64) $(CMD_BEAMS)
 
