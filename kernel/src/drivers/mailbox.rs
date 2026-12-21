@@ -101,8 +101,15 @@ fn send(words: &mut [u32], offset: u32) -> bool {
         }
         let code = read_volatile(page.add(1));
         if code != RESPONSE_OK {
-            log::warn!("mailbox: the firmware answered {:#x} (not {:#x}) for tags {:#x?}",
-                code, RESPONSE_OK, &words[..words.len().min(8)]);
+            // Each tag's third word gets bit 31 set if the firmware
+            // handled it, so the answer shows where it stopped.
+            let mut answer = [0u32; 32];
+            let n = words.len().min(answer.len());
+            for (i, w) in answer[..n].iter_mut().enumerate() {
+                *w = read_volatile(page.add(2 + i));
+            }
+            log::warn!("mailbox: the firmware answered {:#x} (not {:#x}); tags sent {:x?}, answered {:x?}",
+                code, RESPONSE_OK, words, &answer[..n]);
             return false;
         }
         for (i, w) in words.iter_mut().enumerate() {
