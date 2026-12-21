@@ -80,6 +80,20 @@ make pi         # just KOS for the Pi: build/kos-pi5.img
 
 To use the 3-pin debug connector between the HDMI ports instead, build with `make sdcard PI_UART=debug`. That UART also shows the firmware's own boot messages.
 
+#### Debugging without a serial cable
+
+The green ACT LED blinks to show how far the kernel got (`drivers/led.rs`):
+
+| LED | Meaning |
+|---|---|
+| 1 blink | the kernel started |
+| 2 blinks | early init done |
+| 3 blinks | middle init done |
+| stays on | late init done; the desktop should be up |
+| 5 blinks, repeating | kernel panic |
+
+The firmware also blinks the LED while it loads files, so the first blinks after power-on may be its own. The LED is pin 9 of the BCM2712's always-on GPIO block (`gio_aon`, physical `0x10_7d51_7c00`), wired active-low.
+
 The card has two partitions:
 - a FAT boot partition holding `config.txt` (from `tools/pi5/`), `kos-pi5.img` and the Pi 5's device tree, which `make sdcard` downloads from Raspberry Pi's firmware releases and checks against a hash;
 - KOS's disk, partition type `0xDA`.
