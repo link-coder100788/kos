@@ -272,3 +272,9 @@ pub fn available() -> bool {
 pub fn with<R>(f: impl FnOnce(&mut Snd) -> R) -> Option<R> {
     SND.lock().as_mut().map(f)
 }
+
+/// `with`, but None instead of waiting if someone holds the device (for
+/// the panic handler, whose core may be the one holding it).
+pub fn try_with<R>(f: impl FnOnce(&mut Snd) -> R) -> Option<R> {
+    SND.try_lock()?.as_mut().map(f)
+}

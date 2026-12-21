@@ -75,6 +75,20 @@ pub fn delay_ms(ms: u64) {
     }
 }
 
+/// Has the counter reached `deadline` (from `deadline_after_ms`)?
+pub fn passed(deadline: u64) -> bool {
+    read_cntvct() >= deadline
+}
+
+/// Busy-waits `ms` milliseconds, never touching the scheduler: for places
+/// that mustn't block, like the panic handler.
+pub fn spin_ms(ms: u64) {
+    let deadline = deadline_after_ms(ms);
+    while !passed(deadline) {
+        core::hint::spin_loop();
+    }
+}
+
 /// A future that completes `ms` milliseconds after it's created, without
 /// blocking the executor in the meantime.
 pub struct Delay {

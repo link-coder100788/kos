@@ -112,6 +112,40 @@ pub fn stop() -> Result<(), String> {
     set(Sound::Silent).map(drop)
 }
 
+/// For the panic handler: plays `hz` for `ms`, then silence, and returns
+/// once it's over. It feeds the device itself, busy-waiting, since the
+/// sound task may never run again, and it never waits for a lock (the
+/// panicking core may hold one) or allocates.
+pub fn panic_tone(hz: u32, ms: u64) {
+    if !available() {
+        return;
+    }
+    // Stop whatever the sound task was playing, in case it still runs. The
+    // old sound is leaked, not freed: the heap's lock may be held.
+    if let Some(mut voice) = VOICE.try_lock() {
+        core::mem::forget(core::mem::replace(&mut voice.sound, Sound::Silent));
+        voice.owner = None;
+    }
+    let Some(rate) = snd::try_with(|dev| dev.rate) else { return };
+    let mut synth = Synth { rate, phase: 0, last: Out::Quiet, gain: 0 };
+    let tone_end = crate::arch::timer::deadline_after_ms(ms);
+    // Then keep filling silence until the queued buffers have played.
+    let end = crate::arch::timer::deadline_after_ms(ms + (snd::PERIODS as u64 + 1) * snd::PERIOD_MS as u64);
+    while !crate::arch::timer::passed(end) {
+        let out = if crate::arch::timer::passed(tone_end) { Out::Quiet } else { Out::Tone(hz.clamp(MIN_HZ, MAX_HZ)) };
+        snd::try_with(|dev| {
+            while let Some(i) = dev.reap() {
+                let channels = dev.channels as usize;
+                for frame in dev.samples(i).chunks_exact_mut(channels) {
+                    frame.fill(synth.next(out));
+                }
+                dev.submit(i);
+            }
+        });
+        core::hint::spin_loop();
+    }
+}
+
 /// A short beep, in the background: returns its id for `finished`.
 pub fn beep() -> Result<u64, String> {
     set(song(vec![Note { hz: 880, ms: 120 }]))
