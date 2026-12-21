@@ -165,23 +165,39 @@ mod firmware {
     use crate::mm::layout::{phys_to_virt, RAM_START};
 
     const BLOCK: usize = 2 * 1024 * 1024;
-    /// Its kernel address (0 = none yet), row pitch, and whether its
-    /// pixels have red and blue swapped from KOS's.
+    /// Its kernel address (0 = none yet), row pitch, bytes per pixel (2
+    /// or 4), whether its pixels have red and blue swapped from KOS's, and
+    /// where KOS's screen starts in it (centred when it's bigger).
     static VIRT: AtomicUsize = AtomicUsize::new(0);
     static PITCH: AtomicUsize = AtomicUsize::new(0);
+    static BYTES: AtomicUsize = AtomicUsize::new(4);
     static SWAP: AtomicBool = AtomicBool::new(false);
+    static ORIGIN: AtomicUsize = AtomicUsize::new(0);
     /// Which 2 MiB blocks of the first GiB are mapped already: a new mode's
     /// buffer may land on some of the old one's.
     static MAPPED: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
-    /// Gets a `width` x `height` screen from the firmware in place of the
-    /// current one.
+    /// Gets a screen KOS's `width` x `height` fits on from the firmware, in
+    /// place of the current one. The firmware may keep its own mode, so a
+    /// bigger screen is fine: KOS's goes in the middle.
     pub fn set_mode(width: usize, height: usize) -> Result<(), &'static str> {
         if VIRT.swap(0, Ordering::AcqRel) != 0 {
             mailbox::release_framebuffer();
         }
         let fb = mailbox::allocate_framebuffer(width, height)?;
-        if fb.phys + fb.size > RAM_START || fb.pitch < width * super::BPP {
+        let bytes = match fb.depth {
+            16 => 2,
+            32 => 4,
+            _ => {
+                mailbox::release_framebuffer();
+                return Err("the firmware's screen is neither 16 nor 32 bits per pixel");
+            }
+        };
+        if fb.phys + fb.size > RAM_START || fb.width < width || fb.height < height
+            || fb.pitch < fb.width * bytes || fb.pitch * fb.height > fb.size
+        {
+            log::warn!("firmware screen {}x{} (pitch {}, {} bytes at {:#x}) can't hold {}x{}",
+                fb.width, fb.height, fb.pitch, fb.size, fb.phys, width, height);
             mailbox::release_framebuffer();
             return Err("the firmware's framebuffer is somewhere KOS can't use");
         }
@@ -193,33 +209,48 @@ mod firmware {
             }
             block += BLOCK;
         }
+        let virt = phys_to_virt(fb.phys);
+        // Black, not whatever the firmware last showed.
+        unsafe { core::ptr::write_bytes(virt as *mut u8, 0, fb.pitch * fb.height) };
+        let origin = (fb.height - height) / 2 * fb.pitch + (fb.width - width) / 2 * bytes;
         PITCH.store(fb.pitch, Ordering::Release);
+        BYTES.store(bytes, Ordering::Release);
         SWAP.store(fb.rgb, Ordering::Release);
-        VIRT.store(phys_to_virt(fb.phys), Ordering::Release);
+        ORIGIN.store(origin, Ordering::Release);
+        VIRT.store(virt, Ordering::Release);
         Ok(())
     }
 
     /// Copies part of KOS's framebuffer to the screen.
     pub fn copy(x: usize, y: usize, w: usize, h: usize) {
         let (width, height) = (super::width(), super::height());
-        let dst = VIRT.load(Ordering::Acquire);
-        if dst == 0 || x >= width || y >= height {
+        let virt = VIRT.load(Ordering::Acquire);
+        if virt == 0 || x >= width || y >= height {
             return;
         }
         let (w, h) = (w.min(width - x), h.min(height - y));
-        let (pitch, swap) = (PITCH.load(Ordering::Acquire), SWAP.load(Ordering::Acquire));
+        let (pitch, bytes, swap) = (PITCH.load(Ordering::Acquire), BYTES.load(Ordering::Acquire), SWAP.load(Ordering::Acquire));
+        let dst = virt + ORIGIN.load(Ordering::Acquire);
         let src = super::pixels();
         for row in y..y + h {
             let from = &src[row * width + x..][..w];
-            let to = (dst + row * pitch + x * super::BPP) as *mut u32;
+            let at = dst + row * pitch + x * bytes;
             unsafe {
-                if swap {
+                if bytes == 2 {
+                    // RGB565.
+                    let to = at as *mut u16;
+                    for (i, &p) in from.iter().enumerate() {
+                        let (r, g, b) = (p >> 16 & 0xFF, p >> 8 & 0xFF, p & 0xFF);
+                        to.add(i).write_volatile((r >> 3 << 11 | g >> 2 << 5 | b >> 3) as u16);
+                    }
+                } else if swap {
+                    let to = at as *mut u32;
                     for (i, &p) in from.iter().enumerate() {
                         let p = p & 0xFF00 | (p >> 16) & 0xFF | (p & 0xFF) << 16;
                         to.add(i).write_volatile(p);
                     }
                 } else {
-                    core::ptr::copy_nonoverlapping(from.as_ptr(), to, w);
+                    core::ptr::copy_nonoverlapping(from.as_ptr(), at as *mut u32, w);
                 }
             }
         }

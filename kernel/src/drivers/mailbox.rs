@@ -40,6 +40,9 @@ const SET_VIRTUAL_SIZE: u32 = 0x0004_8004;
 const SET_DEPTH: u32 = 0x0004_8005;
 const SET_PIXEL_ORDER: u32 = 0x0004_8006;
 const GET_PITCH: u32 = 0x0004_0008;
+const GET_PHYSICAL_SIZE: u32 = 0x0004_0003;
+const GET_DEPTH: u32 = 0x0004_0005;
+const GET_PIXEL_ORDER: u32 = 0x0004_0006;
 
 /// What gets added to a physical address for the VideoCore, once known
 /// (`u32::MAX` until then).
@@ -144,6 +147,11 @@ pub struct Framebuffer {
     /// Physical address and size in bytes.
     pub phys: usize,
     pub size: usize,
+    /// Its real size in pixels and bits per pixel (16 or 32), which may
+    /// not be what was asked for.
+    pub width: usize,
+    pub height: usize,
+    pub depth: u32,
     /// Bytes from one row to the next.
     pub pitch: usize,
     /// Whether pixels are 0x00BBGGRR rather than KOS's 0x00RRGGBB.
@@ -165,23 +173,38 @@ pub fn allocate_framebuffer(width: usize, height: usize) -> Result<Framebuffer, 
     if !call(&mut m) {
         return Err("the firmware refused the screen mode");
     }
-    log::info!(
-        "mailbox: screen {}x{}, depth {}, pixel order {}, buffer {:#x} ({} bytes), pitch {}",
-        m[3], m[4], m[13], m[17], m[21], m[22], m[26]
-    );
-    if (m[3], m[4]) != (w, h) || m[13] != 32 || m[21] == 0 {
-        return Err("the firmware didn't give the screen mode asked for");
+    if m[21] == 0 {
+        return Err("the firmware gave no framebuffer");
     }
+    // The Pi 5's firmware keeps the mode it set up at boot (the screen's
+    // own resolution, at config.txt's framebuffer_depth) whatever was
+    // asked, and may echo the request back. So ask what it really is.
+    #[rustfmt::skip]
+    let mut mode = [
+        GET_PHYSICAL_SIZE, 8, 0, 0, 0,
+        GET_DEPTH, 4, 0, 0,
+        GET_PIXEL_ORDER, 4, 0, 0,
+        GET_PITCH, 4, 0, 0,
+    ];
+    if !call(&mut mode) {
+        return Err("the firmware wouldn't say what screen mode it set");
+    }
+    log::info!(
+        "mailbox: asked for {}x{}x32; screen is {}x{}, depth {}, pixel order {}, buffer {:#x} ({} bytes), pitch {}",
+        w, h, mode[3], mode[4], mode[8], mode[12], m[21], m[22], mode[16]
+    );
     Ok(Framebuffer {
         // The firmware may answer with its own (bus) address for it.
         phys: (m[21] & 0x3FFF_FFFF) as usize,
         size: m[22] as usize,
-        pitch: m[26] as usize,
-        rgb: m[17] == 1,
+        width: mode[3] as usize,
+        height: mode[4] as usize,
+        depth: mode[8],
+        pitch: mode[16] as usize,
+        rgb: mode[12] == 1,
     })
 }
 
-/// Gives the screen's memory back to the firmware.
 pub fn release_framebuffer() {
     let mut m = [RELEASE_BUFFER, 0, 0];
     call(&mut m);
