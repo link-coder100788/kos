@@ -187,6 +187,9 @@ int chown(const char* path, uid_t owner, gid_t group);
 int fchown(int fd, uid_t owner, gid_t group);
 int lchown(const char* path, uid_t owner, gid_t group);
 int nice(int inc);
+// Prints prompt and reads a line from the console without showing it
+// (a password): the line, without its newline, in a static buffer.
+char* getpass(const char* prompt);
 // For getopt: the next option letter from argv, or -1 at the end.
 extern char* optarg;
 extern int optind, opterr, optopt;

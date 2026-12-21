@@ -619,10 +619,8 @@ int fchown(int fd, uid_t owner, gid_t group) {
 
 // ---- termios.h and sys/ioctl.h -----------------------------------------------------
 
-static struct termios console_termios = {
-    ICRNL | IXON | IUTF8, OPOST | ONLCR, CS8 | CREAD, ISIG | ICANON | ECHO | ECHOE | ECHOK | IEXTEN,
-    0, {3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0}, B38400, B38400,
-};
+// The console's settings live in the kernel (kernel/src/tty.rs), shared by
+// every program that reads it, as on Unix.
 
 static int tty_check(int fd) {
     if (isatty(fd)) return 0;
@@ -632,8 +630,7 @@ static int tty_check(int fd) {
 
 int tcgetattr(int fd, struct termios* t) {
     if (tty_check(fd) < 0) return -1;
-    *t = console_termios;
-    return 0;
+    return KOS_SVC(0x11, 21, fd, t, 0, 0, 0) == KFAIL ? __kos_failed() : 0;
 }
 
 int tcsetattr(int fd, int when, const struct termios* t) {
@@ -642,13 +639,31 @@ int tcsetattr(int fd, int when, const struct termios* t) {
         errno = EINVAL;
         return -1;
     }
-    console_termios = *t;
-    return 0;
+    return KOS_SVC(0x11, 22, fd, t, when == TCSAFLUSH, 0, 0) == KFAIL ? __kos_failed() : 0;
 }
 
 int tcflush(int fd, int queue) {
-    (void)queue;
-    return tty_check(fd);
+    if (tty_check(fd) < 0) return -1;
+    if (queue == TCOFLUSH) return 0;
+    return KOS_SVC(0x11, 23, fd, 0, 0, 0, 0) == KFAIL ? __kos_failed() : 0;
+}
+
+char* getpass(const char* prompt) {
+    static char line[256];
+    struct termios old, quiet;
+    int tty = tcgetattr(0, &old) == 0;
+    if (tty) {
+        quiet = old;
+        quiet.c_lflag &= ~ECHO;
+        quiet.c_lflag |= ICANON;
+        tcsetattr(0, TCSAFLUSH, &quiet);
+    }
+    fflush(stdout);
+    write(2, prompt, strlen(prompt));
+    long n = readln(line, sizeof line - 1);
+    line[n < 0 ? 0 : n] = '\0';
+    if (tty) tcsetattr(0, TCSANOW, &old);
+    return line;
 }
 
 int tcdrain(int fd) {

@@ -77,9 +77,10 @@ start_cli` (`elixir`) or `-user elixir` (`iex`, whose extra arguments start
 `--no-halt +iex`). The command line you give goes after `-extra`.
 
 `erl` on its own starts the shell. In the Terminal,
-`/bin/erl` adds `-oldshell`. KOS's console reads and echoes whole lines
-and has no raw mode, and the old shell is Erlang's shell for terminals
-like that, with no line editing. `gen_tcp` works over KOS's sockets.
+`/bin/erl` adds `-oldshell`. KOS's console has a raw mode (termios), but
+the Terminal window doesn't understand the cursor-moving escape codes
+Erlang's new shell draws its line editing with, so the old shell, which
+reads plain lines, is used instead. `gen_tcp` works over KOS's sockets.
 
 Under QEMU's emulation, Erlang boots in about 12 seconds and Elixir in
 about 60, since Elixir loads many more modules. `test_elixir_runs` and `test_iex`

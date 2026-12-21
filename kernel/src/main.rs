@@ -40,6 +40,7 @@ mod stats;
 mod std;
 mod syscall;
 mod test;
+mod tty;
 mod ui;
 mod users;
 mod util;

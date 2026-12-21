@@ -92,6 +92,7 @@ fn uart_irq() {
         }
     }
     RX_WAIT.wake_all();
+    crate::fd::POLL_WAKE.wake_all();
 }
 
 /// Wakes whoever is reading the console, to look at their `stop`
@@ -107,15 +108,88 @@ pub fn feed_input(byte: u8) {
         let _ = TERMINAL_RX.push(byte);
     }
     RX_WAIT.wake_all();
+    crate::fd::POLL_WAKE.wake_all();
 }
 
 /// Ctrl+C.
 const INTERRUPT: u8 = 0x03;
 
-/// If `byte` is Ctrl+C and a foreground program is running, kills it and
-/// returns true: the byte is used up. Safe from IRQ context.
+/// If `byte` is Ctrl+C (the console's VINTR, unless ISIG is off) and a
+/// foreground program is running, kills it and returns true: the byte is
+/// used up. Safe from IRQ context.
 fn interrupts_program(byte: u8) -> bool {
-    byte == INTERRUPT && crate::process::interrupt_foreground()
+    crate::tty::is_interrupt(byte) && crate::process::interrupt_foreground()
+}
+
+/// Throws away typed bytes nobody has read yet.
+pub fn drain_input() {
+    while RX.pop().or_else(|| TERMINAL_RX.pop()).is_some() {}
+}
+
+/// Whether typed bytes are waiting to be read (for poll, in raw mode).
+pub fn input_available() -> bool {
+    !RX.is_empty() || !TERMINAL_RX.is_empty()
+}
+
+/// A raw (non-canonical) read of up to `buf.len()` bytes, as `mode`'s
+/// VMIN and VTIME say:
+/// - VMIN > 0, VTIME 0: waits for VMIN bytes (or a full `buf`).
+/// - VMIN 0, VTIME 0: takes what's there, maybe nothing.
+/// - VMIN 0, VTIME t: waits up to t tenths of a second for a byte.
+/// - VMIN > 0, VTIME t: waits for the first byte, then for VMIN, giving
+///   up when none comes for t tenths of a second.
+/// `wait` false (O_NONBLOCK) never waits: None if nothing is there. Gives
+/// up early, with what it has, once `stop()` is true.
+pub fn read_raw(buf: &mut [u8], mode: &crate::tty::Termios, wait: bool, stop: impl Fn() -> bool) -> Option<usize> {
+    let mut n = 0;
+    // What's already there, whatever VMIN says.
+    let take_ready = |buf: &mut [u8], n: &mut usize| {
+        while *n < buf.len() {
+            let Some(b) = RX.pop().or_else(|| TERMINAL_RX.pop()) else { break };
+            raw_byte(buf, n, b, mode);
+        }
+    };
+    take_ready(buf, &mut n);
+    if !wait {
+        return if n == 0 { None } else { Some(n) };
+    }
+    let want = mode.min().min(buf.len());
+    let gap = mode.time_ms();
+    while n < want.max(1) {
+        // VMIN 0 with no VTIME: never wait.
+        if want == 0 && gap == 0 {
+            break;
+        }
+        // The timer starts at once for VMIN 0, else after the first byte.
+        let deadline = (gap > 0 && (want == 0 || n > 0)).then(|| crate::arch::timer::deadline_after_ms(gap));
+        let mut byte = None;
+        RX_WAIT.wait_until_deadline(deadline, || {
+            byte = RX.pop().or_else(|| TERMINAL_RX.pop());
+            byte.is_some() || stop()
+        });
+        let Some(b) = byte else { break };
+        raw_byte(buf, &mut n, b, mode);
+        take_ready(buf, &mut n);
+        if want == 0 {
+            break;
+        }
+    }
+    Some(n)
+}
+
+/// Adds typed byte `b` to a raw read, translated, echoing it if asked.
+fn raw_byte(buf: &mut [u8], n: &mut usize, b: u8, mode: &crate::tty::Termios) {
+    LAST_WAS_CR.store(false, Ordering::Relaxed);
+    let Some(b) = mode.translate(b) else { return };
+    buf[*n] = b;
+    *n += 1;
+    if mode.echo() {
+        match b {
+            b'\r' | b'\n' => console_write(b"\n"),
+            0x20..=0x7e => console_write(&[b]),
+            _ => {}
+        }
+    }
 }
 
 /// Ctrl+D.

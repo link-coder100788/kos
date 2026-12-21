@@ -1577,6 +1577,128 @@ int main(int argc, char** argv) {
     remove_file(PROGRAM);
 }
 
+/// termios on the console (kernel/src/tty.rs): a program started with
+/// `run` switches it to raw mode and gets bytes as they're typed, with
+/// VMIN and VTIME; with ISIG off, Ctrl+C is just a byte (it isn't
+/// killed); poll only says the console is readable once something is
+/// typed; with ECHO off a line is still read whole.
+fn test_termios_raw_mode() {
+    const SOURCE: &str = "/termios.c";
+    const PROGRAM: &str = "/termios.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <poll.h>
+#include <time.h>
+#include <termios.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; } } while (0)
+
+static long long now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+int main(void) {
+    struct termios t, raw, back;
+    CHECK(isatty(0));
+    CHECK(tcgetattr(0, &t) == 0);
+    CHECK((t.c_lflag & (ICANON | ECHO | ISIG)) == (ICANON | ECHO | ISIG));
+    raw = t;
+    cfmakeraw(&raw);
+    raw.c_cc[VMIN] = 0;
+    raw.c_cc[VTIME] = 0;
+    CHECK(tcsetattr(0, TCSAFLUSH, &raw) == 0);
+    CHECK(tcgetattr(0, &back) == 0 && !(back.c_lflag & ICANON) && back.c_cc[VMIN] == 0);
+
+    char buf[16];
+    // Nothing typed: VMIN 0 doesn't wait, and poll says so.
+    CHECK(read(0, buf, sizeof buf) == 0);
+    struct pollfd p = {0, POLLIN, 0};
+    CHECK(poll(&p, 1, 0) == 0);
+    // VTIME 2: waits 0.2 s for a byte.
+    raw.c_cc[VTIME] = 2;
+    tcsetattr(0, TCSANOW, &raw);
+    long long start = now_ms();
+    CHECK(read(0, buf, sizeof buf) == 0);
+    long long took = now_ms() - start;
+    CHECK(took >= 150 && took < 2000);
+
+    // VMIN 3: waits for three bytes, translated by nothing.
+    raw.c_cc[VMIN] = 3;
+    raw.c_cc[VTIME] = 0;
+    tcsetattr(0, TCSANOW, &raw);
+    printf("ready\n");
+    fflush(stdout);
+    CHECK(poll(&p, 1, 5000) == 1 && (p.revents & POLLIN));
+    int n = 0;
+    while (n < 3) {
+        int got = read(0, buf + n, sizeof buf - n);
+        CHECK(got > 0);
+        if (got <= 0) break;
+        n += got;
+    }
+    printf("raw:");
+    for (int i = 0; i < n; i++) printf(" %02x", (unsigned char)buf[i]);
+    printf("\n");
+
+    // A line again, without echo (a password).
+    struct termios quiet = t;
+    quiet.c_lflag &= ~ECHO;
+    CHECK(tcsetattr(0, TCSANOW, &quiet) == 0);
+    printf("line?\n");
+    fflush(stdout);
+    char line[64];
+    n = read(0, line, sizeof line - 1);
+    line[n < 0 ? 0 : n] = 0;
+    printf("line: %s", line);
+    CHECK(tcsetattr(0, TCSANOW, &t) == 0);
+    printf("%s\n", failures ? "failed" : "termios ok");
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc said:\n{}", printed);
+    let (r, w) = crate::fd::pipe();
+    let stdio = [crate::fd::console(), w.clone(), w];
+    let id = loader::spawn(PROGRAM, "", Console::Foreground, Some(stdio)).expect("starting the program");
+    let mut out = String::new();
+    // Reads what it printed until `want` shows up.
+    let mut wait_for = |want: &str| {
+        for _ in 0..1000 {
+            let mut buf = [0u8; 256];
+            while let Ok(Some(n @ 1..)) = r.read(&mut buf, false) {
+                out.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+            if out.contains(want) {
+                return out.clone();
+            }
+            sleep_ms(10);
+        }
+        panic!("the program never printed {:?}; it printed:\n{}", want, out)
+    };
+    wait_for("ready\n");
+    sleep_ms(100);
+    // 'a', Ctrl+C, Enter: raw, so '\r' stays and Ctrl+C doesn't kill it.
+    for b in [b'a', 0x03, b'\r'] {
+        crate::drivers::uart::feed_input(b);
+    }
+    wait_for("line?\n");
+    sleep_ms(100);
+    for b in b"hidden\r" {
+        crate::drivers::uart::feed_input(*b);
+    }
+    let status = status_within(id, 10_000);
+    let printed = wait_for("termios ok\n");
+    crate::tty::reset();
+    assert_eq!((status, printed.as_str()), (0, "ready\nraw: 61 03 0d\nline?\nline: hidden\ntermios ok\n"));
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// A clang-built program with `__thread` variables (/programs/threads_demo):
 /// exec hands the console over: a program started with `run` that execs
 /// another (as /bin/iex does beam.smp) gives it the keyboard, or its reads
@@ -1900,6 +2022,7 @@ pub fn run() {
         &test_posix_system_calls,
         &test_pthreads,
         &test_exec_hands_over_the_console,
+        &test_termios_raw_mode,
         &test_thread_local_storage,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,

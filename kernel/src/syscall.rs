@@ -145,7 +145,13 @@ pub fn syscall_read_line(frame: &mut SyscallContext) {
             return;
         }
         crate::drivers::uart::take_end_of_input();
-        let line = Uart {}.read_s_unless(scheduler::current_killed).unwrap_or_default();
+        // A line whatever ICANON says, but without echo if that's off (a
+        // password).
+        let line = if crate::tty::get().echo() {
+            Uart {}.read_s_unless(scheduler::current_killed)
+        } else {
+            Uart {}.read_secret_unless(scheduler::current_killed)
+        }.unwrap_or_default();
         if crate::drivers::uart::take_end_of_input() {
             frame[0] = u64::MAX;
             return;
@@ -413,8 +419,11 @@ mod fds {
     pub const POLL: u64 = 18;     // (struct pollfd*, n, timeout ms or -1) -> how many are ready; u64::MAX - 1 = a signal came
     pub const SHUTDOWN: u64 = 19; // (fd, how) -> 0; any how but SHUT_RD ends a connection's sending
     pub const TRUNCATE: u64 = 20; // (fd, length) -> 0; an open file's length (zeros if it grows)
+    pub const TCGETATTR: u64 = 21; // (fd, struct termios*) -> 0; the console's settings (see tty)
+    pub const TCSETATTR: u64 = 22; // (fd, const struct termios*, flush) -> 0; flush 1 drops typed input first
+    pub const TCFLUSH: u64 = 23;   // (fd) -> 0; drops input typed but not yet read
 
-    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE);
+    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH);
 }
 
 /// An IPv4 address as a number (a << 24 | b << 16 | c << 8 | d), as text.
@@ -539,6 +548,32 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
             }
         }
         fds::ISATTY => Ok(fd_get(frame[0]).is_some_and(|f| f.is_console()) as u64),
+        fds::TCGETATTR | fds::TCSETATTR | fds::TCFLUSH => get(frame[0]).and_then(|f| {
+            if !f.is_console() {
+                return Err("not a terminal".to_string());
+            }
+            let size = core::mem::size_of::<crate::tty::Termios>();
+            match syscall_num {
+                fds::TCGETATTR => {
+                    if !user_ok(frame, frame[1], size, 4) || !frame.is_user() {
+                        return Err("bad buffer".to_string());
+                    }
+                    unsafe { (frame[1] as *mut crate::tty::Termios).write(crate::tty::get()) };
+                }
+                fds::TCSETATTR => {
+                    if !user_ok(frame, frame[1], size, 4) || !frame.is_user() {
+                        return Err("bad buffer".to_string());
+                    }
+                    let t = unsafe { (frame[1] as *const crate::tty::Termios).read() };
+                    if frame[2] != 0 {
+                        crate::fd::flush_console_input();
+                    }
+                    crate::tty::set(&t);
+                }
+                _ => crate::fd::flush_console_input(),
+            }
+            Ok(0)
+        }),
         fds::FSTAT => get(frame[0]).map(|f| {
             let (kind, size, owner) = f.stat();
             put_stat(frame, frame[1], KosStat { size, kind, owner, flags: 0, _pad: 0 })

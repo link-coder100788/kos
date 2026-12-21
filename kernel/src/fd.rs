@@ -4,6 +4,8 @@
 //! - `Console`: writes print on the console; reads take a line typed there,
 //!   but only for a program started with `run` (anyone else reads the end
 //!   of input straight away). Ctrl+D on an empty line is the end of input.
+//!   The console's termios settings (`tty`) can turn off echo, or make
+//!   reads take bytes as they're typed (raw mode).
 //! - `Null`: writes are thrown away, reads are the end of input. A program
 //!   started with `bg` has it for 0-2.
 //! - `File`: an open file. The filesystem reads and writes whole files, so
@@ -124,6 +126,12 @@ pub fn socket(tcp: bool) -> Fd {
 /// console, if it asked for less than a whole line.
 static CONSOLE_PENDING: IrqMutex<Vec<u8>> = IrqMutex::new(Vec::new());
 
+/// Drops console input typed but not yet read (tcflush, TCSAFLUSH).
+pub fn flush_console_input() {
+    CONSOLE_PENDING.lock().clear();
+    crate::drivers::uart::drain_input();
+}
+
 fn fs_error(response: FsResponse) -> String {
     match response {
         FsResponse::Err(e) => e.to_string(),
@@ -217,13 +225,19 @@ impl Object {
                 if crate::process::console() != Some(Console::Foreground) {
                     return Ok(Some(0));
                 }
+                let mode = crate::tty::get();
+                if mode.lflag & crate::tty::ICANON == 0 && CONSOLE_PENDING.lock().is_empty() {
+                    return Ok(crate::drivers::uart::read_raw(buf, &mode, wait, scheduler::current_killed));
+                }
                 if CONSOLE_PENDING.lock().is_empty() {
                     if !wait {
                         return Ok(None);
                     }
                     // None: killed while waiting (Ctrl+C), which ends it.
                     crate::drivers::uart::take_end_of_input();
-                    let Some(line) = crate::drivers::uart::Uart {}.read_s_unless(scheduler::current_killed) else { return Ok(Some(0)) };
+                    let uart = crate::drivers::uart::Uart {};
+                    let line = if mode.echo() { uart.read_s_unless(scheduler::current_killed) } else { uart.read_secret_unless(scheduler::current_killed) };
+                    let Some(line) = line else { return Ok(Some(0)) };
                     if crate::drivers::uart::take_end_of_input() {
                         return Ok(Some(0));
                     }
@@ -388,9 +402,16 @@ impl Object {
         match self {
             Object::Null | Object::File(_) => POLLIN | POLLOUT,
             Object::Console => {
-                // Only the foreground program gets lines; for anyone else
-                // the console is at its end, which reads at once.
-                POLLOUT | POLLIN
+                // Only the foreground program gets input; for anyone else
+                // the console is at its end, which reads at once. A line
+                // is read as it's typed, so in canonical mode it's always
+                // ready; raw, only once bytes are waiting.
+                let raw = !crate::tty::canonical() && crate::process::console() == Some(Console::Foreground);
+                if raw && CONSOLE_PENDING.lock().is_empty() && !crate::drivers::uart::input_available() {
+                    POLLOUT
+                } else {
+                    POLLOUT | POLLIN
+                }
             }
             Object::PipeRead(pipe) => {
                 let mut r = 0;

@@ -9,6 +9,11 @@ use crate::ui::apps::App;
 use crate::ui::console::{self, COLS};
 use crate::ui::gfx::{Rect, Surface, GLYPH_W};
 
+/// Types several bytes at once (a key's escape sequence).
+fn feed_all(bytes: &[u8]) {
+    bytes.iter().for_each(|&b| feed_input(b));
+}
+
 /// Columns and rows when it opens.
 const START_COLS: i32 = 96;
 const START_ROWS: i32 = 28;
@@ -100,6 +105,20 @@ impl App for Terminal {
             Key::Char(c) => feed_input(c as u8),
             Key::Enter => feed_input(b'\r'),
             Key::Backspace => feed_input(0x7f),
+            Key::Tab => feed_input(b'\t'),
+            // What a VT100 sends, for programs reading raw (a line
+            // being typed skips them). A lone ESC would eat the next key
+            // there, so it's only sent raw.
+            Key::Escape if !crate::tty::canonical() => feed_input(0x1b),
+            Key::Up => feed_all(b"\x1b[A"),
+            Key::Down => feed_all(b"\x1b[B"),
+            Key::Right => feed_all(b"\x1b[C"),
+            Key::Left => feed_all(b"\x1b[D"),
+            Key::Home => feed_all(b"\x1b[H"),
+            Key::End => feed_all(b"\x1b[F"),
+            Key::PageUp => feed_all(b"\x1b[5~"),
+            Key::PageDown => feed_all(b"\x1b[6~"),
+            Key::Delete => feed_all(b"\x1b[3~"),
             _ => {}
         }
         false

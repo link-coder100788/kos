@@ -19,6 +19,7 @@
 #include "../libc/crypto.h"
 #include "../libc/stdio.h"
 #include "../libc/string.h"
+#include "../libc/unistd.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -632,9 +633,9 @@ static void print_text(const uint8_t* s, size_t len) {
 }
 
 static void read_secret(const char* prompt, char* out, size_t max) {
-    write_str(prompt);
-    long n = readln(out, max - 1);
-    out[n < 0 ? 0 : n] = '\0';
+    char* line = getpass(prompt);
+    snprintf(out, max, "%s", line);
+    memset(line, 0, strlen(line));
 }
 
 /// A USERAUTH reply. Returns 1 for success, 0 for failure (with the
@@ -727,8 +728,14 @@ static int try_keyboard_interactive(const char* user, buf_t* p, char* methods, s
         for (uint32_t i = 0; i < count; i++) {
             char prompt[256], answer[256];
             get_cstr(&r, prompt, sizeof prompt);
-            get_u8(&r); // echo: the Terminal shows what's typed either way
-            read_secret(prompt, answer, sizeof answer);
+            if (get_u8(&r)) {
+                // The server says this answer may be shown as it's typed.
+                write_str(prompt);
+                long got = readln(answer, sizeof answer - 1);
+                answer[got < 0 ? 0 : got] = '\0';
+            } else {
+                read_secret(prompt, answer, sizeof answer);
+            }
             put_cstr(&b, answer);
             memset(answer, 0, sizeof answer);
         }

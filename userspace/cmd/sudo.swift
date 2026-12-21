@@ -31,11 +31,10 @@ struct Sudo {
         guard fs_stat(box, &st) == 0, Int(st.owner) == info.userID, st.flags == 0 else {
             fail("sudo: \(box) isn't yours alone; not sending a password there")
         }
-        print("[sudo] password for \(info.userName): ", terminator: "")
-        var buf = [CChar](repeating: 0, count: 256)
-        let n = readln(&buf, buf.count - 1)
-        guard n > 0 else { fail("sudo: no password") }
-        let password = String(cString: buf)
+        let typed = getpass("[sudo] password for \(info.userName): ")!
+        let password = String(cString: typed)
+        memset(typed, 0, strlen(typed))
+        guard !password.isEmpty else { fail("sudo: no password") }
         let base = "\(box)/\(randomID())"
         let request = [password, fm.currentDirectoryPath, path, words.dropFirst().joined(separator: " ")]
             .joined(separator: "\n")

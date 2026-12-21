@@ -96,6 +96,7 @@ pub fn run_foreground(path: String, args: String) {
     FOREGROUND_PENDING.store(true, Ordering::SeqCst);
     queue(path, args, Console::Foreground);
     process::EXITED.wait_until(|| !FOREGROUND_PENDING.load(Ordering::SeqCst) && !process::foreground_running());
+    crate::tty::reset();
     if process::take_interrupted() {
         println!("^C");
     }
@@ -114,6 +115,7 @@ pub fn run_pipeline(programs: Vec<(String, String, [Fd; 3])>) {
         }
     }
     process::EXITED.wait_until(|| !process::foreground_running());
+    crate::tty::reset();
     if process::take_interrupted() {
         println!("^C");
     }

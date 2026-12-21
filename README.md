@@ -132,7 +132,7 @@ They're kept in `/.kos/settings` as `name = value` lines. Root can edit the file
 
 ### The shell
 
-The shell runs on the serial console and in the Terminal window at the same time; type in either. Ctrl+C ends the program started with `run`, or at the prompt throws away the line you're typing; Ctrl+D on an empty line ends a program's typed input.
+The shell runs on the serial console and in the Terminal window at the same time; type in either. Ctrl+C ends the program started with `run`, or at the prompt throws away the line you're typing; Ctrl+D on an empty line ends a program's typed input. A program can change that with termios (`tcsetattr`): turn off echo for a password, or read raw, getting each key as it's typed (arrow keys as VT100 escape sequences) and Ctrl+C as a byte if it turns off `ISIG`. The shell puts the console back to normal when the program ends.
 
 Programs from `/bin` (by name, by path or after `run`) can be joined and sent to files: `ls /bin | grep sh`, `grep KOS notes.txt | wc > count.txt`, `cat < notes.txt`, `>>` to add to a file, `2> file` for errors and `2>&1` to send them with the output. The shell's own commands below can't be in a pipeline, and a line starting with one of them is left alone, so `play O4 C > D` still plays.
 
@@ -488,6 +488,9 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 18 | `struct pollfd*`, n, timeout ms (-1 for ever) → how many are ready; -2 a signal came | `poll`, `select` |
 | | 19 | fd, how → 0 | `shutdown` |
 | | 20 | fd, length → 0 | `ftruncate` |
+| | 21 | fd (the console), `struct termios*` → 0 | `tcgetattr` |
+| | 22 | fd (the console), `const struct termios*`, flush → 0; flush 1 drops typed input first | `tcsetattr` |
+| | 23 | fd (the console) → 0; drops typed input not yet read | `tcflush` |
 | 16 sound | 0 | hz → 0 (a steady tone until the next sound; 0 is silence) | `snd` |
 | | 1 | → 0, once the beep is over | `beep` |
 | | 2 | notes, len → 0 once the tune is over, or -1 for bad notes | `play` |
