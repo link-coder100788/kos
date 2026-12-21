@@ -295,8 +295,14 @@ impl Uart {
     }
 
     fn read_b_unless(&self, stop: &impl Fn() -> bool) -> Option<u8> {
+        // The kernel's own readers (the shell, the login prompt) leave
+        // what's typed to a program that has the console.
+        let kernel = crate::process::console().is_none();
         let mut byte = None;
         RX_WAIT.wait_until(|| {
+            if kernel && crate::process::foreground_running() {
+                return stop();
+            }
             byte = RX.pop().or_else(|| TERMINAL_RX.pop());
             byte.is_some() || stop()
         });

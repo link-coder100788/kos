@@ -754,6 +754,9 @@ pub fn reap() {
             let _ = signal(parent, SIGCHLD);
         }
         EXITED.wake_all();
+        // The kernel's console readers wait while a foreground program
+        // has the console.
+        crate::drivers::uart::wake_reader();
     }
 }
 

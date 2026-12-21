@@ -1577,11 +1577,34 @@ int main(int argc, char** argv) {
     remove_file(PROGRAM);
 }
 
+/// The Terminal window's copy of the console follows the ANSI escape codes
+/// libc's terminfo describes (Erlang's line editing uses them): carriage
+/// return, cursor left/right/up/down, erase to the end of the line, insert
+/// and delete characters, and ignored colours.
+fn test_terminal_follows_escape_codes() {
+    let (lines, row, col) = crate::ui::console::render(concat!(
+        "hello world\r\x1b[6C\x1b[Kthere\n",
+        "abcdef\x1b[3D\x1b[P\x1b[2@xy\x1b[31m!\x1b[m\n",
+        "first\nsecond\x1b[A\r\x1b[2CX\x1b[B\n",
+        "gone\x1b[2J\x1b]0;title\x07fresh",
+    ).as_bytes());
+    assert_eq!(lines, ["fresh"]);
+    assert_eq!((row, col), (0, 5));
+    let (lines, row, col) = crate::ui::console::render(concat!(
+        "hello world\r\x1b[6C\x1b[Kthere\n",
+        "abcdef\x1b[3D\x1b[P\x1b[2@xy\x1b[31m!\x1b[m\n",
+        "first\nsecond\x1b[A\r\x1b[2CX\x1b[B\n",
+    ).as_bytes());
+    assert_eq!(lines, ["hello there", "abcxy!f", "fiXst", "second", ""]);
+    assert_eq!((row, col), (4, 0));
+}
+
 /// termios on the console (kernel/src/tty.rs): a program started with
 /// `run` switches it to raw mode and gets bytes as they're typed, with
 /// VMIN and VTIME; with ISIG off, Ctrl+C is just a byte (it isn't
 /// killed); poll only says the console is readable once something is
-/// typed; with ECHO off a line is still read whole.
+/// typed; with ECHO off a line is still read whole. Also libc's curses
+/// calls (term.h), which describe the console.
 fn test_termios_raw_mode() {
     const SOURCE: &str = "/termios.c";
     const PROGRAM: &str = "/termios.elf";
@@ -1593,6 +1616,8 @@ fn test_termios_raw_mode() {
 #include <poll.h>
 #include <time.h>
 #include <termios.h>
+#include <curses.h>
+#include <term.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; } } while (0)
@@ -1603,7 +1628,23 @@ static long long now_ms(void) {
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+static char put_buf[32];
+static int put_n;
+static int put(int c) { put_buf[put_n++] = (char)c; return c; }
+
 int main(void) {
+    // The console's terminfo (terminfo.c).
+    int err = 0;
+    CHECK(setupterm(NULL, 1, &err) == OK && err == 1 && cur_term);
+    CHECK(tigetflag("xenl") == 1 && tgetflag("xn") == 1);
+    CHECK(tigetnum("cols") == 80 && tgetnum("co") == 80);
+    CHECK(!strcmp(tigetstr("cuu1"), "\033[A") && !strcmp(tgetstr("up", 0), "\033[A"));
+    CHECK(tigetstr("nonsense") == NULL && tigetstr("cols") == (char*)-1);
+    CHECK(!strcmp(tparm(tigetstr("cup"), 4L, 9L, 0L, 0L, 0L, 0L, 0L, 0L, 0L), "\033[5;10H"));
+    CHECK(!strcmp(tgoto(tgetstr("cm", 0), 2, 7), "\033[8;3H"));
+    CHECK(tputs("a$<5>b", 1, put) == OK && put_n == 2 && !memcmp(put_buf, "ab", 2));
+    CHECK(tgetent(0, "xterm") == 1 && setupterm("dumb", 1, &err) == ERR && err == 0);
+
     struct termios t, raw, back;
     CHECK(isatty(0));
     CHECK(tcgetattr(0, &t) == 0);
@@ -2023,6 +2064,7 @@ pub fn run() {
         &test_pthreads,
         &test_exec_hands_over_the_console,
         &test_termios_raw_mode,
+        &test_terminal_follows_escape_codes,
         &test_thread_local_storage,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,

@@ -76,11 +76,17 @@ For Elixir, the Erlang arguments are `-noshell -elixir_root
 start_cli` (`elixir`) or `-user elixir` (`iex`, whose extra arguments start
 `--no-halt +iex`). The command line you give goes after `-extra`.
 
-`erl` on its own starts the shell. In the Terminal,
-`/bin/erl` adds `-oldshell`. KOS's console has a raw mode (termios), but
-the Terminal window doesn't understand the cursor-moving escape codes
-Erlang's new shell draws its line editing with, so the old shell, which
-reads plain lines, is used instead. `gen_tcp` works over KOS's sockets.
+`erl` on its own starts the shell, and `iex` Elixir's, both with line
+editing and history (arrow keys, Home/End, Backspace and Delete, Ctrl+A/E,
+Up for the last line): Erlang puts the console in raw mode with termios
+and draws the line with ANSI escape codes, which the serial console and
+the Terminal window both follow. erts is configured `--with-termcap
+TERMCAP_LIB=-lc`: the curses calls it uses (`setupterm`, `tigetstr`,
+`tparm`, `tputs`...) are KOS's libc's (`term.h`, `terminfo.c`), which
+describe the console. With stdin not the console, or `TERM=dumb`, Erlang
+falls back to its old shell, which reads plain lines. Erlang assumes 80
+columns, so lines longer than that wrap badly. `gen_tcp` works over KOS's
+sockets.
 
 Under QEMU's emulation, Erlang boots in about 12 seconds and Elixir in
 about 60, since Elixir loads many more modules. `test_elixir_runs` and `test_iex`

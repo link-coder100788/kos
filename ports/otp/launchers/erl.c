@@ -19,10 +19,10 @@
 // main/1, instead of Elixir's command line.
 // ERTS_VSN comes from the build too.
 //
-// KOS's console is always line by line and echoes what's typed itself: it
-// has no raw mode for Erlang's line-editing shell. So when stdin is the
-// console and `erl` will read it, this adds -oldshell, Erlang's shell for
-// terminals like that (it reads whole lines and leaves echoing to them).
+// On the console, Erlang's shell (and iex) edit lines themselves: they put
+// the console in raw mode with termios and drive it with the escape codes
+// libc's terminfo (terminfo.c) describes. If that fails (stdin isn't the
+// console, or TERM=dumb), Erlang falls back to its old shell by itself.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,11 +77,6 @@ int main(int argc, char** argv) {
     // Erlang's arguments, up to -extra.
     int extra = i;
     while (extra < argc && strcmp(argv[extra], "-extra")) extra++;
-    int reads_input = isatty(0);
-    for (int k = i; k < extra; k++)
-        if (!strcmp(argv[k], "-noshell") || !strcmp(argv[k], "-noinput") || !strcmp(argv[k], "-oldshell") || !strcmp(argv[k], "-detached"))
-            reads_input = 0;
-    if (reads_input) args[n++] = "-oldshell";
     while (i < extra) args[n++] = argv[i++];
     args[n++] = "--";
     if (extra < argc) {

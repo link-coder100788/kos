@@ -3,6 +3,8 @@
 # erts for KOS. Run by `make otp`. The Erlang on the PATH must be the same
 # release (OTP checks), so it stands in for the bootstrap system. The
 # archiver is rust-ar (llvm-ar): macOS's ar writes archives lld can't read.
+# termcap is KOS's libc's (term.h, terminfo.c), for the line-editing
+# shell: TERMCAP_LIB=-lc names it, and kos-clang drops the -lc again.
 set -e
 PORT=$(cd "$(dirname "$0")" && pwd)
 ./configure \
@@ -17,7 +19,8 @@ PORT=$(cd "$(dirname "$0")" && pwd)
     --disable-jit \
     --disable-kernel-poll \
     --disable-dynamic-ssl-lib --without-ssl --without-crypto \
-    --disable-esock --disable-sctp --without-termcap \
+    --disable-esock --disable-sctp \
+    --with-termcap TERMCAP_LIB=-lc \
     --without-dynamic-trace --disable-pgo \
     --enable-builtin-zlib --enable-builtin-zstd \
     --enable-static-drivers \
