@@ -34,7 +34,6 @@ const RESPONSE_OK: u32 = 0x8000_0000;
 
 // Tags (id, value buffer bytes, values...).
 const ALLOCATE_BUFFER: u32 = 0x0004_0001;
-const RELEASE_BUFFER: u32 = 0x0004_8001;
 const SET_PHYSICAL_SIZE: u32 = 0x0004_8003;
 const SET_VIRTUAL_SIZE: u32 = 0x0004_8004;
 const SET_DEPTH: u32 = 0x0004_8005;
@@ -218,9 +217,4 @@ pub fn allocate_framebuffer(width: usize, height: usize) -> Result<Framebuffer, 
         pitch,
         rgb: mode[12] == 1,
     })
-}
-
-pub fn release_framebuffer() {
-    let mut m = [RELEASE_BUFFER, 0, 0];
-    call(&mut m);
 }

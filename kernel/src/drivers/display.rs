@@ -177,28 +177,42 @@ mod firmware {
     /// buffer may land on some of the old one's.
     static MAPPED: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
-    /// Gets a screen KOS's `width` x `height` fits on from the firmware, in
-    /// place of the current one. The firmware may keep its own mode, so a
-    /// bigger screen is fine: KOS's goes in the middle.
+    /// The firmware's screen: its size in pixels, once it's been handed out.
+    static SCREEN_W: AtomicUsize = AtomicUsize::new(0);
+    static SCREEN_H: AtomicUsize = AtomicUsize::new(0);
+
+    /// Puts KOS's `width` x `height` screen in the middle of the firmware's.
+    ///
+    /// The Pi 5's firmware screen is fixed (see `mailbox::allocate_framebuffer`),
+    /// and releasing it leaves nothing to allocate again, so it's asked for
+    /// once and kept: a new mode only moves KOS's screen within it.
     pub fn set_mode(width: usize, height: usize) -> Result<(), &'static str> {
-        if VIRT.swap(0, Ordering::AcqRel) != 0 {
-            mailbox::release_framebuffer();
+        if VIRT.load(Ordering::Acquire) == 0 {
+            allocate()?;
         }
-        let fb = mailbox::allocate_framebuffer(width, height)?;
+        let (screen_w, screen_h) = (SCREEN_W.load(Ordering::Acquire), SCREEN_H.load(Ordering::Acquire));
+        if width > screen_w || height > screen_h {
+            return Err("bigger than the firmware's screen");
+        }
+        let (pitch, bytes) = (PITCH.load(Ordering::Acquire), BYTES.load(Ordering::Acquire));
+        let virt = VIRT.load(Ordering::Acquire);
+        // Black around the new screen, not what the old one left.
+        unsafe { core::ptr::write_bytes(virt as *mut u8, 0, pitch * screen_h) };
+        ORIGIN.store((screen_h - height) / 2 * pitch + (screen_w - width) / 2 * bytes, Ordering::Release);
+        Ok(())
+    }
+
+    /// Gets the firmware's screen and maps it.
+    fn allocate() -> Result<(), &'static str> {
+        let fb = mailbox::allocate_framebuffer(super::width().max(1), super::height().max(1))?;
         let bytes = match fb.depth {
             16 => 2,
             32 => 4,
-            _ => {
-                mailbox::release_framebuffer();
-                return Err("the firmware's screen is neither 16 nor 32 bits per pixel");
-            }
+            _ => return Err("the firmware's screen is neither 16 nor 32 bits per pixel"),
         };
-        if fb.phys + fb.size > RAM_START || fb.width < width || fb.height < height
-            || fb.pitch < fb.width * bytes || fb.pitch * fb.height > fb.size
-        {
-            log::warn!("firmware screen {}x{} (pitch {}, {} bytes at {:#x}) can't hold {}x{}",
-                fb.width, fb.height, fb.pitch, fb.size, fb.phys, width, height);
-            mailbox::release_framebuffer();
+        if fb.phys + fb.size > RAM_START || fb.pitch < fb.width * bytes || fb.pitch * fb.height > fb.size {
+            log::warn!("firmware screen {}x{} (pitch {}, {} bytes at {:#x})",
+                fb.width, fb.height, fb.pitch, fb.size, fb.phys);
             return Err("the firmware's framebuffer is somewhere KOS can't use");
         }
         let mut block = fb.phys & !(BLOCK - 1);
@@ -209,15 +223,12 @@ mod firmware {
             }
             block += BLOCK;
         }
-        let virt = phys_to_virt(fb.phys);
-        // Black, not whatever the firmware last showed.
-        unsafe { core::ptr::write_bytes(virt as *mut u8, 0, fb.pitch * fb.height) };
-        let origin = (fb.height - height) / 2 * fb.pitch + (fb.width - width) / 2 * bytes;
+        SCREEN_W.store(fb.width, Ordering::Release);
+        SCREEN_H.store(fb.height, Ordering::Release);
         PITCH.store(fb.pitch, Ordering::Release);
         BYTES.store(bytes, Ordering::Release);
         SWAP.store(fb.rgb, Ordering::Release);
-        ORIGIN.store(origin, Ordering::Release);
-        VIRT.store(virt, Ordering::Release);
+        VIRT.store(phys_to_virt(fb.phys), Ordering::Release);
         Ok(())
     }
 
