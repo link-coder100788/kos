@@ -189,18 +189,33 @@ pub fn allocate_framebuffer(width: usize, height: usize) -> Result<Framebuffer, 
     if !call(&mut mode) {
         return Err("the firmware wouldn't say what screen mode it set");
     }
+    let (size, pitch) = (m[22] as usize, mode[16] as usize);
+    let (mut width, mut height, mut depth) = (mode[3] as usize, mode[4] as usize, mode[8]);
+    // Even those answers echo the request on a Pi 5: its framebuffer is
+    // the bootloader's diagnostic screen, always 640x480, 1280x720 or
+    // 1920x1080, at config.txt's framebuffer_depth (raspberrypi/firmware
+    // issue 1904). Only the pitch and size are real, and with so few
+    // modes they're enough: rows = size / pitch, which gives the width,
+    // and pitch / width the bytes per pixel.
+    if pitch > 0 && size % pitch == 0 {
+        let rows = size / pitch;
+        let cols = match rows { 480 => 640, 720 => 1280, 1080 => 1920, _ => 0 };
+        if cols > 0 && pitch % cols == 0 && matches!(pitch / cols, 2 | 4) {
+            (width, height, depth) = (cols, rows, (pitch / cols * 8) as u32);
+        }
+    }
     log::info!(
-        "mailbox: asked for {}x{}x32; screen is {}x{}, depth {}, pixel order {}, buffer {:#x} ({} bytes), pitch {}",
-        w, h, mode[3], mode[4], mode[8], mode[12], m[21], m[22], mode[16]
+        "mailbox: asked for {}x{}x32, firmware says {}x{}x{}; screen is {}x{}x{}, pixel order {}, buffer {:#x} ({} bytes), pitch {}",
+        w, h, mode[3], mode[4], mode[8], width, height, depth, mode[12], m[21], size, pitch
     );
     Ok(Framebuffer {
         // The firmware may answer with its own (bus) address for it.
         phys: (m[21] & 0x3FFF_FFFF) as usize,
-        size: m[22] as usize,
-        width: mode[3] as usize,
-        height: mode[4] as usize,
-        depth: mode[8],
-        pitch: mode[16] as usize,
+        size,
+        width,
+        height,
+        depth,
+        pitch,
         rgb: mode[12] == 1,
     })
 }
