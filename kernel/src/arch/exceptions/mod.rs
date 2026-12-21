@@ -115,5 +115,6 @@ fn panic(info: &PanicInfo) -> ! {
     }
     let core_id = crate::arch::psci::get_core_id();
     if core_id != 0 && cfg!(feature = "restart_secondary") { println!("Restarting core {}", core_id); crate::arch::exceptions::restart_core::restart_core(); }
+    #[cfg(feature = "pi5")] crate::drivers::led::blink_forever(5);
     loop {}
 }

@@ -4,6 +4,8 @@ pub mod display;
 pub mod fw_cfg;
 pub mod input;
 #[cfg(feature = "pi5")]
+pub mod led;
+#[cfg(feature = "pi5")]
 pub mod mailbox;
 pub mod panic_screen;
 pub mod ramfb;

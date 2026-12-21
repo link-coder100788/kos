@@ -66,9 +66,13 @@ use sections::_end;
 pub extern "C" fn rust_main() -> ! {
     unsafe { write_volatile(mm::layout::phys_to_virt(drivers::uart::BASE) as *mut u32, b'@' as u32); }
     id_println!("--- Kernel Start ---");
+    #[cfg(feature = "pi5")] { drivers::led::init(); drivers::led::blink(1); }
     unsafe { init::early(); }
+    #[cfg(feature = "pi5")] drivers::led::blink(2);
     unsafe { init::middle(); }
+    #[cfg(feature = "pi5")] drivers::led::blink(3);
     unsafe { init::late(); }
+    #[cfg(feature = "pi5")] drivers::led::set(true);
     scheduler::run();
     loop {}
 }
