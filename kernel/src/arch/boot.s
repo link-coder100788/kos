@@ -100,9 +100,9 @@ boot_l1:
 .ifdef PI5
     .fill 63, 8, 0
     .quad 0x0000001040000401    // GiB 65: debug UART, GIC, mailbox
-    .fill 58, 8, 0
-    .quad 0x0000001f00000401    // GiB 124: RP1 (the GPIO 14/15 UART)
-    .fill 387, 8, 0
+    .fill 46, 8, 0
+    .quad 0x0000001c00000401    // GiB 112: RP1 (the GPIO 14/15 UART), mm::layout::MMIO
+    .fill 399, 8, 0
 .else
     .fill 510, 8, 0
 .endif
