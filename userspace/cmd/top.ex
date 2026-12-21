@@ -3,7 +3,7 @@ defmodule Top do
     case args do
       [delay | rest] ->
         case Float.parse(delay) do
-          {d, ""} -> run(delay, rest)
+          {d, ""} -> run(d, rest)
           _ -> usage()
         end
 
