@@ -3,6 +3,8 @@ use elf::endian::AnyEndian;
 use core::ops::Range;
 use super::ProgramMemory;
 
+pub const ELF_MAGIC: [u8; 4] = [0x7F, 0x45, 0x4C, 0x46];
+
 #[derive(Debug)]
 pub enum LoadError {
     Base64,

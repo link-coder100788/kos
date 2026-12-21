@@ -15,7 +15,7 @@ defmodule Top do
   def run(delay, args) when is_number(delay) do
     IO.puts(pfetch(args))
     :timer.sleep(round(delay))
-    run(delay)
+    run(delay, args)
   end
 
   def pfetch(args) do

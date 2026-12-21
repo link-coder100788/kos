@@ -141,6 +141,12 @@ fn read_program(path: &str, starter: &Starter) -> Result<Vec<u8>, &'static str> 
     if path.ends_with(".elf") {
         return Ok(bytes);
     }
+    if bytes.starts_with(&elf::ELF_MAGIC) {
+        return Ok(bytes);
+    }
+    if bytes.starts_with(kbin::KBIN_MAGIC) {
+        return Ok(bytes);
+    }
     Err("invalid file")
 }
 

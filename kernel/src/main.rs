@@ -26,7 +26,6 @@ mod loader;
 mod klog;
 mod mm;
 mod net;
-mod module;
 mod prelude;
 mod process;
 mod rand;
