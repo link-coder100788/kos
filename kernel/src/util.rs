@@ -7,6 +7,20 @@ pub const SYSTEM_UNAME: [&str; 5] = [
     "aarch64",          // machine
 ];
 
+macro_rules! env_const {
+    ($name:ident) => {
+        pub const $name: &str = env!(stringify!($name));
+    };
+}
+
+env_const!(GIT_HASH);
+env_const!(BUILD_DATE);
+env_const!(GIT_BRANCH);
+env_const!(BUILD_VERSION);
+env_const!(BUILD_PROFILE);
+env_const!(BUILD_TARGET);
+env_const!(RUSTC_VERSION);
+
 pub trait Toggle {
     fn toggle(&mut self);
 }

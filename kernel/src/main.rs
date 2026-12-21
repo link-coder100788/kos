@@ -134,4 +134,3 @@ pub extern "C" fn test_task_b() -> ! {
         for _ in 0..3_000_000 { unsafe { core::arch::asm!("nop"); } }
     }
 }
-
