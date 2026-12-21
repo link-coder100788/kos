@@ -11,8 +11,7 @@ public struct ProcessInfo: Sendable {
     public static var processInfo: ProcessInfo { ProcessInfo() }
 
     /// The command line, split at spaces. KOS doesn't pass a program its
-    /// own name, so arguments[0] is "program"; what was typed after the
-    /// name starts at arguments[1].
+    /// own name, so arguments[0] is the first argument
     public var arguments: [String] {
         var argv = [UnsafeMutablePointer<CChar>?](repeating: nil, count: 64)
         let n = Int(get_argv(&argv, Int32(argv.count)))
