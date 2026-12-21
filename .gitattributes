@@ -5,3 +5,5 @@ tools/glslang/** linguist-vendored
 tools/spirv-cross/** linguist-vendored
 # KOS's own device, in the vendored QEMU
 tools/qemu/hw/display/kos-gl.c -linguist-vendored
+ports/lua/** linguist-vendored
+ports/otp/** linguist-vendored
