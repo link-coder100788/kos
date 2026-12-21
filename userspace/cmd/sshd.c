@@ -1578,7 +1578,8 @@ static void run_command(const char* text) {
             return;
         }
     }
-    const char *target = NULL, *source = NULL;
+    const char* target = NULL;
+    const char* source = NULL;
     bool append = false, unused;
     if (take_redirect(&argcs[count - 1], argvs[count - 1], '>', &target, &append) < 0 ||
         take_redirect(&argcs[0], argvs[0], '<', &source, &unused) < 0) {
