@@ -17,7 +17,8 @@
 //! firmware, TF-A, the device tree and the VideoCore's memory all live in
 //! the first GiB, so KOS leaves it alone and uses 1-2 GiB, laid out as
 //! above (`RAM_END` 0x8000_0000). Its devices are far above RAM, at
-//! 0x10_xxxx_xxxx (the SoC's own) and 0x1f_xxxx_xxxx (RP1, through PCIe).
+//! 0x10_xxxx_xxxx (the SoC's own) and 0x1c_xxxx_xxxx (RP1, through PCIe, where
+//! the firmware leaves it with pciex4_reset=0; Linux moves it to 0x1f).
 //! The bootloader is loaded at 0x80000 by the firmware rather than run
 //! from flash, and keeps a page for talking to the firmware (`MAILBOX_PAGE`).
 //!
@@ -48,7 +49,7 @@ pub const MMIO: &[(usize, usize)] = &[(0x0800_0000, 0x4000_0000)];
 pub const MMIO: &[(usize, usize)] = &[
     (0x10_00ff_f000, 0x10_0100_0000),   // SD card slot's SDHCI
     (0x10_7c00_0000, 0x10_8000_0000),   // mailbox, debug UART, GIC
-    (0x1f_0000_0000, 0x1f_0040_0000),   // RP1: the GPIO 14/15 UART
+    (0x1c_0000_0000, 0x1c_0040_0000),   // RP1: the GPIO 14/15 UART
 ];
 
 pub const RAM_START: usize = 0x4000_0000;

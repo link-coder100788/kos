@@ -29,7 +29,7 @@ const KERNEL_LOAD_ADDRESS: *mut u8 = 0x40200000 as *mut u8;
 #[cfg(not(feature = "pi5"))]
 const UART: *mut u32 = 0x0900_0000 as *mut u32;
 #[cfg(all(feature = "pi5", not(feature = "pi5-debug-uart")))]
-const UART: *mut u32 = 0x1f_0003_0000 as *mut u32;
+const UART: *mut u32 = 0x1c_0003_0000 as *mut u32;
 #[cfg(feature = "pi5-debug-uart")]
 const UART: *mut u32 = 0x10_7d00_1000 as *mut u32;
 

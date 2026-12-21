@@ -32,7 +32,7 @@ use crate::mm::layout::phys_to_virt;
 #[cfg(not(feature = "pi5"))]
 pub const BASE: usize = 0x0900_0000;
 #[cfg(all(feature = "pi5", not(feature = "pi5-debug-uart")))]
-pub const BASE: usize = 0x1f_0003_0000;
+pub const BASE: usize = 0x1c_0003_0000;
 #[cfg(feature = "pi5-debug-uart")]
 pub const BASE: usize = 0x10_7d00_1000;
 
