@@ -109,6 +109,9 @@ pub fn find_blk_device() -> Option<usize> {
 }
 
 const QUEUE_SIZE: usize = 8;
+/// The most one request moves, in bytes. QEMU takes any size; this
+/// keeps one request from holding the disk for long.
+const MAX_REQUEST: usize = 128 * 1024;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -263,16 +266,16 @@ impl BlkDevice {
     /// Submits a single request (header + one data buffer + status byte)
     /// and blocks until the device completes it.
     ///
-    /// `data_addr` is the physical address of the 512-byte
-    /// data buffer. `data_device_writable` must be true for reads (the
-    /// device writes into our buffer) and false for writes (the device
-    /// only reads from our buffer).
+    /// `data_addr` is the physical address of the data buffer, `len`
+    /// bytes (a whole number of sectors). `data_device_writable` must be
+    /// true for reads (the device writes into our buffer) and false for
+    /// writes (the device only reads from our buffer).
     ///
     /// Safety / concurrency: HEADER, STATUS_BYTE, and the shared queue
     /// statics are not synchronized. Do not call this concurrently from
     /// multiple contexts (e.g. from an interrupt handler and a normal
     /// call path, or from two threads) without adding locking.
-    unsafe fn submit_request(&self, req_type: u32, sector: u64, data_addr: u64, data_device_writable: bool) -> bool {
+    unsafe fn submit_request(&self, req_type: u32, sector: u64, data_addr: u64, len: u32, data_device_writable: bool) -> bool {
         static mut HEADER: BlkReqHeader = BlkReqHeader { req_type: 0, reserved: 0, sector: 0 };
         static mut STATUS_BYTE: u8 = 0xff;
 
@@ -294,7 +297,7 @@ impl BlkDevice {
         };
         set_desc(1, Desc {
             addr: data_addr,
-            len: 512,
+            len,
             flags: data_flags,
             next: 2,
         });
@@ -329,6 +332,7 @@ impl BlkDevice {
         write_last_used_idx(read_last_used_idx().wrapping_add(1));
         let ok = read_volatile(addr_of!(STATUS_BYTE)) == 0;
         crate::stats::inc(if req_type == VIRTIO_BLK_T_IN { &crate::stats::DISK_READS } else { &crate::stats::DISK_WRITES });
+        crate::stats::add(if req_type == VIRTIO_BLK_T_IN { &crate::stats::DISK_SECTORS_READ } else { &crate::stats::DISK_SECTORS_WRITTEN }, (len / 512) as u64);
         log::trace!("{} sector {} {} ({} ms)", if req_type == VIRTIO_BLK_T_IN { "read" } else { "write" }, sector,
             if ok { "ok" } else { "FAILED" }, crate::arch::timer::uptime_ms() - started);
         if !ok {
@@ -338,15 +342,31 @@ impl BlkDevice {
     }
 
     pub fn read_sector(&self, sector: u64, buf: &mut [u8; 512]) -> bool {
-        unsafe { self.submit_request(VIRTIO_BLK_T_IN, sector, dma(buf.as_ptr()), true) }
+        self.read_sectors(sector, buf)
     }
 
     pub fn write_sector(&self, sector: u64, buf: &[u8; 512]) -> bool {
+        self.write_sectors(sector, buf)
+    }
+
+    /// Reads `buf.len() / 512` sectors from `sector` on, up to
+    /// `MAX_REQUEST` bytes a request. `buf` is kernel memory, which is
+    /// physically contiguous, so the device can fill it in one go.
+    pub fn read_sectors(&self, sector: u64, buf: &mut [u8]) -> bool {
+        buf.chunks_mut(MAX_REQUEST).zip((sector..).step_by(MAX_REQUEST / 512)).all(|(part, s)| {
+            unsafe { self.submit_request(VIRTIO_BLK_T_IN, s, dma(part.as_ptr()), (part.len() & !511) as u32, true) }
+        })
+    }
+
+    /// Writes `buf.len() / 512` sectors from `sector` on.
+    pub fn write_sectors(&self, sector: u64, buf: &[u8]) -> bool {
         if self.read_only {
             log::warn!("refusing write to sector {}: device is read-only", sector);
             return false;
         }
-        unsafe { self.submit_request(VIRTIO_BLK_T_OUT, sector, dma(buf.as_ptr()), false) }
+        buf.chunks(MAX_REQUEST).zip((sector..).step_by(MAX_REQUEST / 512)).all(|(part, s)| {
+            unsafe { self.submit_request(VIRTIO_BLK_T_OUT, s, dma(part.as_ptr()), (part.len() & !511) as u32, false) }
+        })
     }
 
     pub fn capacity_sectors(&self) -> u64 {

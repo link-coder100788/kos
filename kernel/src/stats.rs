@@ -11,6 +11,8 @@ pub static SYSCALLS: [AtomicU64; 19] = [const { AtomicU64::new(0) }; 19];
 pub static IRQS: [AtomicU64; 128] = [const { AtomicU64::new(0) }; 128];
 pub static DISK_READS: AtomicU64 = AtomicU64::new(0);
 pub static DISK_WRITES: AtomicU64 = AtomicU64::new(0);
+pub static DISK_SECTORS_READ: AtomicU64 = AtomicU64::new(0);
+pub static DISK_SECTORS_WRITTEN: AtomicU64 = AtomicU64::new(0);
 pub static FS_REQUESTS: AtomicU64 = AtomicU64::new(0);
 pub static NET_RX_PACKETS: AtomicU64 = AtomicU64::new(0);
 pub static NET_RX_BYTES: AtomicU64 = AtomicU64::new(0);
@@ -55,6 +57,7 @@ pub fn print() {
         crate::mm::allocator::ALLOCATOR.heap_remaining().1 as usize / 1024 - (heap_size - heap_used) / 1024);
     println!("page frames       {} / {} used", frames_total - frames_free, frames_total);
     println!("disk              {} reads, {} writes ({} fs requests)", get(&DISK_READS), get(&DISK_WRITES), get(&FS_REQUESTS));
+    println!("disk sectors      {} read, {} written", get(&DISK_SECTORS_READ), get(&DISK_SECTORS_WRITTEN));
     use crate::drivers::rtc;
     let check = rtc::time_check();
     println!("time              {} s unix, {}, {} s off in {} ms", rtc::unix_time().map(|v| v as i64).unwrap_or(i64::MIN), rtc::DateTime::new(), &check.as_ref().map(|v| v.1 as i64).unwrap_or(i64::MIN), &check.as_ref().map(|v| v.2 as i64).unwrap_or(i64::MIN));
