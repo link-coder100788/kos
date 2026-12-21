@@ -9,6 +9,8 @@ pub mod led;
 pub mod mailbox;
 pub mod panic_screen;
 pub mod ramfb;
+#[cfg(feature = "pi5")]
+pub mod rng200;
 pub mod rtc;
 pub mod uart;
 pub mod virtio;

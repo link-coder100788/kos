@@ -35,8 +35,8 @@ fn seed() -> [u8; 32] {
         for chunk in seed.chunks_mut(8) {
             chunk.copy_from_slice(&hardware_u64().to_le_bytes());
         }
-    } else if !crate::drivers::virtio::rng::read(&mut seed) {
-        panic!("no random number source: no RNDR and no working virtio-rng (check `available()` first)");
+    } else if !board_rng(&mut seed) && !crate::drivers::virtio::rng::read(&mut seed) {
+        panic!("no random number source: no RNDR, board RNG or working virtio-rng (check `available()` first)");
     }
     seed
 }
@@ -52,7 +52,22 @@ pub fn has_rndr() -> bool {
 }
 
 pub fn available() -> bool {
-    has_rndr() || crate::drivers::virtio::rng::present()
+    has_rndr() || has_board_rng() || crate::drivers::virtio::rng::present()
+}
+
+/// Whether the board has its own RNG device (the Pi 5's rng200).
+pub fn has_board_rng() -> bool {
+    #[cfg(feature = "pi5")]
+    return crate::drivers::rng200::present();
+    #[cfg(not(feature = "pi5"))]
+    false
+}
+
+fn board_rng(_buf: &mut [u8]) -> bool {
+    #[cfg(feature = "pi5")]
+    return crate::drivers::rng200::fill(_buf);
+    #[cfg(not(feature = "pi5"))]
+    false
 }
 
 /// 64 bits straight from `RNDR`. On a CPU without it the read is an
@@ -73,7 +88,7 @@ pub fn hardware_u64() -> u64 {
     panic!("RNDR kept failing; is the CPU missing FEAT_RNG? (QEMU needs -cpu max)");
 }
 
-/// Fills `buf` with random bytes. Needs `RNDR` (see `available()`) to seed.
+/// Fills `buf` with random bytes. Needs a seed source (see `available()`).
 pub fn fill(buf: &mut [u8]) {
     for chunk in buf.chunks_mut(CHUNK) {
         let mut generator = GENERATOR.lock();

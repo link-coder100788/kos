@@ -95,10 +95,14 @@ fn send(words: &mut [u32], offset: u32) -> bool {
                 break;
             }
             if start.elapsed().as_millis() > 500 {
+                log::warn!("mailbox: no answer to a message at bus address {:#x}", message & !0xF);
                 return false;
             }
         }
-        if read_volatile(page.add(1)) != RESPONSE_OK {
+        let code = read_volatile(page.add(1));
+        if code != RESPONSE_OK {
+            log::warn!("mailbox: the firmware answered {:#x} (not {:#x}) for tags {:#x?}",
+                code, RESPONSE_OK, &words[..words.len().min(8)]);
             return false;
         }
         for (i, w) in words.iter_mut().enumerate() {
@@ -106,6 +110,26 @@ fn send(words: &mut [u32], offset: u32) -> bool {
         }
     }
     true
+}
+
+const GET_BOARD_REVISION: u32 = 0x0001_0002;
+
+/// Asks the firmware which board this is, and logs it: a harmless first
+/// message that shows whether the mailbox works at all.
+pub fn log_board() {
+    let mut words = [GET_BOARD_REVISION, 4, 0, 0];
+    if !call(&mut words) {
+        return;
+    }
+    let revision = words[3];
+    // New-style revision codes: type in bits 4-11, memory in 20-22.
+    let model = match revision >> 4 & 0xFF {
+        0x17 => "Raspberry Pi 5",
+        0x18 => "Compute Module 5",
+        0x19 => "Compute Module 5 Lite",
+        _ => "an unknown board",
+    };
+    log::info!("mailbox: board revision {:#x}: {}, {} MiB RAM", revision, model, 256u32 << (revision >> 20 & 7));
 }
 
 /// A screen the firmware scans out.

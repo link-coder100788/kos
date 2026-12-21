@@ -11,6 +11,13 @@
 //! selects it again, keeping the firmware's clock, voltage and bus width.
 //! If that fails, it falls back to identifying the card from scratch at
 //! a slow clock (`full_init`).
+//!
+//! A Compute Module 5 with eMMC has the eMMC chip on this controller
+//! instead (its IO board's SD slot isn't connected), which speaks a
+//! slightly different protocol: the host picks the card's address rather
+//! than the card, so it can't be asked for a new one (`take_over_emmc`
+//! finds the firmware's instead), it powers up with CMD1 rather than
+//! ACMD41, and one bigger than 2 GB gives its size in its EXT_CSD block.
 
 use core::ptr::{read_volatile, write_volatile};
 use crate::arch::timer::{delay_ms, Instant};
@@ -125,7 +132,7 @@ fn command(index: u32, arg: u32, flags: u32, transfer: u32) -> Result<u32, u32> 
     write(ARGUMENT, arg);
     write(TRANSFER_COMMAND, transfer | (index << 8 | flags) << 16);
     wait_status(INT_COMMAND_DONE, 500).inspect_err(|e| {
-        log::debug!("sd: CMD{} failed (error bits {:#x})", index, e);
+        log::warn!("sd: CMD{} failed (error bits {:#x})", index, e);
     })?;
     if flags == RESP_48_BUSY {
         wait_status(INT_TRANSFER_DONE, 1000)?;
@@ -156,15 +163,22 @@ impl Sdhci {
         reset_lines();
         write_part(CLOCK_CONTROL, 0xFF << 16, 0x0E << 16);  // longest data timeout
 
-        let card = if clock & (1 << 2) != 0 {
+        let taken = if clock & (1 << 2) != 0 {
             Self::take_over().or_else(|| {
-                log::warn!("sd: couldn't take the card over from the firmware; starting it again");
-                Self::full_init()
+                log::warn!("sd: not an SD card that takes a new address; trying it as eMMC");
+                Self::take_over_emmc()
             })
         } else {
-            log::info!("sd: the firmware left the card's clock off; starting it again");
-            Self::full_init()
-        }?;
+            log::info!("sd: the firmware left the card's clock off");
+            None
+        };
+        let card = taken.or_else(|| {
+            log::warn!("sd: couldn't take the card over from the firmware; starting it again");
+            Self::full_init().or_else(|| {
+                log::warn!("sd: no SD card answered; trying eMMC");
+                Self::full_init_emmc()
+            })
+        })?;
         log::info!(
             "sd: {} MiB card, address {:#x}{}",
             card.sectors / 2048, card.rca, if card.byte_addressed { " (SDSC)" } else { "" }
@@ -178,6 +192,34 @@ impl Sdhci {
         let _ = command(7, 0, RESP_NONE, 0);
         let rca = command(3, 0, RESP_48, 0).ok()? >> 16;
         Self::finish(rca)
+    }
+
+    /// An eMMC the firmware left selected, at whatever address it gave it
+    /// (eMMC can only be given one while being identified). CMD9 only gets
+    /// an answer from the right address, so try the likely ones.
+    fn take_over_emmc() -> Option<Self> {
+        let _ = command(7, 0, RESP_NONE, 0);
+        let rca = (1..=4).find(|&rca| command(9, rca << 16, RESP_136, 0).is_ok())?;
+        log::info!("sd: eMMC at address {:#x}", rca);
+        Self::finish_emmc(rca)
+    }
+
+    /// Selects an eMMC and reads its size from its EXT_CSD.
+    fn finish_emmc(rca: u32) -> Option<Self> {
+        command(7, rca << 16, RESP_48_BUSY, 0).ok()?;
+        let mut ext_csd = [0u8; 512];
+        if !read_block(8, 0, &mut ext_csd) {       // SEND_EXT_CSD
+            log::error!("sd: couldn't read the eMMC's EXT_CSD");
+            return None;
+        }
+        // SEC_COUNT: 512-byte sectors, for anything over 2 GB (which is
+        // sector addressed). Smaller, byte-addressed eMMC isn't handled.
+        let sectors = u32::from_le_bytes(ext_csd[212..216].try_into().unwrap()) as u64;
+        if sectors == 0 {
+            log::error!("sd: eMMC of 2 GB or less; not supported");
+            return None;
+        }
+        Some(Sdhci { rca, sectors, byte_addressed: false })
     }
 
     /// Reads the card's size, selects it, and makes sure it uses 512-byte
@@ -210,22 +252,7 @@ impl Sdhci {
     /// voltage, since the card stays at 1.8 V once switched until it's
     /// powered off.
     fn full_init() -> Option<Self> {
-        let base_mhz = read(CAPABILITIES) >> 8 & 0xFF;
-        if base_mhz == 0 {
-            log::error!("sd: the controller doesn't say its clock speed");
-            return None;
-        }
-        let host2 = read(HOST_CONTROL2) & (0xFFFF << 16);
-        let power = read(HOST_CONTROL) & (0xFF << 8);
-        write_part(CLOCK_CONTROL, 0xFF << 24, RESET_ALL << 24);
-        wait(100, || read(CLOCK_CONTROL) >> 24 & RESET_ALL == 0);
-        write_part(HOST_CONTROL, 0xFF << 8, power);
-        write_part(HOST_CONTROL2, 0xFFFF << 16, host2 & (1 << 19));  // 1.8 V, no UHS mode
-        write(INT_ENABLE, 0xFFFF_FEFF);
-        write(INT_SIGNAL, 0);
-        write_part(CLOCK_CONTROL, 0xFF << 16, 0x0E << 16);
-        set_clock(base_mhz * 1000, 400)?;
-
+        let base_mhz = restart_controller()?;
         command(0, 0, RESP_NONE, 0).ok()?;
         let v2 = command(8, 0x1AA, RESP_48, 0).is_ok_and(|r| r & 0xFFF == 0x1AA);
         let arg = if v2 { 0x40FF_8000 } else { 0x00FF_8000 };  // high capacity, 2.7-3.6 V
@@ -248,6 +275,31 @@ impl Sdhci {
         app_command(rca, 6, 2, RESP_48).ok()?;          // 4-bit bus
         write_part(HOST_CONTROL, 1 << 1, 1 << 1);
         Some(card)
+    }
+
+    /// Identifies an eMMC from scratch, like `full_init`. Stays on a 1-bit
+    /// bus at 25 MHz: slow, but needs nothing switched on the chip.
+    fn full_init_emmc() -> Option<Self> {
+        let base_mhz = restart_controller()?;
+        command(0, 0, RESP_NONE, 0).ok()?;
+        let start = Instant::now();
+        loop {
+            // Sector addressing, 1.7-1.95 V and 2.7-3.6 V.
+            let ocr = command(1, 0x40FF_8080, RESP_48_NO_CRC, 0).ok()?;
+            if ocr & (1 << 31) != 0 {
+                break;
+            }
+            if start.elapsed().as_millis() > 1000 {
+                log::error!("sd: the eMMC never finished powering up");
+                return None;
+            }
+            delay_ms(10);
+        }
+        command(2, 0, RESP_136, 0).ok()?;
+        let rca = 1;
+        command(3, rca << 16, RESP_48, 0).ok()?;        // eMMC: the host picks
+        set_clock(base_mhz * 1000, 25_000)?;
+        Self::finish_emmc(rca)
     }
 
     fn address(&self, sector: u64) -> u32 {
@@ -289,6 +341,43 @@ impl Sdhci {
         }
         ok
     }
+}
+
+/// Resets the controller for identifying a card from scratch, at 400 kHz.
+/// Keeps the firmware's power and signalling voltage, since the card
+/// stays at 1.8 V once switched until it's powered off. Gives the
+/// controller's base clock in MHz.
+fn restart_controller() -> Option<u32> {
+    let base_mhz = read(CAPABILITIES) >> 8 & 0xFF;
+    if base_mhz == 0 {
+        log::error!("sd: the controller doesn't say its clock speed");
+        return None;
+    }
+    let host2 = read(HOST_CONTROL2) & (0xFFFF << 16);
+    let power = read(HOST_CONTROL) & (0xFF << 8);
+    write_part(CLOCK_CONTROL, 0xFF << 24, RESET_ALL << 24);
+    wait(100, || read(CLOCK_CONTROL) >> 24 & RESET_ALL == 0);
+    write_part(HOST_CONTROL, 0xFF << 8, power);
+    write_part(HOST_CONTROL2, 0xFFFF << 16, host2 & (1 << 19));  // 1.8 V, no UHS mode
+    write(INT_ENABLE, 0xFFFF_FEFF);
+    write(INT_SIGNAL, 0);
+    write_part(CLOCK_CONTROL, 0xFF << 16, 0x0E << 16);
+    set_clock(base_mhz * 1000, 400)?;
+    Some(base_mhz)
+}
+
+/// Reads the one 512-byte block that command `index` sends (CMD17, or
+/// eMMC's SEND_EXT_CSD).
+fn read_block(index: u32, arg: u32, buf: &mut [u8; 512]) -> bool {
+    write(BLOCK_SIZE_COUNT, 1 << 16 | 512);
+    command(index, arg, RESP_48 | DATA, TRANSFER_READ).is_ok()
+        && wait_status(INT_READ_READY, 1000).is_ok()
+        && {
+            for word in buf.chunks_exact_mut(4) {
+                word.copy_from_slice(&read(DATA_PORT).to_le_bytes());
+            }
+            wait_status(INT_TRANSFER_DONE, 1000).is_ok()
+        }
 }
 
 /// Runs the card's clock at no more than `khz`, from the controller's

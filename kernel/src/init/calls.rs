@@ -109,11 +109,22 @@ fn wake_secondary_cores() {
     // programs (see arch::smp). Core 0 does any of it that's missing.
     log::info!("{} of {} cores online", (0..mm::layout::CORES as u64).filter(|&c| smp::is_online(c)).count(), mm::layout::CORES);
     crate::drivers::virtio::rng::init();
+    #[cfg(feature = "pi5")]
+    {
+        crate::drivers::mailbox::log_board();
+        crate::drivers::rng200::init();
+    }
     if crate::rand::available() {
-        let source = if crate::rand::has_rndr() { "the RNDR hardware RNG" } else { "virtio-rng" };
+        let source = if crate::rand::has_rndr() {
+            "the RNDR hardware RNG"
+        } else if crate::rand::has_board_rng() {
+            "the board's hardware RNG"
+        } else {
+            "virtio-rng"
+        };
         log::info!("rand: ChaCha20 seeded by {}, sample {:#018x}", source, crate::rand::u64());
     } else {
-        log::warn!("rand: no RNDR on this CPU and no virtio-rng device; TLS and setting passwords won't work");
+        log::warn!("rand: no RNDR on this CPU, no board RNG and no virtio-rng device; TLS and setting passwords won't work");
     }
     if !smp::is_online(1) {
         log::info!("no thread core; running thread tasks on core 0");
