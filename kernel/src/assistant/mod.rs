@@ -38,11 +38,23 @@ pub fn awaiting_answer() -> bool {
 /// Your answer to K-AI's question. Only "y" or "yes" goes ahead; anything
 /// else cancels, so a slip of the keyboard never deletes anything.
 pub fn answer(line: &str) {
-    let Some(action) = PENDING.lock().take() else { return };
-    match line.trim().to_ascii_lowercase().as_str() {
-        "y" | "yes" => println!("K-AI: {}", tools::run(action)),
-        _ => println!("K-AI: OK, I won't."),
+    if let Some(reply) = answer_text(line) {
+        println!("K-AI: {}", reply);
     }
+}
+
+/// `answer`'s reply, for the chat window; None if nothing was asked.
+pub fn answer_text(line: &str) -> Option<String> {
+    let action = PENDING.lock().take()?;
+    Some(match line.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => tools::run(action),
+        _ => String::from("OK, I won't."),
+    })
+}
+
+/// Remembers an action K-AI asked about, for `answer`.
+pub fn ask(action: tools::Pending) {
+    *PENDING.lock() = Some(action);
 }
 
 /// The model, loading it from the disk on first use.
@@ -127,7 +139,12 @@ pub fn shell(args: &str) {
         tools::Outcome::Done(answer) => println!("K-AI: {}", answer),
         tools::Outcome::Confirm { question, action } => {
             println!("K-AI: {} (yes/no)", question);
-            *PENDING.lock() = Some(action);
+            ask(action);
+        }
+        // As if you'd typed its name: it gets the console until it ends.
+        tools::Outcome::Run { name, path } => {
+            println!("K-AI: Starting {}.", name);
+            crate::loader::run_foreground(path, String::new());
         }
     }
 }

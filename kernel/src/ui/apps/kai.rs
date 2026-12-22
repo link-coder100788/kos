@@ -51,6 +51,11 @@ impl KAI {
             Some(rest) => (true, rest.trim()),
             None => (false, args.trim()),
         };
+        // The answer to a yes/no question K-AI asked.
+        if let Some(answer) = answer_text(text) {
+            reply.push_str(&format!("K-AI: {}", answer));
+            return reply;
+        }
         if text.is_empty() {
             reply.push_str(&format!("K-AI: {}", tools::HELP));
             reply.push_str(&format!("(`kai --debug <request>` shows what I understood, without acting.)"));
@@ -88,7 +93,12 @@ impl KAI {
             tools::Outcome::Done(answer) => reply.push_str(&format!("K-AI: {}", answer)),
             tools::Outcome::Confirm { question, action } => {
                 reply.push_str(&format!("K-AI: {} (yes/no)", question));
-                //*PENDING.lock() = Some(action);
+                ask(action);
+            }
+            // Its output goes to the Terminal, like the Programs window's.
+            tools::Outcome::Run { name, path } => {
+                crate::loader::run(path);
+                reply.push_str(&format!("K-AI: Started {}; its output is in the Terminal. To type into it, run `{}` in the Terminal instead.", name, name));
             }
         }
         return reply;

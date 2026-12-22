@@ -19,8 +19,15 @@ INTENTS = {
     "open_url": ["site"],
     "list_files": ["path"],
     "diagnose": ["topic"],
-    # Dangerous: KOS always asks before acting on it (see tools.rs).
+    # Read or change one of KOS's settings (volume, wallpaper, ...).
+    "setting": ["setting", "value"],
+    "play_sound": ["sound"],
+    "stop_sound": [],
+    "users": [],
+    "run_program": ["program"],
+    # Dangerous: KOS always asks before acting on these (see tools.rs).
     "delete_file": ["path"],
+    "kill_program": ["program"],
     "unknown": [],
 }
 

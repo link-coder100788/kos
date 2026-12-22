@@ -38,16 +38,21 @@ const SITES: &[(&str, &str)] = &[
 
 /// What K-AI can do, shown for `help` and for an empty request.
 pub const HELP: &str = "I can tell you the time, what's running, how much memory is free, how long KOS has been
-up and whether the network is connected; ping a host; open a website; list files; delete a
-file (I'll always ask first); and read the log to explain what went wrong. Try:
-  kai what time is it?       kai what's running?              kai how much memory is free?
-  kai am i connected?        kai ping debian.org              kai open wikipedia
-  kai what went wrong?       kai why isn't the network working?";
+up, whether the network is connected and who you're logged in as; ping a host; open a website;
+list files; change settings like the volume, wallpaper and resolution; play music or a sound
+and stop it; start a program or window; stop a program or delete a file (I'll always ask
+first); and read the log to explain what went wrong. Try:
+  kai what time is it?        kai what's running?            kai how much memory is free?
+  kai am i connected?         kai ping debian.org            kai open wikipedia
+  kai turn the volume down    kai wallpaper ocean            kai set resolution to 1280x720
+  kai play chime              kai stop the music             kai who am i?
+  kai run lua                 kai open paint                 kai kill lua
+  kai what went wrong?        kai why isn't the network working?";
 
 /// Intents that change or destroy something. K-AI only offers these when
 /// the model is at least `DANGEROUS_CONFIDENT` sure, and always asks first.
 pub fn dangerous(intent: &str) -> bool {
-    matches!(intent, "delete_file")
+    matches!(intent, "delete_file" | "kill_program")
 }
 
 /// The confidence a dangerous intent needs before K-AI even asks.
@@ -57,12 +62,17 @@ pub const DANGEROUS_CONFIDENT: f32 = 0.9;
 pub enum Outcome {
     Done(String),
     Confirm { question: String, action: Pending },
+    /// Start the program at `path`. The caller does it: the shell runs it
+    /// in the foreground, the chat window with its output in the Terminal.
+    Run { name: String, path: String },
 }
 
 /// An action waiting for your yes.
 pub enum Pending {
     /// Remove this absolute path.
     Delete { path: String },
+    /// End these programs, all called `name`.
+    Kill { tasks: Vec<crate::scheduler::TaskId>, name: String },
 }
 
 /// An intent in words, for "did you want me to ...?".
@@ -79,6 +89,12 @@ pub fn describe(intent: &str) -> &'static str {
         "open_url" => "open a website",
         "list_files" => "list files",
         "diagnose" => "explain what went wrong",
+        "setting" => "change a setting",
+        "play_sound" => "play something",
+        "stop_sound" => "stop the sound",
+        "users" => "say who you're logged in as",
+        "run_program" => "start a program",
+        "kill_program" => "stop a program",
         _ => "do something I can't",
     }
 }
@@ -89,13 +105,27 @@ fn slot<'a>(u: &'a Understanding, name: &str) -> Option<&'a str> {
 
 /// Carries out what K-AI understood, or asks first if it's dangerous.
 pub fn act(u: &Understanding, text: &str) -> Outcome {
-    if u.intent == "delete_file" {
-        return match slot(u, "path") {
+    match u.intent.as_str() {
+        "delete_file" => match slot(u, "path") {
             Some(path) => prepare_delete(path),
             None => Outcome::Done(String::from("Delete what? Name it, like `kai delete notes.txt`.")),
-        };
+        },
+        "kill_program" => match slot(u, "program") {
+            Some(name) => prepare_kill(name),
+            None => Outcome::Done(String::from("Stop which program? Name it, like `kai kill lua`.")),
+        },
+        "run_program" => match slot(u, "program") {
+            Some(name) => start_program(name),
+            None => Outcome::Done(String::from("Start which program? Name it, like `kai run lua` or `kai open paint`.")),
+        },
+        // "open paint" sounds like a website to the model: a name that's a
+        // window or a program, and not an address, is started instead.
+        "open_url" => match slot(u, "site").and_then(as_program) {
+            Some(outcome) => outcome,
+            None => Outcome::Done(answer(u, text)),
+        },
+        _ => Outcome::Done(answer(u, text)),
     }
-    Outcome::Done(answer(u, text))
 }
 
 /// Carries out an action you said yes to.
@@ -106,6 +136,16 @@ pub fn run(action: Pending) -> String {
             FsResponse::Err(e) => format!("I couldn't delete {}: {:?}.", path, e),
             _ => String::from("The filesystem gave an unexpected answer."),
         },
+        Pending::Kill { tasks, name } => {
+            let failed: Vec<String> = tasks.iter()
+                .filter_map(|&task| crate::process::kill(task).err().map(|e| format!("task {}: {}", task, e)))
+                .collect();
+            if failed.is_empty() {
+                format!("Stopped {}.", name)
+            } else {
+                format!("I couldn't stop {}: {}.", name, failed.join(", "))
+            }
+        }
     }
 }
 
@@ -127,6 +167,10 @@ fn answer(u: &Understanding, text: &str) -> String {
         },
         "list_files" => list_files(slot(u, "path").unwrap_or(".")),
         "diagnose" => what_went_wrong(slot(u, "topic"), text),
+        "setting" => setting(slot(u, "setting"), slot(u, "value"), text),
+        "play_sound" => play_sound(slot(u, "sound"), text),
+        "stop_sound" => stop_sound(),
+        "users" => users(),
         _ => String::from("Sorry, that's not something I can do yet. Type `kai` to see what I can help with."),
     }
 }
@@ -184,8 +228,18 @@ fn list_tasks() -> String {
     } else {
         format!("Busiest since boot: {}.", and_list(&busy))
     };
-    format!("There are {} tasks: {}. {} Core 0 has been idle {}% of the time.",
-        tasks.len(), and_list(&names), busiest, crate::scheduler::idle_percent())
+    let programs = crate::process::list();
+    let running = if programs.is_empty() {
+        String::from("No programs are running.")
+    } else {
+        let list: Vec<String> = programs.iter().map(|p| {
+            let name = tasks.iter().find(|t| t.id == p.task).map_or("?", |t| program_name(&t.name));
+            format!("{} (task {}, {}, {:.1} MiB)", name, p.task, crate::users::name_of(p.uid), p.memory as f32 / (1024.0 * 1024.0))
+        }).collect();
+        format!("Programs: {}.", and_list(&list))
+    };
+    format!("{} There are {} tasks: {}. {} Core 0 has been idle {}% of the time.",
+        running, tasks.len(), and_list(&names), busiest, crate::scheduler::idle_percent())
 }
 
 fn memory_status() -> String {
@@ -307,6 +361,324 @@ fn plural_items(n: usize) -> String {
     format!("{} item{}", n, if n == 1 { "" } else { "s" })
 }
 
+// ---- settings ----------------------------------------------------------------
+
+/// What people call each setting, most specific first ("clock seconds"
+/// before "clock"). A word matches anywhere in what was said.
+const SETTING_WORDS: &[(&[&str], &str)] = &[
+    (&["volume", "loud", "quiet", "soft", "mute", "sound"], "sound.volume"),
+    (&["wallpaper", "background", "backdrop"], "desktop.wallpaper"),
+    (&["resolution", "screen size", "display size", "screen mode", "screen"], "display.resolution"),
+    (&["time zone", "timezone", "utc", "offset"], "clock.utc_offset"),
+    (&["second"], "clock.seconds"),
+    (&["date"], "clock.date"),
+    (&["12", "24", "hour", "am/pm", "clock"], "clock.format"),
+    (&["logo"], "desktop.logo"),
+    (&["computer name", "hostname", "host name", "machine name"], "system.hostname"),
+    (&["double", "click", "mouse"], "mouse.double_click"),
+    (&["home page", "homepage", "start page", "browser"], "browser.home"),
+];
+
+/// The setting `text` talks about: a key itself, or a word for one.
+pub fn setting_key(text: &str) -> Option<&'static str> {
+    let lower = text.trim().to_ascii_lowercase();
+    if let Some(i) = crate::settings::find(&lower) {
+        return Some(crate::settings::ALL[i].key);
+    }
+    SETTING_WORDS.iter().find(|(words, _)| words.iter().any(|w| lower.contains(w))).map(|(_, key)| *key)
+}
+
+/// Which way a word moves a setting: Some(true) up/on, Some(false) down/off.
+fn direction(text: &str) -> Option<bool> {
+    let lower = text.to_ascii_lowercase();
+    let has = |words: &[&str]| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| words.contains(&w));
+    // "too loud" means quieter.
+    if lower.contains("too loud") || lower.contains("too big") || lower.contains("too fast") || lower.contains("too bright") {
+        return Some(false);
+    }
+    if lower.contains("too quiet") || lower.contains("too soft") || lower.contains("too small") || lower.contains("too slow") {
+        return Some(true);
+    }
+    if has(&["up", "louder", "higher", "bigger", "more", "increase", "raise", "next", "faster"]) {
+        Some(true)
+    } else if has(&["down", "quieter", "softer", "lower", "smaller", "less", "decrease", "reduce", "previous", "slower"]) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// What was said as a value, in the form `settings::normalize` takes:
+/// "80%" -> "80", "1920 by 1080" -> "1920x1080", "the ocean one" -> "ocean".
+pub fn setting_value(s: &crate::settings::Setting, said: &str) -> String {
+    use crate::settings::Kind;
+    let lower = said.trim().to_ascii_lowercase();
+    let lower = lower.trim_start_matches("the ").trim_end_matches(" one").trim();
+    match &s.kind {
+        Kind::Number { min, max, .. } => match lower {
+            "max" | "maximum" | "full" | "all the way up" => max.to_string(),
+            "min" | "minimum" | "zero" | "none" => min.to_string(),
+            "half" => ((min + max) / 2).to_string(),
+            _ => String::from(lower.trim_end_matches("percent").trim_end_matches('%').trim()),
+        },
+        Kind::Choice(choices) => {
+            let squeezed = lower.replace(" by ", "x").replace(" x ", "x").replace(' ', "").replace("hour", "h").replace("-h", "h");
+            choices.iter().find(|c| squeezed.contains(&c.to_ascii_lowercase())).map_or(squeezed.clone(), |c| String::from(*c))
+        }
+        Kind::Offset if lower == "utc" || lower == "gmt" => String::from("+00:00"),
+        Kind::Switch if matches!(lower, "show" | "shown" | "visible" | "enable" | "enabled") => String::from("on"),
+        Kind::Switch if matches!(lower, "hide" | "hidden" | "disable" | "disabled") => String::from("off"),
+        _ => String::from(lower),
+    }
+}
+
+/// Every setting's label, for "I can change: ...".
+fn setting_labels() -> String {
+    let labels: Vec<String> = crate::settings::ALL.iter().map(|s| s.label.to_ascii_lowercase()).collect();
+    and_list(&labels)
+}
+
+/// What a setting can be, in words.
+fn setting_range(s: &crate::settings::Setting) -> String {
+    use crate::settings::Kind;
+    match &s.kind {
+        Kind::Choice(choices) => format!("one of {}", choices.join(", ")),
+        Kind::Switch => String::from("on or off"),
+        Kind::Number { min, max, unit, .. } => format!("{} to {}{}", min, max, unit),
+        Kind::Offset => String::from("auto, or an offset like +01:00"),
+        Kind::Text { .. } => String::from("any text"),
+    }
+}
+
+fn setting(name: Option<&str>, value: Option<&str>, text: &str) -> String {
+    use crate::settings::{self, ALL};
+    // The model sometimes tags the wrong word ("its" in "its too loud"),
+    // so a setting named anywhere in what was said counts too.
+    let key = match name {
+        Some(name) => match setting_key(name).or_else(|| setting_key(text)) {
+            Some(key) => key,
+            None => return format!("There's no {} setting. I can change the {}.", bare(name), setting_labels()),
+        },
+        None => match setting_key(text) {
+            Some(key) => key,
+            // "settings": all of them.
+            None => {
+                let all: Vec<String> = ALL.iter().map(|s| format!("{} is {}", s.label.to_ascii_lowercase(), shown(&settings::get(s.key)))).collect();
+                return format!("Your settings: {}. Say something like `kai wallpaper ocean`, or open the Settings window.", and_list(&all));
+            }
+        },
+    };
+    let s = &ALL[settings::find(key).unwrap()];
+    let now = settings::get(key);
+    let lower = text.to_ascii_lowercase();
+    let wanted: Option<Option<String>> = if lower.contains("reset") || lower.contains("default") || lower.contains("restore") {
+        Some(None)
+    } else if lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "mute") && key == "sound.volume" {
+        Some(Some(String::from("0")))
+    } else if let Some(v) = value.filter(|v| direction(v).is_none() || matches!(s.kind, settings::Kind::Switch)) {
+        Some(Some(setting_value(s, v)))
+    } else if let Some(up) = value.and_then(direction).or_else(|| direction(text)) {
+        Some(settings::step(s, &now, up))
+    } else {
+        None
+    };
+    match wanted {
+        None => format!("The {} is {}. {}; it can be {}.", s.label.to_ascii_lowercase(), shown(&now), s.help, setting_range(s)),
+        Some(Some(v)) if v == now => format!("The {} is already {}.", s.label.to_ascii_lowercase(), shown(&now)),
+        Some(v) => match settings::set(key, v.as_deref()) {
+            Ok(set) => format!("The {} is now {}.", s.label.to_ascii_lowercase(), shown(&set)),
+            Err(e) => format!("I couldn't change the {}: {}.", s.label.to_ascii_lowercase(), e),
+        },
+    }
+}
+
+/// A setting's value as said: "empty" for nothing.
+fn shown(value: &str) -> &str {
+    if value.is_empty() { "empty" } else { value }
+}
+
+// ---- sound -------------------------------------------------------------------
+
+/// Tunes K-AI knows by name, in `sound::play`'s notation.
+const TUNES: &[(&str, &str)] = &[
+    ("ode to joy", "T150 O4 L4 E E F G G F E D C C D E E. D8 D2"),
+    ("twinkle twinkle", "T140 O4 L4 C C G G A A G2 F F E E D D C2"),
+    ("scale", "T180 O4 L8 C D E F G A B > C4"),
+    ("fanfare", "T160 O4 L8 C E G > C4. < G8 > C2"),
+];
+/// Where `make disk` puts sound files.
+const SOUNDS_DIR: &str = "/sounds";
+
+/// What to play for what was said: a tune's notes, or a WAV file's path.
+pub enum Playable {
+    Tune(&'static str, &'static str),
+    File(String),
+    Beep,
+}
+
+/// Finds what `said` names: a tune, a .wav path, or a name in /sounds.
+/// `in_sounds` says whether /sounds has a file (lower case, with .wav).
+pub fn playable(said: &str, in_sounds: impl Fn(&str) -> bool) -> Option<Playable> {
+    let lower = said.trim().to_ascii_lowercase();
+    let name = lower.trim_start_matches("the ").trim_start_matches("a ");
+    let name = name.trim_end_matches(" song").trim_end_matches(" tune").trim_end_matches(" sound").trim();
+    if matches!(name, "beep" | "a beep" | "ding" | "noise") {
+        return Some(Playable::Beep);
+    }
+    if let Some((tune, notes)) = TUNES.iter().find(|(t, _)| name == *t || name.starts_with(t) || t.starts_with(name) && name.len() >= 4) {
+        return Some(Playable::Tune(tune, notes));
+    }
+    let said = said.trim();
+    if said.contains('/') {
+        return Some(Playable::File(String::from(said)));
+    }
+    let file = if crate::sound::is_wav_path(name) { String::from(name) } else { format!("{}.wav", name.replace(' ', "_")) };
+    in_sounds(&file).then(|| Playable::File(format!("{}/{}", SOUNDS_DIR, file)))
+}
+
+/// The .wav files in /sounds.
+fn sound_files() -> Vec<String> {
+    match fs_call(FsRequest::List { cwd: String::from("/"), path: String::from(SOUNDS_DIR) }) {
+        FsResponse::Listing(entries) => entries.into_iter()
+            .filter(|e| !e.is_dir && crate::sound::is_wav_path(&e.name))
+            .map(|e| e.name.to_ascii_lowercase())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn play_sound(said: Option<&str>, text: &str) -> String {
+    if !crate::sound::available() {
+        return String::from("There's no sound device, so I can't play anything.");
+    }
+    let files = sound_files();
+    // "play some music": the model can tag "some" as the sound's name.
+    let generic = |s: &str| matches!(s.trim().to_ascii_lowercase().as_str(),
+        "a" | "some" | "any" | "more" | "music" | "some music" | "song" | "a song" | "tune" | "a tune" | "something" | "anything");
+    // When the model tags nothing, what follows "play" is the name.
+    let after_play = || {
+        let lower = text.to_ascii_lowercase();
+        let i = lower.find("play ")? + 5;
+        let rest = text[i..].trim().trim_end_matches(|c: char| c == '?' || c == '!' || c == '.');
+        let rest = rest.trim_end_matches(" please").trim_end_matches(" for me").trim();
+        (!rest.is_empty()).then_some(rest)
+    };
+    let what = match said.or_else(after_play).filter(|s| !generic(s)) {
+        Some(said) => playable(said, |f| files.iter().any(|n| n == f)),
+        None if ["beep", "ding", "noise"].iter().any(|w| text.to_ascii_lowercase().contains(w)) => Some(Playable::Beep),
+        None => Some(Playable::Tune(TUNES[0].0, TUNES[0].1)),
+    };
+    let result = match what {
+        Some(Playable::Beep) => crate::sound::beep().map(|_| String::from("Beep!")),
+        Some(Playable::Tune(name, notes)) => crate::sound::play(notes).map(|_| format!("Playing {}. `kai stop` stops it.", name)),
+        Some(Playable::File(path)) => crate::sound::play_file(&crate::shell::fs::current_cwd(), &path)
+            .map(|_| format!("Playing {}. `kai stop` stops it.", path)),
+        None => {
+            let tunes: Vec<String> = TUNES.iter().map(|(t, _)| String::from(*t)).collect();
+            let names: Vec<String> = files.iter().map(|f| String::from(f.trim_end_matches(".wav"))).collect();
+            return format!("I don't know a sound called {}. I can play {}{}, or any .wav file by its path.",
+                said.unwrap_or(""), and_list(&tunes), if names.is_empty() { String::new() } else { format!(", {}", and_list(&names)) });
+        }
+    };
+    result.unwrap_or_else(|e| format!("I couldn't play that: {}.", e))
+}
+
+fn stop_sound() -> String {
+    if !crate::sound::busy() {
+        return String::from("Nothing's playing.");
+    }
+    match crate::sound::stop() {
+        Ok(()) => String::from("Stopped."),
+        Err(e) => format!("I couldn't stop it: {}.", e),
+    }
+}
+
+// ---- accounts ----------------------------------------------------------------
+
+fn users() -> String {
+    use crate::users;
+    if !users::logged_in() {
+        return String::from("Nobody is logged in yet.");
+    }
+    let me = users::session_uid();
+    let root = if me == users::ROOT { " That's the administrator account, so you can do anything." } else { "" };
+    let others: Vec<String> = users::all().into_iter().filter(|a| a.uid != me).map(|a| a.name).collect();
+    let rest = match others.len() {
+        0 => String::from(" There are no other accounts."),
+        _ => format!(" The other accounts are {}.", and_list(&others)),
+    };
+    format!("You're logged in as {} (uid {}).{}{}", users::name_of(me), me, root, rest)
+}
+
+// ---- programs ----------------------------------------------------------------
+
+/// A task's name as a program's name: "/bin/lua.elf.b64" -> "lua".
+fn program_name(task_name: &str) -> &str {
+    let base = task_name.rsplit('/').next().unwrap_or(task_name);
+    base.split('.').next().unwrap_or(base)
+}
+
+/// What was said as a program's name: "the Erlang shell" -> "erl".
+pub fn program_word(said: &str) -> String {
+    let lower = said.trim().to_ascii_lowercase();
+    let mut name = lower.trim_start_matches("the ").trim_start_matches("a ").trim_start_matches("an ").trim();
+    for tail in [" program", " app", " application", " process", " task", " window", " command", " repl", " shell", " interpreter", " prompt"] {
+        name = name.trim_end_matches(tail).trim();
+    }
+    String::from(match name {
+        "erlang" => "erl",
+        "elixir shell" | "interactive elixir" => "iex",
+        "c compiler" | "tinycc" | "tiny c" => "tcc",
+        "kos shell" => "ksh",
+        "task manager" | "taskmanager" | "processes" => "task manager",
+        other => other,
+    })
+}
+
+/// "open paint": a desktop window or a program, if `said` names one.
+fn as_program(said: &str) -> Option<Outcome> {
+    if said.contains('.') || said.contains('/') {
+        return None;
+    }
+    let name = program_word(said);
+    if let Some(window) = crate::ui::wm::open_menu_app(&name) {
+        return Some(Outcome::Done(format!("Opening {}.", window)));
+    }
+    crate::shell::fs::find_command(&name).map(|path| Outcome::Run { name, path })
+}
+
+fn start_program(said: &str) -> Outcome {
+    // "open openbsd.org" is a website, not a program.
+    if said.contains("://") || (said.contains('.') && !said.contains(' ') && !said.starts_with('/') && !said.contains(".elf")) {
+        return Outcome::Done(open_url(said));
+    }
+    as_program(said).unwrap_or_else(|| {
+        Outcome::Done(format!("There's no program called {} in /bin or /programs, and no window by that name.", program_word(said)))
+    })
+}
+
+/// Checks a program by that name is running, then asks. Nothing is
+/// stopped here.
+fn prepare_kill(said: &str) -> Outcome {
+    let name = program_word(said);
+    let tasks = crate::scheduler::tasks();
+    let running: Vec<crate::scheduler::TaskId> = crate::process::list().iter()
+        .filter(|p| tasks.iter().any(|t| t.id == p.task && program_name(&t.name).eq_ignore_ascii_case(&name)))
+        .map(|p| p.task)
+        .collect();
+    if running.is_empty() {
+        if tasks.iter().any(|t| t.name.eq_ignore_ascii_case(&name)) {
+            return Outcome::Done(format!("{} is part of the kernel, not a program, so I can't stop it.", name));
+        }
+        return Outcome::Done(format!("No program called {} is running. `kai what's running?` lists them.", name));
+    }
+    let what = if running.len() == 1 { format!("{} (task {})", name, running[0]) } else { format!("all {} copies of {}", running.len(), name) };
+    Outcome::Confirm {
+        question: format!("Stop {}? Anything it hasn't saved is lost.", what),
+        action: Pending::Kill { tasks: running, name },
+    }
+}
+
 // ---- what went wrong -------------------------------------------------------
 
 // "What went wrong?": K-AI reads the kernel log and explains the problems
@@ -338,8 +710,15 @@ const TOPICS: &[(&[&str], &[&str])] = &[
     (&["mem", "ram", "heap"], &["mm"]),
     (&["screen", "display", "graphic", "gpu", "window", "desktop"], &["drivers::virtio::gpu", "drivers::display", "drivers::ramfb", "ui"]),
     (&["mouse", "keyboard", "input", "typing"], &["drivers::input", "drivers::virtio::input"]),
-    (&["program", "app", "process", "elf"], &["loader", "process", "syscall", "arch::exceptions"]),
+    (&["program", "app", "process", "elf", "erlang", "elixir", "iex", "beam", "lua", "tcc", "ssh", "pipe"],
+        &["loader", "process", "syscall", "fd", "arch::exceptions"]),
     (&["random", "rand"], &["rand"]),
+    (&["sound", "audio", "music", "speaker", "volume", "beep", "song"], &["sound", "drivers::virtio::snd"]),
+    (&["setting", "preference", "option", "config"], &["settings"]),
+    (&["login", "logging", "password", "user", "account"], &["users", "ui::apps::login"]),
+    (&["opengl", "shader", "kos-gl", "3d"], &["drivers::virtio::kgl"]),
+    (&["sd", "emmc", "raspberry", "cm5", "pi5", "firmware", "mailbox"],
+        &["drivers::sdhci", "drivers::mailbox", "drivers::rng200"]),
 ];
 
 /// Known problems: (target prefix, words in the message, what it means).
@@ -363,6 +742,18 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("syscall", "unknown", "A program asked the kernel for something it doesn't have, often because it was built for a different version of KOS."),
     ("drivers::virtio::gpu", "", "The graphics device had trouble, so the screen may not update properly."),
     ("rand", "rndr", "This CPU has no hardware random numbers, so KOS uses a weaker source."),
+    ("drivers::virtio::snd", "", "The sound device didn't do what KOS asked, so sound may not play."),
+    ("settings", "unknown setting", "/.kos/settings names a setting KOS doesn't have; that line is ignored."),
+    ("settings", "", "A line in /.kos/settings has a value KOS can't use, so that setting is at its default. `settings` shows them all."),
+    ("fd", "writing back", "A file a program wrote couldn't be saved to the disk when it was closed."),
+    ("loader", "", "A program couldn't be started: it may be missing, not a KOS program, or too big."),
+    ("drivers::virtio::kgl", "", "The kos-gl graphics device had trouble, so 3D programs may not draw. It needs KOS's own QEMU (`make qemu`)."),
+    ("drivers::sdhci", "no card", "There's no SD card in the slot."),
+    ("drivers::sdhci", "failed", "The SD card or eMMC failed a request, so a file may not have been read or saved."),
+    ("drivers::sdhci", "", "The SD card or eMMC didn't start properly, so KOS may have no disk."),
+    ("drivers::mailbox", "no answer", "The Pi's firmware didn't answer, so the screen or clock settings it handles may be missing."),
+    ("drivers::mailbox", "answered", "The Pi's firmware refused a request. If it was for the screen, check the HDMI cable is in HDMI0."),
+    ("drivers::rng200", "", "The Pi's hardware random number generator gave nothing, so KOS uses a weaker source."),
 ];
 
 /// One problem: every record with the same target and template.
@@ -515,4 +906,65 @@ fn what_went_wrong(topic: Option<&str>, text: &str) -> String {
         }
     }
     answer
+}
+
+#[cfg(feature = "test")]
+pub mod tests {
+    use super::*;
+    use crate::settings::{find, ALL};
+
+    fn test_kai_names_settings() {
+        assert_eq!(setting_key("the volume"), Some("sound.volume"));
+        assert_eq!(setting_key("its too loud"), Some("sound.volume"));
+        assert_eq!(setting_key("background"), Some("desktop.wallpaper"));
+        assert_eq!(setting_key("screen resolution"), Some("display.resolution"));
+        assert_eq!(setting_key("time zone"), Some("clock.utc_offset"));
+        assert_eq!(setting_key("clock seconds"), Some("clock.seconds"));
+        assert_eq!(setting_key("12 hour clock"), Some("clock.format"));
+        assert_eq!(setting_key("desktop.logo"), Some("desktop.logo"));
+        assert_eq!(setting_key("brightness"), None);
+    }
+
+    fn test_kai_reads_setting_values() {
+        let s = |key: &str| &ALL[find(key).unwrap()];
+        assert_eq!(setting_value(s("sound.volume"), "80%"), "80");
+        assert_eq!(setting_value(s("sound.volume"), "80 percent"), "80");
+        assert_eq!(setting_value(s("sound.volume"), "max"), "100");
+        assert_eq!(setting_value(s("display.resolution"), "1920 by 1080"), "1920x1080");
+        assert_eq!(setting_value(s("desktop.wallpaper"), "the ocean one"), "ocean");
+        assert_eq!(setting_value(s("clock.format"), "12 hour"), "12h");
+        assert_eq!(setting_value(s("clock.utc_offset"), "UTC"), "+00:00");
+        assert_eq!(direction("turn it down"), Some(false));
+        assert_eq!(direction("its too loud"), Some(false));
+        assert_eq!(direction("louder please"), Some(true));
+        assert_eq!(direction("ocean"), None);
+    }
+
+    fn test_kai_finds_sounds() {
+        let has = |f: &str| f == "chime.wav";
+        assert!(matches!(playable("chime", has), Some(Playable::File(p)) if p == "/sounds/chime.wav"));
+        assert!(matches!(playable("the chime sound", has), Some(Playable::File(p)) if p == "/sounds/chime.wav"));
+        assert!(matches!(playable("/files/a.wav", has), Some(Playable::File(p)) if p == "/files/a.wav"));
+        assert!(matches!(playable("Ode to Joy", has), Some(Playable::Tune("ode to joy", _))));
+        assert!(matches!(playable("beep", has), Some(Playable::Beep)));
+        assert!(playable("fanfaronade", has).is_none());
+        assert!(TUNES.iter().all(|(_, notes)| crate::sound::parse(notes).is_ok()));
+    }
+
+    fn test_kai_names_programs() {
+        assert_eq!(program_word("the Erlang shell"), "erl");
+        assert_eq!(program_word("lua repl"), "lua");
+        assert_eq!(program_word("the task manager"), "task manager");
+        assert_eq!(program_name("/bin/lua.elf.b64"), "lua");
+        assert_eq!(program_name("iex"), "iex");
+    }
+
+    pub fn run() {
+        crate::test::run_all(&[
+            &test_kai_names_settings,
+            &test_kai_reads_setting_values,
+            &test_kai_finds_sounds,
+            &test_kai_names_programs,
+        ]);
+    }
 }

@@ -130,12 +130,12 @@ unknown | whats 12 times 12
 unknown | who won the world cup
 unknown | write me a story about a dragon
 unknown | shut down the computer
-unknown | play a song
+play_sound | play a song
 unknown | good morning kai
 unknown | youre awesome
 unknown | how do i make pancakes
 unknown | what language are you written in
-unknown | close the terminal window
+kill_program | close the [program: terminal] window
 unknown | set a timer for 5 minutes
 unknown | xyzzy
 
@@ -176,3 +176,58 @@ diagnose | troubleshoot <topic> please
 diagnose | any errors from <topic>
 diagnose | why does [topic: https] keep failing
 diagnose | [topic: the network] isnt working
+
+# ---------------------------------------------------------------------------
+# Added 2026-12-21 for settings, sound, accounts and programs.
+# ---------------------------------------------------------------------------
+
+setting | turn the [setting: volume] down
+setting | set [setting: volume] to [value: 30]
+setting | change my [setting: wallpaper] to [value: ocean]
+setting | make the [setting: resolution] [value: 1920x1080]
+setting | whats my [setting: time zone]
+setting | volume [value: 50]
+setting | its too loud
+setting | can you change the [setting: background] to [value: forest] pls
+setting | switch the [setting: clock] to [value: 12h]
+setting | settings
+setting | what settings can i change
+setting | set <setting> to <value>
+setting | change the <setting>
+
+play_sound | play [sound: chime]
+play_sound | play some music
+play_sound | play [sound: /sounds/chime.wav]
+play_sound | can u play a song
+play_sound | beep
+play_sound | i wanna hear [sound: ode to joy]
+play_sound | test the speakers
+play_sound | play <sound>
+
+stop_sound | stop the music
+stop_sound | shh
+stop_sound | make it stop
+stop_sound | turn the sound off
+stop_sound | ok enough music
+
+users | who am i
+users | whoami
+users | which account am i using
+users | am i root
+users | what users are there
+users | whos logged in
+
+run_program | run [program: lua]
+run_program | start [program: iex]
+run_program | open the [program: erlang shell]
+run_program | i want to use [program: tcc]
+run_program | launch [program: paint]
+run_program | run <program>
+run_program | can i run <program>
+
+kill_program | kill [program: lua]
+kill_program | [program: iex] is frozen, kill it
+kill_program | stop the [program: threads_demo] process
+kill_program | force quit [program: paint]
+kill_program | kill <program>
+kill_program | end task <program>

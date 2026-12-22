@@ -132,25 +132,80 @@ TEMPLATES = {
         "~why did that not work", "~what broke", "~what's up with {topic}", "~find out why {topic} fails",
         "~any trouble with {topic}", "~what errors happened",
     ],
+    "setting": [
+        "(set|change|switch|make) (the |my )?{setting} (to|=) {value}", "(volume|wallpaper|resolution|background|time zone|timezone) {value}", "set {setting} {value}",
+        f"{CAN} (set|change|put) (the |my )?{{setting}} to {{value}}", "(turn|put) (the )?{setting} (up|down|on|off)",
+        "i (want|need|would like) (the |my )?{setting} (to be|at|set to) {value}",
+        "(what's|whats|what is) (the |my )?{setting}( set to| at| now)?", "(show|check|tell me) (the |my )?{setting}( setting)?",
+        "(how|where) (do i|can i|to) change (the |my )?{setting}", "(change|set) (the |my )?{setting}",
+        "(make|turn) (it|the sound|the volume|the music|kos) (louder|quieter|softer)", "(louder|quieter|volume up|volume down|mute)",
+        "(make|set) the screen {value}",
+        "(the )?{setting} (is|seems) too (loud|quiet|big|small|bright|dark|fast|slow)", "(it's|its|it is|this is|that's|thats|the music is|the sound is) (way |a bit |kind of )?too (loud|quiet|soft)",
+        "(reset|restore) (the |my )?{setting}( to (the )?default)?", "(settings|preferences|options|config)",
+        "(show|open|list) (the |my |all )?(settings|preferences|options)", "what (settings|options) (are there|can i change)",
+        "~could you change {setting} to {value}", "~i'd like {value} as my {setting}", "~what is {setting} right now",
+        "~bump the {setting} up", "~make it {value}",
+    ],
+    "play_sound": [
+        "play {sound}", "play {sound}", "(please |can you |could you |kai )?play {sound}", "(play|start|put on) (the )?{sound}( song| tune| sound| file)?", f"{CAN} play {{sound}}",
+        "(play|put on) (some|a little|any) music", "(sing|play) (me )?a (song|tune)",
+        "i (want|wanna|would like) to (hear|listen to) {sound}", "(let me hear|listen to) {sound}",
+        "(make|play) a (beep|noise|sound)", "(beep|ding)( for me)?", "(play|hear|start|put on|queue up|blast) {sound}( now| please| for me| again)?", "(play|start) the {sound} (song|tune|sound|file|wav)", "(test|check) the (speakers|sound|audio)",
+        "(play|start) (the )?{sound} (again|once more|for me)", "music (please|pls|time)", "(can you|do you) (play|make) (music|sounds)",
+        "~put {sound} on", "~give me some music", "~i want to hear {sound}", "~play something nice", "~let's hear {sound}",
+    ],
+    "stop_sound": [
+        "(stop|end|kill|cut|pause) (the )?(music|song|sound|noise|tune|audio|playing|beeping)", "(stop|quiet|silence|shush|shh|hush)",
+        "(be quiet|shut up|enough|make it stop|turn it off)", "(turn|switch) (off )?(the )?(music|sound|audio)( off)?",
+        f"{CAN} stop (the )?(music|playing|that sound|the noise)", "(stop|cancel) (playing|the beep|that)",
+        "no more (music|sound|noise)", "(i've|ive|i have) heard enough",
+        "~stop that noise", "~please stop the song", "~silence please", "~kill the music",
+    ],
+    "users": [
+        "(who am i|whoami|whoami\\?)", "(what's|whats|what is) my (user ?name|name|account|login|user)",
+        "(which|what) (user|account) am i( logged in as| using| on)?", "(who|what user) (is|am i) logged in( as)?",
+        "(who's|whos|who is) (logged in|using (this|kos|the computer)|on (this|kos))",
+        f"{SHOW} (the |all )?(users|accounts|user accounts|logins)", "(which|what) (users|accounts) (are there|exist|does kos have)",
+        "(how many|any other) (users|accounts)( are there)?", "(am i|is this) (root|an admin|the admin|administrator)",
+        "(list|show) (everyone|every user|all accounts)", "(my|the) (account|user) (info|details)",
+        "~who is using this computer", "~what account is this", "~do i have root", "~tell me who i am",
+    ],
+    "run_program": [
+        "(run|start|launch|open|execute|exec|fire up|load) {program}", f"{CAN} (run|start|launch|open) {{program}}",
+        "(run|start|launch|open) (the )?{program} (program|app|application|command|shell|repl|interpreter)",
+        "i (want|wanna|would like|need) to (run|use|start|open) {program}", "(let me|let's|lets) (use|run|open) {program}",
+        "(give me|get me|bring up) (a |an |the )?{program}( shell| repl| prompt)?", "(start|open) (up )?{program} for me",
+        "(run|start) {program} (in the terminal|in the background|now|again)", "(can|could) i (use|run) {program}",
+        "~boot up {program}", "~go into {program}", "~i need a {program} prompt", "~spin up {program}", "~open {program} please",
+    ],
+    "kill_program": [
+        "(kill|stop|end|quit|close|terminate|exit) {program}", "kill {program}", "kill {program}( now| please| for me| already)", "(end|kill|stop) (the )?(process|task|program|app) {program}", f"{CAN} (kill|stop|end|close|quit) {{program}}",
+        "(kill|stop|end|close|quit|terminate) (the )?{program} (program|app|process|task|job)",
+        "{program} is (stuck|frozen|hanging|not responding|hung)(,)?( kill it| stop it| end it)?",
+        "(force quit|force close|force stop|end task) {program}", "(get rid of|shut down|shut) (the )?{program}( process| program)?",
+        "i (want|need) to (kill|stop|end|quit) {program}", "make {program} (stop|quit|go away)",
+        "(kill|stop|end) (the )?(program|process|app|task) (called|named) {program}",
+        "~{program} froze, end it", "~terminate the {program} process", "~stop running {program}", "~please kill {program}",
+    ],
     "unknown": [
         # Things K-AI can't do (yet), including near misses for future intents.
         "(what's|whats|what is) {num} (times|plus|minus|divided by) {num}",
         "(you're|youre|you are) (awesome|great|cool|dumb|funny)", "what (language|code) are you (written|made|built) in",
         "(make|create) a (folder|directory) (called|named) {path}",
         "(write|save) (hello|some text|this) to {path}", "(rename|move|copy) {path} to (backup|old|somewhere)",
-        "(shut down|reboot|restart|turn off|power off)( the computer| kos| now)?", "(close|quit|exit) the (browser|terminal|window)",
-        "(play|stop) (some )?(music|a song|the radio)", "set (an alarm|a timer|a reminder)", "what's the weather( like)?( in paris| tomorrow| today)?",
+        "(shut down|reboot|restart|power off)( the computer| kos| now)?", "(minimize|maximize|move|resize) (this|the) window",
+        "set (an alarm|a timer|a reminder)", "what's the weather( like)?( in paris| tomorrow| today)?",
         "tell me a (joke|story)", "write (a poem|an essay|some code)", "what is (2 plus 2|the square root of 9|5 times 7)",
         "(what's|what is) the capital of (france|japan|peru)", "who (invented|made|created) (unix|linux|the internet)",
         "translate (hello|this) (to|into) (french|spanish)", "how do i (cook rice|tie a tie|learn rust)",
-        "(set|change|fix) the (clock|time zone|timezone|date)", "(start|set) a (stopwatch|countdown)",
+        "(start|set) a (stopwatch|countdown)",
         "(how are you|how's it going|how you doing|what's up|sup|good morning|hello|hi|hey|thanks|thank you)",
         "(who are you|what's your name|are you human|do you dream|what's your favorite color)",
-        "(change|set) the (wallpaper|theme|font|volume|brightness)", "(install|download|update) (a program|a file|kos)",
+        "(install|download|update) (a program|a file|kos)", "(write|compose|record) (a song|some music|a melody)",
         "(send an email|call mom|order a pizza|book a flight)", "what's the meaning of life", "(banana|asdf|hmm|ok|lol|yes|no|maybe)",
         "the quick brown fox", "i like (turtles|trains|pizza)", "why is the sky blue",
-        "~format the disk", "~empty the trash", "~what's the news today", "~sing a song", "~remind me at noon",
-        "~how tall is mount everest", "~increase the volume", "~lock the screen", "~good night", "~you're cool",
+        "~format the disk", "~empty the trash", "~what's the news today", "~remind me at noon",
+        "~how tall is mount everest", "~lock the screen", "~good night", "~you're cool",
     ],
 }
 
@@ -220,11 +275,57 @@ def random_topic(rng):
     return lead + words + tail
 
 
+REAL_SETTINGS = ["volume", "wallpaper", "resolution", "screen resolution", "time zone", "timezone", "clock",
+                  "clock format", "clock seconds", "date on the clock", "logo", "computer name", "hostname",
+                  "double click speed", "home page", "browser start page", "background", "sound", "brightness"]
+REAL_VALUES = ["50", "80%", "100", "0", "1920x1080", "1280x720", "1024x768", "800x600", "ocean", "forest", "sunset",
+               "graphite", "dusk", "+01:00", "-05:00", "utc", "auto", "12h", "24h", "12 hour", "on", "off", "up",
+               "down", "louder", "quieter", "max", "half", "https://example.com", "default"]
+REAL_SOUNDS = ["chime", "chime.wav", "/sounds/chime.wav", "a scale", "twinkle twinkle", "the startup sound",
+               "ode to joy", "song.wav", "jazz"]
+REAL_PROGRAMS = ["lua", "iex", "erl", "elixir", "tcc", "ksh", "paint", "cat", "grep", "top", "calculator",
+                 "helloc", "threads_demo", "demo3d", "the lua repl", "the erlang shell", "voxel", "sshd"]
+
+
+def random_setting(rng):
+    word = made_up_word(rng) if rng.random() < 0.4 else rng.choice(WORDS)
+    return rng.choice([word, word, f"{word} (speed|size|mode|format|color|level)", f"{rng.choice(WORDS)} {word}"])
+
+
+def random_value(rng):
+    kind = rng.random()
+    if kind < 0.25:
+        return str(rng.randrange(0, 101)) + rng.choice(["", "", "%", " percent"])
+    if kind < 0.4:
+        return f"{rng.randrange(320, 4000)}x{rng.randrange(200, 2200)}"
+    if kind < 0.5:
+        return f"{rng.choice('+-')}{rng.randrange(0, 13):02}:{rng.choice(['00', '30', '45'])}"
+    if kind < 0.85:
+        return made_up_word(rng) if rng.random() < 0.5 else rng.choice(WORDS)
+    return rng.choice(["on", "off", "up", "down", "high", "low", "medium", "max", "min"])
+
+
+def random_sound(rng):
+    word = made_up_word(rng) if rng.random() < 0.5 else rng.choice(WORDS)
+    return rng.choice([word, f"{word}.wav", f"/sounds/{word}.wav", f"{word} {rng.choice(WORDS)}",
+                       f"the {word} (song|tune|sound)"])
+
+
+def random_program(rng):
+    word = made_up_word(rng) if rng.random() < 0.5 else rng.choice(WORDS)
+    return rng.choice([word, word, word, f"{word}_{rng.choice(WORDS)}", f"{word}{rng.randrange(10)}",
+                       f"{word}-{rng.choice(WORDS)}"])
+
+
 FILLERS = {
     "host": (REAL_HOSTS, random_host),
     "site": (REAL_SITES, random_site),
     "path": (REAL_PATHS, random_path),
     "topic": (REAL_TOPICS, random_topic),
+    "setting": (REAL_SETTINGS, random_setting),
+    "value": (REAL_VALUES, random_value),
+    "sound": (REAL_SOUNDS, random_sound),
+    "program": (REAL_PROGRAMS, random_program),
 }
 
 # Words that can follow a detail, so the model learns where it ends.

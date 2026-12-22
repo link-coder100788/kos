@@ -54,6 +54,20 @@ const MENU: [(&str, Option<fn() -> Box<dyn App>>); 9] = [
     ("Log out", None),
 ];
 
+/// Opens the KOS menu's window called `name` (any case; spaces and dashes
+/// don't matter, so "task manager" and "kai" work), and returns its name.
+pub fn open_menu_app(name: &str) -> Option<&'static str> {
+    let squeeze = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_ascii_lowercase() };
+    let want = squeeze(name);
+    match MENU.iter().find(|(label, _)| squeeze(label) == want) {
+        Some((label, Some(open))) => {
+            crate::ui::window::open_app(open());
+            Some(*label)
+        }
+        _ => None,
+    }
+}
+
 /// Edges of a window being resized, as bits.
 const LEFT: u8 = 1;
 const RIGHT: u8 = 2;

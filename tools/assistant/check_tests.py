@@ -24,6 +24,10 @@ TEST_VALUES = {
     "site": ["openbsd.org", "python docs", "https://lobste.rs/"],
     "path": ["/files/music", "backups", "../old"],
     "topic": ["the usb stack", "sound", "the clock"],
+    "setting": ["mouse speed", "font size", "keyboard layout"],
+    "value": ["75", "2560x1440", "+09:00"],
+    "sound": ["fanfare", "alarm.wav", "/files/song.wav"],
+    "program": ["vim", "python", "nethack"],
 }
 # Other names people write for a slot.
 SLOT_ALIASES = {"url": "site", "dir": "path", "folder": "path", "file": "path", "ip": "host"}
