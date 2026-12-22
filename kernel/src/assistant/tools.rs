@@ -749,6 +749,9 @@ const TOPICS: &[(&[&str], &[&str])] = &[
 const KNOWN: &[(&str, &str, &str)] = &[
     ("net::tls", "can't read", "TLS has no root certificates, so no https site can be trusted. `make disk` puts them in /.kos/certs."),
     ("net::tls", "is damaged", "The root certificate bundle in /.kos/certs is corrupt. Rebuild it with `make disk`."),
+    ("net::tls", "clock says", "A site's certificate isn't valid at the time KOS's clock shows. Either the clock is wrong (`date` shows it) or the certificate really has expired."),
+    ("net::tls", "clock right", "A site's certificate isn't valid at the time KOS's clock shows. Either the clock is wrong (`date` shows it) or the certificate really has expired."),
+    ("net::tls", "no clock", "KOS has no clock, so it can't tell whether a site's certificate has expired. https still works, but an expired certificate is trusted too."),
     ("net::tls", "certificate", "The site's certificate couldn't be verified: its root CA may be missing from /.kos/certs, or the site uses a cipher KOS doesn't support."),
     ("net::tls", "read failed", "The secure connection broke while the page was downloading."),
     ("net", "timed out", "A web request got no answer in time. The site may be slow or down; `kai ping <host>` checks."),

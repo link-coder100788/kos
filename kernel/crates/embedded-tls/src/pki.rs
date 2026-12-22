@@ -282,6 +282,25 @@ fn get_certificate_tlv_bytes<'a>(input: &[u8]) -> der::Result<&[u8]> {
     reader.tlv_bytes()
 }
 
+/// KOS patch: a Unix time as its UTC date, "2026-12-22".
+struct Ymd(u64);
+
+impl core::fmt::Display for Ymd {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        // Howard Hinnant's days_from_civil, backwards.
+        let z = (self.0 / 86400) as i64 + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + (month <= 2) as i64;
+        write!(f, "{:04}-{:02}-{:02}", year, month, day)
+    }
+}
+
 fn get_cert_time(time: Time) -> u64 {
     match time {
         Time::UtcTime(utc_time) => utc_time.to_unix_duration().as_secs(),
@@ -324,9 +343,14 @@ fn verify_certificate(
         debug!("SANs: {:?}", san_dns_names);
 
         if let Some(now) = now {
-            if get_cert_time(parsed_certificate.tbs_certificate.validity.not_before) > now
-                || get_cert_time(parsed_certificate.tbs_certificate.validity.not_after) < now
-            {
+            let not_before = get_cert_time(parsed_certificate.tbs_certificate.validity.not_before);
+            let not_after = get_cert_time(parsed_certificate.tbs_certificate.validity.not_after);
+            if not_before > now || not_after < now {
+                // KOS patch: say it was the dates, so a wrong clock can be
+                // told apart from an untrusted certificate.
+                #[cfg(feature = "log")]
+                log::warn!(target: "net::tls", "certificate {:?} is valid from {} to {}, but the clock says {}",
+                    common_name.as_deref().unwrap_or("?"), Ymd(not_before), Ymd(not_after), Ymd(now));
                 return Err(TlsError::InvalidCertificate);
             }
             debug!("Epoch is {} and certificate is valid!", now)

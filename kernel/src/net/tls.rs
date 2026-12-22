@@ -54,9 +54,16 @@ struct SystemTlsClock;
 
 impl TlsClock for SystemTlsClock {
     fn now() -> Option<u64> {
-        unix_time()
+        let now = unix_time();
+        if now.is_none() && !NO_CLOCK_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+            log::warn!("no clock, so certificate dates aren't checked (an expired certificate is still trusted)");
+        }
+        now
     }
 }
+
+/// Whether the "no clock" warning has been logged (it's said once).
+static NO_CLOCK_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// `CertVerifier` trusts exactly one root. This one walks up the server's
 /// chain to the first certificate issued by one of our roots, then hands
@@ -307,7 +314,17 @@ fn exchange(job: &Job, roots: &'static [Vec<u8>], read_buf: &mut [u8], write_buf
     let config = TlsConfig::new().with_server_name(&job.host).enable_rsa_signatures();
     let mut tls: TlsConnection<_, Aes128GcmSha256> = TlsConnection::new(PipeIo(job.pipe.clone()), read_buf, write_buf);
     let provider = VerifiedProvider::new(crate::rand::Rng, roots);
-    tls.open(TlsContext::new(&config, provider)).map_err(|e| { format!("TLS certificate verification/handshake with {} failed: {:?}", job.host, e) })?;
+    tls.open(TlsContext::new(&config, provider)).map_err(|e| {
+        let mut why = format!("TLS certificate verification/handshake with {} failed: {:?}", job.host, e);
+        // Certificates are only valid between two dates, so a wrong clock
+        // fails them all.
+        if matches!(e, TlsError::InvalidCertificate) {
+            if let Some(now) = crate::drivers::rtc::local_now() {
+                why.push_str(&format!(" (is KOS's clock right? it says {})", now));
+            }
+        }
+        why
+    })?;
     log::debug!("tls: handshake with {} done in {} ms", job.host, timer::uptime_ms() - started);
 
     let mut sent = 0;
