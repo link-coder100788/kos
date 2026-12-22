@@ -1137,6 +1137,185 @@ int main(int argc, char** argv) {
     remove_file(PROGRAM);
 }
 
+/// fork, in a tcc-built program: the child carries on with 0 and its own
+/// pid, the parent gets the child's pid and its exit status from waitpid;
+/// globals, the heap, the stack and mmap memory are copied on write (the
+/// child's writes never reach the parent, and the parent's after the fork
+/// never reach the child); the kernel writing into a shared page (read()
+/// into a buffer) copies it too; descriptors are shared (a pipe); signal
+/// handlers carry over; fork + exec; forking from a threaded program;
+/// and many forks in a row.
+fn test_fork() {
+    const SOURCE: &str = "/fork.c";
+    const PROGRAM: &str = "/fork.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <signal.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; } } while (0)
+
+static int global = 1;
+static char read_into[8192];
+static volatile sig_atomic_t usr1;
+static void on_usr1(int sig) { usr1 = sig; }
+
+static int status_of(pid_t pid) {
+    int st = -1;
+    if (waitpid(pid, &st, 0) != pid) return -1;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static void* spin(void* arg) {
+    volatile int* stop = arg;
+    while (!*stop) global += 0;
+    return NULL;
+}
+
+int main(void) {
+    pid_t me = getpid();
+    // The basics, and globals copied on write.
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (getppid() != me || getpid() == me || global != 1) _exit(1);
+        global = 2;
+        _exit(global == 2 ? 42 : 3);
+    }
+    CHECK(pid > 0 && pid != me);
+    CHECK(status_of(pid) == 42);
+    CHECK(global == 1);
+
+    // The heap, the stack and mmap memory, both ways.
+    size_t n = 1 << 20;
+    unsigned char* heap = malloc(n);
+    unsigned char* mapped = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned char stack[3000];
+    CHECK(heap && mapped != MAP_FAILED);
+    memset(heap, 'p', n);
+    memset(mapped, 'm', n);
+    memset(stack, 's', sizeof stack);
+    int go[2], done[2];
+    CHECK(pipe(go) == 0 && pipe(done) == 0);
+    pid = fork();
+    if (pid == 0) {
+        char c;
+        // Wait for the parent to scribble on its copies first.
+        if (read(go[0], &c, 1) != 1) _exit(10);
+        for (size_t i = 0; i < n; i += 4096) if (heap[i] != 'p' || mapped[i] != 'm') _exit(11);
+        if (stack[0] != 's' || stack[sizeof stack - 1] != 's') _exit(12);
+        memset(heap, 'c', n);
+        memset(mapped, 'd', n);
+        memset(stack, 't', sizeof stack);
+        for (size_t i = 0; i < n; i += 4096) if (heap[i] != 'c' || mapped[i] != 'd') _exit(13);
+        _exit(write(done[1], "x", 1) == 1 ? 0 : 14);
+    }
+    memset(heap, 'P', n / 2);
+    mapped[0] = 'M';
+    stack[0] = 'S';
+    CHECK(write(go[1], "g", 1) == 1);
+    char c;
+    CHECK(read(done[0], &c, 1) == 1 && c == 'x');
+    CHECK(status_of(pid) == 0);
+    CHECK(heap[0] == 'P' && heap[n - 1] == 'p' && mapped[0] == 'M' && mapped[4096] == 'm' && stack[0] == 'S' && stack[1] == 's');
+
+    // The kernel writing into a shared page: read() fills a global the
+    // child hasn't touched since the fork.
+    int toc[2], top[2];
+    CHECK(pipe(toc) == 0 && pipe(top) == 0);
+    memset(read_into, '.', sizeof read_into);
+    pid = fork();
+    if (pid == 0) {
+        close(toc[1]);
+        close(top[0]);
+        ssize_t got = read(toc[0], read_into + 4000, 200);
+        if (got != 5 || memcmp(read_into + 4000, "hello", 5) != 0 || read_into[3999] != '.') _exit(20);
+        char reply[32];
+        int len = snprintf(reply, sizeof reply, "child %d", (int)getpid());
+        _exit(write(top[1], reply, len) == len ? 0 : 21);
+    }
+    close(toc[0]);
+    close(top[1]);
+    CHECK(write(toc[1], "hello", 5) == 5);
+    char reply[64] = {0};
+    char expect[64];
+    snprintf(expect, sizeof expect, "child %d", (int)pid);
+    CHECK(read(top[0], reply, sizeof reply - 1) > 0 && strcmp(reply, expect) == 0);
+    CHECK(status_of(pid) == 0);
+    CHECK(read_into[4000] == '.');
+    // The child's write end is closed with it, so the parent sees the end.
+    CHECK(read(top[0], reply, 1) == 0);
+
+    // Signal handlers carry over.
+    signal(SIGUSR1, on_usr1);
+    pid = fork();
+    if (pid == 0) {
+        raise(SIGUSR1);
+        _exit(usr1 == SIGUSR1 ? 0 : 30);
+    }
+    CHECK(status_of(pid) == 0);
+    CHECK(usr1 == 0);
+
+    // fork + exec, with the child's stdout in a pipe.
+    int out[2];
+    CHECK(pipe(out) == 0);
+    pid = fork();
+    if (pid == 0) {
+        dup2(out[1], 1);
+        close(out[0]);
+        close(out[1]);
+        execlp("echo", "echo", "from", "exec", (char*)NULL);
+        _exit(127);
+    }
+    close(out[1]);
+    char line[64] = {0};
+    size_t got = 0;
+    ssize_t r;
+    while (got < sizeof line - 1 && (r = read(out[0], line + got, sizeof line - 1 - got)) > 0) got += r;
+    CHECK(strcmp(line, "from exec\n") == 0);
+    CHECK(status_of(pid) == 0);
+
+    // Forking while another thread runs: only the caller goes on in the child.
+    volatile int stop = 0;
+    pthread_t t;
+    CHECK(pthread_create(&t, NULL, spin, (void*)&stop) == 0);
+    pid = fork();
+    if (pid == 0) _exit(global == 1 ? 50 : 51);
+    CHECK(status_of(pid) == 50);
+    stop = 1;
+    CHECK(pthread_join(t, NULL) == 0);
+
+    // Many forks, all waited for with wait().
+    for (int i = 0; i < 20; i++) {
+        pid = fork();
+        if (pid == 0) {
+            heap[i * 4096] = (unsigned char)i;
+            _exit(i);
+        }
+        CHECK(pid > 0);
+    }
+    int seen = 0, st;
+    while ((pid = wait(&st)) > 0) seen |= 1 << WEXITSTATUS(st);
+    CHECK(errno == ECHILD && seen == (1 << 20) - 1);
+    CHECK(heap[4096] == 'P');
+
+    printf("%d failed\n", failures);
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc failed: {}", printed);
+    let (status, printed) = run_program(PROGRAM, "", 60_000);
+    assert_eq!((status, printed.as_str()), (0, "0 failed\n"));
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// pthreads, in a tcc-built program: a mutex-guarded counter across 8
 /// threads, condition variables, recursive/errorcheck/timed mutexes, join
 /// results, detached threads freeing their memory, keys and destructors,
@@ -1496,7 +1675,6 @@ int main(int argc, char** argv) {
 
     // What KOS can't do fails with the right errno.
     errno = 0;
-    CHECK(fork() == -1 && errno == ENOSYS);
     CHECK(utime("/libc_ports.txt", NULL) == -1 && errno == ENOTSUP);
     CHECK(utime("/no/such/file", NULL) == -1 && errno == ENOENT);
     DIR* dir = opendir("/");
@@ -2118,6 +2296,7 @@ pub fn run() {
         &test_posix_process_calls,
         &test_posix_system_calls,
         &test_pthreads,
+        &test_fork,
         &test_exec_hands_over_the_console,
         &test_termios_raw_mode,
         &test_terminal_follows_escape_codes,

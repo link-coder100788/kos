@@ -196,6 +196,31 @@ impl AddressSpace {
         Some(pa)
     }
 
+    /// The 4 KiB page descriptor at `va`, if one is mapped there (for
+    /// copying or changing it with `set_page_entry`).
+    pub fn page_entry(&self, va: usize) -> Option<u64> {
+        let mut table = table_at(self.root);
+        for level in 1..3 {
+            let entry = table.0[index(va, level)];
+            if entry & DESC_VALID == 0 || entry & DESC_TABLE == 0 {
+                return None;
+            }
+            table = table_at((entry & ADDR_MASK) as usize);
+        }
+        let entry = table.0[index(va, 3)];
+        (entry & DESC_VALID != 0).then_some(entry)
+    }
+
+    /// Puts the page descriptor `entry` (from `page_entry`, maybe changed
+    /// by `entry_with`) at `va`, replacing whatever is there. The TLB may
+    /// still hold the old one: `flush_page` after.
+    pub fn set_page_entry(&mut self, va: usize, entry: u64) {
+        let l1 = table_at(self.root);
+        let l2 = Self::next_table(l1, index(va, 1));
+        let l3 = Self::next_table(l2, index(va, 2));
+        l3.0[index(va, 3)] = entry;
+    }
+
     /// Frees every table frame in `table` (at `level`) and below. The
     /// memory the tables map isn't touched.
     fn free_tables(table_pa: usize, level: usize) {
@@ -237,6 +262,27 @@ impl Drop for AddressSpace {
 }
 
 // ---- switching address spaces ---------------------------------------------
+
+/// The physical frame a page descriptor maps.
+pub fn entry_pa(entry: u64) -> usize {
+    (entry & ADDR_MASK) as usize
+}
+
+/// Whether a page descriptor allows writes.
+pub fn entry_writable(entry: u64) -> bool {
+    entry & AP_RO == 0
+}
+
+/// Whether a page descriptor lets user mode execute the page.
+pub fn entry_user_executable(entry: u64) -> bool {
+    entry & UXN == 0
+}
+
+/// `entry` with its frame changed to `pa` and writes allowed or not.
+pub fn entry_with(entry: u64, pa: usize, writable: bool) -> u64 {
+    let entry = (entry & !ADDR_MASK) | (pa as u64 & ADDR_MASK);
+    if writable { entry & !AP_RO } else { entry | AP_RO }
+}
 
 /// The TTBR0 value for `space` tagged with `asid` (1..=255; 0 is the
 /// kernel's own low half).

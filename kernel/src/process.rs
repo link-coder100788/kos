@@ -46,7 +46,7 @@
 //! Each program has its own file descriptors (see `fd`): 0-2 are its
 //! stdin, stdout and stderr, given to it by whoever started it.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -135,10 +135,42 @@ pub enum WindowKind {
 
 /// An address space and the page frames mapped into it. Dropping it frees
 /// both; nothing may be running in it by then.
+///
+/// After `fork`, parent and child share their frames: every writable page
+/// is mapped read-only in both and listed in `cow`, and the first write to
+/// one (a permission fault, from the program or from the kernel writing to
+/// it during a syscall) gives the writer its own copy (`make_private`).
+/// `SHARED` counts how many address spaces hold each shared frame, so it's
+/// only freed when the last one lets go.
 struct Memory {
     space: AddressSpace,
     /// Every page mapped: virtual address -> frame.
     pages: BTreeMap<usize, usize>,
+    /// Pages mapped read-only because their frame was shared by `fork`:
+    /// writing to one copies it.
+    cow: BTreeSet<usize>,
+    /// The ASID it runs under, once it's a process's (for TLB flushes).
+    asid: u16,
+}
+
+/// Frames shared by more than one address space (after `fork`): frame ->
+/// how many hold it. A frame not in here has one owner.
+static SHARED: IrqMutex<BTreeMap<usize, u32>> = IrqMutex::new(BTreeMap::new());
+
+/// Lets go of frame `pa`: frees it, unless another address space still
+/// shares it.
+fn release_frame(pa: usize) {
+    {
+        let mut shared = SHARED.lock();
+        if let Some(n) = shared.get_mut(&pa) {
+            *n -= 1;
+            if *n == 1 {
+                shared.remove(&pa);
+            }
+            return;
+        }
+    }
+    frame::free(pa);
 }
 
 const fn page_down(va: usize) -> usize {
@@ -151,7 +183,7 @@ const fn page_up(va: usize) -> usize {
 
 impl Memory {
     fn new() -> Self {
-        Self { space: AddressSpace::new(), pages: BTreeMap::new() }
+        Self { space: AddressSpace::new(), pages: BTreeMap::new(), cow: BTreeSet::new(), asid: 0 }
     }
 
     fn page_at(&self, va: usize) -> Option<usize> {
@@ -190,6 +222,7 @@ impl Memory {
         let mut freed = Vec::with_capacity(pages.len());
         for va in pages {
             self.space.unmap_page(va);
+            self.cow.remove(&va);
             freed.push(self.pages.remove(&va).unwrap());
             if flush_each {
                 mmu::flush_page(asid, va);
@@ -198,7 +231,73 @@ impl Memory {
         if !flush_each {
             mmu::flush_asid(asid);
         }
-        freed.into_iter().for_each(frame::free);
+        freed.into_iter().for_each(release_frame);
+    }
+
+    /// Makes the page at `va` (page-aligned) writable again if `fork`
+    /// shared it: if its frame is still shared, the page gets a copy of
+    /// its own. True if the page is now writable (another thread may have
+    /// done it first); false if it isn't a shared page, or memory ran out.
+    fn make_private(&mut self, va: usize) -> bool {
+        let Some(entry) = self.space.page_entry(va) else { return false };
+        if !self.cow.contains(&va) {
+            return mmu::entry_writable(entry);
+        }
+        let pa = mmu::entry_pa(entry);
+        let mut new_pa = pa;
+        {
+            let mut shared = SHARED.lock();
+            if let Some(n) = shared.get_mut(&pa) {
+                let Some(copy) = frame::alloc() else { return false };
+                let dst = phys_to_virt(copy);
+                unsafe { core::ptr::copy_nonoverlapping(phys_to_virt(pa) as *const u8, dst as *mut u8, PAGE_SIZE) };
+                if mmu::entry_user_executable(entry) {
+                    mmu::sync_icache(dst, PAGE_SIZE);
+                }
+                *n -= 1;
+                if *n == 1 {
+                    shared.remove(&pa);
+                }
+                new_pa = copy;
+            }
+        }
+        self.space.set_page_entry(va, mmu::entry_with(entry, new_pa, true));
+        self.pages.insert(va, new_pa);
+        self.cow.remove(&va);
+        mmu::flush_page(self.asid, va);
+        true
+    }
+
+    /// `make_private` for every shared page of `va..va+len`.
+    fn make_range_private(&mut self, va: usize, len: usize) -> bool {
+        if self.cow.is_empty() {
+            return true;
+        }
+        let shared: Vec<usize> = self.cow.range(page_down(va)..va + len).copied().collect();
+        shared.into_iter().all(|page| self.make_private(page))
+    }
+
+    /// A copy of this address space for a forked child, sharing every
+    /// frame: writable pages become read-only (copy-on-write) in both.
+    /// The caller flushes this one's TLB entries.
+    fn fork(&mut self) -> Memory {
+        let mut child = Memory::new();
+        let mut shared = SHARED.lock();
+        for (&va, &pa) in &self.pages {
+            let Some(mut entry) = self.space.page_entry(va) else { continue };
+            if mmu::entry_writable(entry) {
+                entry = mmu::entry_with(entry, pa, false);
+                self.space.set_page_entry(va, entry);
+                self.cow.insert(va);
+            }
+            if self.cow.contains(&va) {
+                child.cow.insert(va);
+            }
+            child.space.set_page_entry(va, entry);
+            child.pages.insert(va, pa);
+            *shared.entry(pa).or_insert(1) += 1;
+        }
+        child
     }
 
     /// Makes sure every page of `va..va+len` is mapped, mapping zeroed
@@ -248,6 +347,9 @@ impl Memory {
     /// the frames, a page at a time, and makes it visible to instruction
     /// fetch, since it may be code.
     fn write(&mut self, va: usize, bytes: &[u8]) -> bool {
+        if !self.make_range_private(va, bytes.len()) {
+            return false;
+        }
         let mut done = 0;
         while done < bytes.len() {
             let at = va + done;
@@ -266,7 +368,7 @@ impl Memory {
 impl Drop for Memory {
     fn drop(&mut self) {
         for &pa in self.pages.values() {
-            frame::free(pa);
+            release_frame(pa);
         }
         // `space` frees its page tables when it's dropped, after this.
     }
@@ -276,6 +378,7 @@ impl Drop for Memory {
 
 /// A first-fit heap over part of the program's address space. Only the
 /// kernel sees the bookkeeping, so a program can't corrupt it.
+#[derive(Clone)]
 struct UserHeap {
     /// Free ranges, start -> length, never touching each other.
     free: BTreeMap<usize, usize>,
@@ -637,7 +740,8 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Resu
     crate::arch::irq::without_irqs(|| {
         let mut table = TABLE.lock();
         let asid = table.take_asid().ok_or("too many programs are running")?;
-        let memory = memory.take().unwrap();
+        let mut memory = memory.take().unwrap();
+        memory.asid = asid;
         let ttbr0 = mmu::ttbr0_value(&memory.space, asid);
         let task = scheduler::spawn_user(&name, entry, STACK_TOP, EXIT_STUB, ttbr0, uid, tp as u64);
         let pid = table.next_pid;
@@ -848,6 +952,84 @@ pub fn grow_stack(va: usize) -> bool {
     with_current(|p| p.memory.map_frames(bottom, STACK_TOP - bottom, frames, MapFlags::USER_RW));
     log::trace!("stack grew to {} KiB", (STACK_TOP - bottom) / 1024);
     true
+}
+
+/// The calling program (or the kernel, in one of its syscalls) wrote to
+/// `va`, which is mapped read-only: if `fork` shared that page, gives the
+/// program its own copy and returns true, so the write can be tried again.
+pub fn cow_fault(va: usize) -> bool {
+    with_current(|p| p.memory.make_private(page_down(va))).unwrap_or(false)
+}
+
+// ---- fork -----------------------------------------------------------------------
+
+/// Forks the calling program, whose registers at the syscall are `frame`:
+/// the child is a copy of it with one thread, the caller's, which carries
+/// on from the same place with x0 = 0. It shares the parent's memory
+/// copy-on-write, and its file descriptors, as on Unix; its windows,
+/// other threads and pending signals aren't copied. Returns the child's
+/// id.
+pub fn fork(frame: &crate::scheduler::task::TrapFrame) -> Result<TaskId, &'static str> {
+    let me = scheduler::current_id();
+    let mut child_frame = crate::scheduler::task::TrapFrame::new_user(frame.elr as usize, frame.sp_el0 as usize, 0, 0, frame.tpidr);
+    child_frame.regs = frame.regs;
+    child_frame.regs[0] = 0;
+    child_frame.spsr = frame.spsr;
+    child_frame.fpcr = frame.fpcr;
+    child_frame.fpsr = frame.fpsr;
+    child_frame.q = frame.q;
+    crate::arch::irq::without_irqs(|| {
+        let pid = scheduler::current_pid();
+        let mut table = TABLE.lock();
+        let asid = table.take_asid().ok_or("too many programs are running")?;
+        let Some(p) = table.processes.iter_mut().find(|p| p.task == pid && !p.exited) else {
+            table.release_asid(asid);
+            return Err("not a program");
+        };
+        let mut memory = p.memory.fork();
+        // Its pages are read-only now, on every core.
+        mmu::flush_asid(p.asid);
+        memory.asid = asid;
+        let blocked = p.threads.iter().find(|t| t.tid == me).map_or(0, |t| t.sig_blocked);
+        let ttbr0 = mmu::ttbr0_value(&memory.space, asid);
+        let task = scheduler::spawn_user_frame(&p.name, child_frame, ttbr0, p.uid);
+        let child = Process {
+            pid: 0,
+            name: p.name.clone(),
+            args: p.args.clone(),
+            argv: p.argv.clone(),
+            env: p.env.clone(),
+            parent: pid,
+            tls: p.tls,
+            cwd: p.cwd.clone(),
+            task,
+            uid: p.uid,
+            real_uid: p.real_uid,
+            daemon: p.daemon,
+            exited: false,
+            console: p.console,
+            asid,
+            memory,
+            heap: p.heap.clone(),
+            heap_end: p.heap_end,
+            maps: p.maps.clone(),
+            sig_pending: 0,
+            sig_handled: p.sig_handled,
+            sig_ignored: p.sig_ignored,
+            sig_entry: p.sig_entry,
+            sig_counted: false,
+            threads: alloc::vec![Thread::new(task, blocked)],
+            windows: Vec::new(),
+            http: None,
+            last_error: String::new(),
+            status: None,
+            fds: p.fds.clone(),
+        };
+        let child_pid = table.next_pid;
+        table.next_pid += 1;
+        table.processes.push(Process { pid: child_pid, ..child });
+        Ok(task)
+    })
 }
 
 // ---- mmap -----------------------------------------------------------------------
@@ -1976,6 +2158,37 @@ pub mod tests {
         assert_eq!(frame::stats().0, free_before);
     }
 
+    fn test_forked_memory_is_copied_on_write() {
+        let (free_before, _) = frame::stats();
+        {
+            let mut parent = Memory::new();
+            assert!(parent.map_range(START, 4 * PAGE_SIZE, MapFlags::USER_RW));
+            assert!(parent.write(START, b"parent"));
+            let mut child = parent.fork();
+            assert_eq!(child.pages, parent.pages, "the frames are shared");
+            assert_eq!(child.cow.len(), 4);
+            assert!(!mmu::entry_writable(parent.space.page_entry(START).unwrap()), "shared pages are read-only");
+            // The child writes: it gets its own copy, holding what was there.
+            assert!(child.write(START + 2, b"ild"));
+            assert_ne!(child.page_at(START), parent.page_at(START));
+            let mut buf = [0u8; 6];
+            assert!(child.read(START, &mut buf) && &buf == b"paildt");
+            assert!(parent.read(START, &mut buf) && &buf == b"parent");
+            assert!(mmu::entry_writable(child.space.page_entry(START).unwrap()));
+            // The parent's page is its alone now: no copy, just writable again.
+            let before = parent.page_at(START);
+            assert!(parent.make_private(START));
+            assert_eq!(parent.page_at(START), before);
+            // A grandchild shares what's still shared three ways.
+            let grandchild = child.fork();
+            assert_eq!(SHARED.lock().get(&parent.page_at(START + PAGE_SIZE).unwrap()), Some(&3));
+            drop(grandchild);
+            child.unmap_range(START + PAGE_SIZE, START + 2 * PAGE_SIZE, 0);
+            assert!(SHARED.lock().get(&parent.page_at(START + PAGE_SIZE).unwrap()).is_none());
+        }
+        assert_eq!(frame::stats().0, free_before, "shared frames leaked");
+    }
+
     pub fn run() {
         crate::test::run_all(&[
             &test_heap_alloc_is_aligned_and_in_range,
@@ -1989,6 +2202,7 @@ pub mod tests {
             &test_memory_writes_across_pages,
             &test_memory_gives_its_frames_back,
             &test_new_process_has_stack_and_exit_stub,
+            &test_forked_memory_is_copied_on_write,
         ]);
     }
 }

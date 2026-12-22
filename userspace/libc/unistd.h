@@ -195,14 +195,14 @@ extern char* optarg;
 extern int optind, opterr, optopt;
 int getopt(int argc, char* const argv[], const char* options);
 
-// KOS has no fork: it always fails with ENOSYS, so code that checks for
-// failure gets an error rather than a missing function. posix_spawn
-// (spawn.h) starts a program instead.
+// Copies the calling program: the child shares its memory copy-on-write
+// and its descriptors, and only the calling thread carries on in it.
+// Returns the child's pid, and 0 in the child. vfork is the same.
 pid_t fork(void);
 pid_t vfork(void);
 
-// Runs another program in this one's place. KOS has no fork and can't
-// replace a program, so it does the nearest thing: starts it (posix_spawn,
+// Runs another program in this one's place. KOS can't replace a
+// program, so it does the nearest thing: starts it (posix_spawn,
 // spawn.h) with these descriptors 0-2, waits, and exits with its status;
 // what changes is that it has a pid of its own. Returns only if it couldn't
 // start it: -1 with errno ENOENT, EACCES, ENOEXEC... path may leave out the

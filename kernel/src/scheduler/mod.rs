@@ -342,6 +342,20 @@ pub fn spawn_user(name: &str, entry: usize, sp: usize, ret: usize, ttbr0: u64, u
     id
 }
 
+/// Starts a program that resumes from the user-mode registers `frame` (a
+/// forked child), in the address space `ttbr0`. It goes to a program core.
+pub fn spawn_user_frame(name: &str, frame: TrapFrame, ttbr0: u64, uid: Uid) -> TaskId {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let mut task = Task::new(id, name, frame, STACK_SIZE, ttbr0);
+    task.uid = uid;
+    task.pid = id;
+    let core = core_for_program();
+    add_task(core, task);
+    crate::stats::inc(&crate::stats::TASKS_SPAWNED);
+    log::info!("forked program {} '{}' on core {}", id, name, core);
+    id
+}
+
 /// Starts another thread of program `pid`: a task running `entry(arg)` in
 /// user mode on the user stack `sp`, with TPIDR_EL0 = `tp`, in the
 /// program's address space `ttbr0`. It goes to the program core with the

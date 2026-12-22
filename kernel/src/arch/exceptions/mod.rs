@@ -65,6 +65,15 @@ pub extern "C" fn rust_sync_handler(frame: &mut TrapFrame) -> *mut TrapFrame {
     if frame.is_user() && ec == 0x24 && translation_fault && (crate::process::grow_stack(far as usize) || crate::process::mmap_fault(far as usize)) {
         return frame;
     }
+    // A write to a page `fork` shared (mapped read-only in both programs),
+    // by the program or by the kernel writing into its memory during a
+    // syscall: it gets its own copy and the write is tried again. (DFSC
+    // 0b0011xx is a permission fault; WnR, bit 6, says it was a write.)
+    let write_permission_fault = esr & 0x3c == 0x0c && esr & (1 << 6) != 0;
+    let user_address = (far as usize) < crate::process::MMAP_LIMIT.max(crate::process::STACK_TOP);
+    if write_permission_fault && user_address && (ec == 0x24 || ec == 0x25) && crate::process::cow_fault(far as usize) {
+        return frame;
+    }
     if scheduler::is_user_fault(frame) {
         log::error!("program fault: {} (ec={:#x}) at pc {:#x} (lr {:#x}), address {:#x}; killing the program", ec_name(ec), ec, frame.elr, frame.regs[30], far);
         crate::stats::inc(&crate::stats::PROGRAMS_KILLED);

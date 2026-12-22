@@ -1,9 +1,11 @@
 // Starting other programs and waiting for them: posix_spawn (spawn.h),
 // the exec family and getppid (unistd.h), and wait/waitpid (sys/wait.h).
 //
-// KOS has no fork, so a program never turns into another: posix_spawn
-// starts a new one beside it (syscall 13's SPAWN_V, which takes argv and
-// the environment), and execve does that and then exits with its status.
+// fork copies the calling program (copy-on-write, syscall 13's FORK).
+// A program never turns into another, though: posix_spawn starts a new
+// one beside it (SPAWN_V, which takes argv and the environment), and
+// execve does that and then exits with its status, so fork + exec works
+// as on Unix except that the program exec'd has a pid of its own.
 
 #include "spawn.h"
 #include "sys/wait.h"
@@ -382,11 +384,26 @@ int execve(const char* path, char* const argv[], char* const envp[]) {
     return exec_found(found, argv, envp);
 }
 
+// A copy of this program, sharing its memory copy-on-write and its
+// descriptors. Only the calling thread carries on in the child.
 pid_t fork(void) {
-    errno = ENOSYS;
-    return -1;
+    // What's buffered would otherwise be printed twice.
+    fflush(NULL);
+    long id = (long)KOS_SVC(0xd, 30, 0, 0, 0, 0, 0);
+    if (id < 0) {
+        errno = spawn_errno();
+        return -1;
+    }
+    if (id == 0) {
+        // The child: it has no children of its own yet.
+        n_children = 0;
+        return 0;
+    }
+    child_add((pid_t)id);
+    return (pid_t)id;
 }
 
+// fork, since the child gets copies of the pages it writes to anyway.
 pid_t vfork(void) {
     return fork();
 }
