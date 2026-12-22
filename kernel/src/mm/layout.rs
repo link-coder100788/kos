@@ -47,6 +47,7 @@ pub const KERNEL_OFFSET: usize = 0xFFFF_FF80_0000_0000;
 pub const MMIO: &[(usize, usize)] = &[(0x0800_0000, 0x4000_0000)];
 #[cfg(feature = "pi5")]
 pub const MMIO: &[(usize, usize)] = &[
+    (0x10_0012_0000, 0x10_0013_0000),   // the PCIe controller RP1 is on (USB DMA setup)
     (0x10_00ff_f000, 0x10_0100_0000),   // SD card slot's SDHCI
     (0x10_7c00_0000, 0x10_8000_0000),   // mailbox, debug UART, GIC
     (0x1c_0000_0000, 0x1c_0040_0000),   // RP1: the GPIO 14/15 UART
