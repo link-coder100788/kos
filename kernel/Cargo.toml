@@ -35,6 +35,8 @@ features = [
     "socket-dns",
     "proto-dhcpv4",
     "proto-dns",
+    # Room for the net.dns setting's servers (settings::MAX_DNS_SERVERS).
+    "dns-max-server-count-4",
     "alloc",
     "log"
 ]

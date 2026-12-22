@@ -124,8 +124,20 @@ pub fn act(u: &Understanding, text: &str) -> Outcome {
             Some(outcome) => outcome,
             None => Outcome::Done(answer(u, text)),
         },
+        // "set dns to 1.1.1.1" sounds like the network to the model, which
+        // learned DNS from "what's my dns".
+        "network_status" if wants_change(text) && setting_key(text) == Some("net.dns") => {
+            let value = text.to_ascii_lowercase().rsplit_once(" to ").map(|(_, v)| String::from(v.trim()));
+            Outcome::Done(setting(Some("dns"), value.as_deref(), text))
+        }
         _ => Outcome::Done(answer(u, text)),
     }
+}
+
+/// Whether `text` asks to change something rather than to see it.
+fn wants_change(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "set" | "change" | "use" | "switch" | "reset" | "make"))
 }
 
 /// Carries out an action you said yes to.
@@ -366,6 +378,8 @@ fn plural_items(n: usize) -> String {
 /// What people call each setting, most specific first ("clock seconds"
 /// before "clock"). A word matches anywhere in what was said.
 const SETTING_WORDS: &[(&[&str], &str)] = &[
+    // First: an address like 192.168.1.24 has "24" in it.
+    (&["dns", "name server", "nameserver"], "net.dns"),
     (&["volume", "loud", "quiet", "soft", "mute", "sound"], "sound.volume"),
     (&["wallpaper", "background", "backdrop"], "desktop.wallpaper"),
     (&["resolution", "screen size", "display size", "screen mode", "screen"], "display.resolution"),
@@ -434,8 +448,18 @@ pub fn setting_value(s: &crate::settings::Setting, said: &str) -> String {
 
 /// Every setting's label, for "I can change: ...".
 fn setting_labels() -> String {
-    let labels: Vec<String> = crate::settings::ALL.iter().map(|s| s.label.to_ascii_lowercase()).collect();
+    let labels: Vec<String> = crate::settings::ALL.iter().map(|s| spoken(s.label)).collect();
     and_list(&labels)
+}
+
+/// A setting's label mid-sentence: "Volume" -> "volume", but "DNS
+/// server list" keeps its capitals.
+fn spoken(label: &str) -> String {
+    let mut chars = label.chars();
+    match (chars.next(), chars.next()) {
+        (Some(first), Some(second)) if second.is_ascii_lowercase() => format!("{}{}", first.to_ascii_lowercase(), &label[1..]),
+        _ => String::from(label),
+    }
 }
 
 /// What a setting can be, in words.
@@ -463,7 +487,7 @@ fn setting(name: Option<&str>, value: Option<&str>, text: &str) -> String {
             Some(key) => key,
             // "settings": all of them.
             None => {
-                let all: Vec<String> = ALL.iter().map(|s| format!("{} is {}", s.label.to_ascii_lowercase(), shown(&settings::get(s.key)))).collect();
+                let all: Vec<String> = ALL.iter().map(|s| format!("{} is {}", spoken(s.label), shown(&settings::get(s.key)))).collect();
                 return format!("Your settings: {}. Say something like `kai wallpaper ocean`, or open the Settings window.", and_list(&all));
             }
         },
@@ -483,11 +507,11 @@ fn setting(name: Option<&str>, value: Option<&str>, text: &str) -> String {
         None
     };
     match wanted {
-        None => format!("The {} is {}. {}; it can be {}.", s.label.to_ascii_lowercase(), shown(&now), s.help, setting_range(s)),
-        Some(Some(v)) if v == now => format!("The {} is already {}.", s.label.to_ascii_lowercase(), shown(&now)),
+        None => format!("The {} is {}. {}; it can be {}.", spoken(s.label), shown(&now), s.help, setting_range(s)),
+        Some(Some(v)) if v == now => format!("The {} is already {}.", spoken(s.label), shown(&now)),
         Some(v) => match settings::set(key, v.as_deref()) {
-            Ok(set) => format!("The {} is now {}.", s.label.to_ascii_lowercase(), shown(&set)),
-            Err(e) => format!("I couldn't change the {}: {}.", s.label.to_ascii_lowercase(), e),
+            Ok(set) => format!("The {} is now {}.", spoken(s.label), shown(&set)),
+            Err(e) => format!("I couldn't change the {}: {}.", spoken(s.label), e),
         },
     }
 }
@@ -923,6 +947,7 @@ pub mod tests {
         assert_eq!(setting_key("12 hour clock"), Some("clock.format"));
         assert_eq!(setting_key("desktop.logo"), Some("desktop.logo"));
         assert_eq!(setting_key("brightness"), None);
+        assert_eq!(setting_key("set dns to 192.168.1.24"), Some("net.dns"));
     }
 
     fn test_kai_reads_setting_values() {

@@ -126,6 +126,12 @@ fn kick() {
     NET_WAIT.wake_all();
 }
 
+/// A setting changed: the net task checks whether it's one of its own
+/// (net.dns) straight away instead of at its next wake-up.
+pub fn settings_changed() {
+    kick();
+}
+
 fn request(req: Request) {
     REQUESTS.lock().push_back(req);
     NET_WAIT.wake_all();
@@ -798,6 +804,12 @@ struct Stack {
     dhcp: SocketHandle,
     dns: SocketHandle,
     have_dns: bool,
+    /// The DNS servers DHCP offered (used unless the net.dns setting names others).
+    dhcp_dns: Vec<Ipv4Address>,
+    /// Whether DHCP has configured the interface.
+    configured: bool,
+    /// settings::generation() when the DNS servers were last chosen.
+    settings_seen: u32,
     next_port: u16,
     ping_ident: u16,
     /// Local ports UDP sockets are bound to.
@@ -1409,8 +1421,8 @@ impl Stack {
             Some(dhcpv4::Event::Configured(config)) => {
                 let address = config.address;
                 let router = config.router;
-                let servers: Vec<IpAddress> = config.dns_servers.iter().map(|&a| IpAddress::Ipv4(a)).collect();
-                status.dns = config.dns_servers.iter().copied().collect();
+                self.dhcp_dns = config.dns_servers.iter().copied().collect();
+                self.configured = true;
                 self.iface.update_ip_addrs(|addrs| {
                     addrs.clear();
                     let _ = addrs.push(IpCidr::Ipv4(address));
@@ -1419,18 +1431,18 @@ impl Stack {
                     Some(r) => { let _ = self.iface.routes_mut().add_default_ipv4_route(r); }
                     None => { self.iface.routes_mut().remove_default_ipv4_route(); }
                 }
-                self.sockets.get_mut::<dns::Socket>(self.dns).update_servers(&servers);
-                self.have_dns = !servers.is_empty();
                 status.address = Some(address);
                 status.gateway = router;
-                log::info!("DHCP: address {}, gateway {:?}, dns {:?}", address, router, status.dns);
-                *STATUS.lock() = Some(status.clone());
+                log::info!("DHCP: address {}, gateway {:?}, dns {:?}", address, router, self.dhcp_dns);
+                self.choose_dns(status);
             }
             // smoltcp reports Deconfigured once at startup too; only act on a real loss.
             Some(dhcpv4::Event::Deconfigured) if status.address.is_some() => {
                 self.iface.update_ip_addrs(|addrs| addrs.clear());
                 self.iface.routes_mut().remove_default_ipv4_route();
                 self.have_dns = false;
+                self.configured = false;
+                self.dhcp_dns.clear();
                 status.address = None;
                 status.gateway = None;
                 status.dns.clear();
@@ -1438,6 +1450,32 @@ impl Stack {
                 *STATUS.lock() = Some(status.clone());
             }
             _ => {}
+        }
+    }
+
+    /// Points the resolver at the net.dns setting's servers, or else at
+    /// DHCP's, and publishes them in `status`.
+    fn choose_dns(&mut self, status: &mut Status) {
+        self.settings_seen = crate::settings::generation();
+        let servers: Vec<Ipv4Address> = match crate::settings::dns_servers() {
+            Some(chosen) => chosen,
+            None => self.dhcp_dns.clone(),
+        };
+        let addrs: Vec<IpAddress> = servers.iter().map(|&a| IpAddress::Ipv4(a)).collect();
+        self.sockets.get_mut::<dns::Socket>(self.dns).update_servers(&addrs);
+        // Without an address from DHCP there's no route to any server.
+        self.have_dns = self.configured && !addrs.is_empty();
+        if status.dns != servers {
+            log::info!("dns servers: {:?}{}", servers, if crate::settings::dns_servers().is_some() { " (from settings)" } else { "" });
+        }
+        status.dns = servers;
+        *STATUS.lock() = Some(status.clone());
+    }
+
+    /// Chooses the DNS servers again if a setting changed.
+    fn check_settings(&mut self, status: &mut Status) {
+        if crate::settings::generation() != self.settings_seen {
+            self.choose_dns(status);
         }
     }
 }
@@ -1541,7 +1579,7 @@ pub extern "C" fn net_task() -> ! {
     let mut sockets = SocketSet::new(Vec::new());
     let dhcp = sockets.add(dhcpv4::Socket::new());
     let dns = sockets.add(dns::Socket::new(&[], Vec::from([None, None, None, None])));
-    let mut stack = Stack { iface, sockets, dhcp, dns, have_dns: false, next_port: 49152, ping_ident: 0x4b00, udp_ports: BTreeSet::new(), listen_ports: BTreeSet::new() };
+    let mut stack = Stack { iface, sockets, dhcp, dns, have_dns: false, dhcp_dns: Vec::new(), configured: false, settings_seen: 0, next_port: 49152, ping_ident: 0x4b00, udp_ports: BTreeSet::new(), listen_ports: BTreeSet::new() };
     let mut status = Status { device: true, mac, ..Default::default() };
     *STATUS.lock() = Some(status.clone());
 
@@ -1549,6 +1587,7 @@ pub extern "C" fn net_task() -> ! {
     loop {
         stack.iface.poll(smol_now(), &mut device, &mut stack.sockets);
         stack.handle_dhcp(&mut status);
+        stack.check_settings(&mut status);
 
         let now = timer::uptime_ms();
         let new_requests = core::mem::take(&mut *REQUESTS.lock());

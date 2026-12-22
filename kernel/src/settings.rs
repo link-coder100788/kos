@@ -115,6 +115,11 @@ pub const ALL: &[Setting] = &[
         help: "A URL the Browser opens with; empty for its own start page",
         kind: Kind::Text { max: 200, check: check_url },
     },
+    Setting {
+        key: "net.dns", label: "DNS server list", default: "dhcp",
+        help: "dhcp uses the network's own; or up to 4 IPv4 addresses, like 1.1.1.1 8.8.8.8",
+        kind: Kind::Text { max: 64, check: check_dns },
+    },
 ];
 
 fn check_hostname(s: &str) -> Option<&'static str> {
@@ -126,6 +131,31 @@ fn check_hostname(s: &str) -> Option<&'static str> {
 
 fn check_url(s: &str) -> Option<&'static str> {
     s.contains(char::is_whitespace).then_some("a URL can't have spaces")
+}
+
+/// Most DNS servers `net.dns` can list (smoltcp's dns-max-server-count).
+pub const MAX_DNS_SERVERS: usize = 4;
+
+/// `net.dns`'s addresses; None for "dhcp" (or a value that isn't valid).
+pub fn parse_dns(s: &str) -> Option<Vec<core::net::Ipv4Addr>> {
+    if s.trim().eq_ignore_ascii_case("dhcp") {
+        return None;
+    }
+    let addrs: Vec<core::net::Ipv4Addr> = s.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    (!addrs.is_empty() && addrs.len() <= MAX_DNS_SERVERS).then_some(addrs)
+}
+
+fn check_dns(s: &str) -> Option<&'static str> {
+    (!s.trim().eq_ignore_ascii_case("dhcp") && parse_dns(s).is_none())
+        .then_some("dhcp, or 1 to 4 IPv4 addresses separated by spaces or commas")
+}
+
+/// The DNS servers chosen in settings, or None to use DHCP's.
+pub fn dns_servers() -> Option<Vec<core::net::Ipv4Addr>> {
+    parse_dns(&get("net.dns"))
 }
 
 /// Current values, in `ALL`'s order; empty until `load`.
@@ -285,6 +315,7 @@ fn applied(values: &[String]) {
     UTC_OFFSET.store(parse_offset(value("clock.utc_offset")).unwrap_or(i32::MIN), Ordering::Relaxed);
     GENERATION.fetch_add(1, Ordering::AcqRel);
     crate::ui::task::wake_ui();
+    crate::net::settings_changed();
 }
 
 /// Values from the file's text: defaults for what it doesn't set (or sets
@@ -419,6 +450,8 @@ pub mod tests {
         assert_eq!(values[find("display.resolution").unwrap()], "1024x768");
         assert_eq!(values[find("sound.volume").unwrap()], "55");
         assert_eq!(values[find("clock.seconds").unwrap()], "on");
+        let values = parse("net.dns = 1.1.1.1 banana\n");
+        assert_eq!(values[find("net.dns").unwrap()], "dhcp");
     }
 
     fn test_settings_values_are_checked() {
@@ -427,6 +460,13 @@ pub mod tests {
         assert_eq!(normalize(s, "-0530").unwrap(), "-05:30");
         assert_eq!(normalize(s, "AUTO").unwrap(), "auto");
         assert!(normalize(s, "+15").is_err());
+        let dns = &ALL[find("net.dns").unwrap()];
+        assert_eq!(normalize(dns, "dhcp").unwrap(), "dhcp");
+        assert_eq!(normalize(dns, "1.1.1.1, 8.8.8.8").unwrap(), "1.1.1.1, 8.8.8.8");
+        assert!(normalize(dns, "1.1.1").is_err());
+        assert!(normalize(dns, "1.1.1.1 2.2.2.2 3.3.3.3 4.4.4.4 5.5.5.5").is_err());
+        assert_eq!(parse_dns("1.1.1.1,8.8.8.8").unwrap().len(), 2);
+        assert!(parse_dns("DHCP").is_none());
         let host = &ALL[find("system.hostname").unwrap()];
         assert!(normalize(host, "my-mac").is_ok());
         assert!(normalize(host, "My Mac").is_err());
