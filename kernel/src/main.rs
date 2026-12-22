@@ -38,6 +38,7 @@ mod stats;
 mod std;
 mod syscall;
 mod test;
+mod timers;
 mod tty;
 mod ui;
 mod users;

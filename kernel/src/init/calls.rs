@@ -217,4 +217,5 @@ fn scheduler() {
     // Elliptic-curve maths and TLS records are stack-hungry.
     scheduler::spawn_with_stack("tls", crate::net::tls_task, 256 * 1024);
     scheduler::spawn("ui", ui::task::ui_task);
+    crate::timers::init();
 }

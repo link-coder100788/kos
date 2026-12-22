@@ -11,8 +11,9 @@
 //
 // A handled signal makes sleep, nanosleep, poll, select, pause and waitpid
 // stop early with EINTR; other calls finish first (as with SA_RESTART).
-// Only one of each signal is ever pending. There are no timers (alarm,
-// setitimer), stopping (SIGSTOP ends the program like SIGKILL), or
+// Only one of each signal is ever pending. Timers (alarm, setitimer,
+// timer_create) send SIGALRM or their own signal. There's no stopping
+// (SIGSTOP ends the program like SIGKILL), and no
 // signals for faults: a bad address or a write to a closed pipe (EPIPE)
 // never sends SIGSEGV or SIGPIPE.
 
@@ -97,6 +98,18 @@ typedef struct {
     void* si_addr;
     union sigval si_value;
 } siginfo_t;
+
+// For timer_create.
+#define SIGEV_SIGNAL 0
+#define SIGEV_NONE 1
+#define SIGEV_THREAD 2
+struct sigevent {
+    union sigval sigev_value;
+    int sigev_signo;
+    int sigev_notify;
+    void (*sigev_notify_function)(union sigval);
+    void* sigev_notify_attributes;
+};
 
 struct sigaction {
     union {

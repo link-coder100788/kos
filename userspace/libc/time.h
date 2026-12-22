@@ -108,6 +108,26 @@ int nanosleep(const struct timespec* req, struct timespec* rem);
 // or an error number.
 int clock_nanosleep(clockid_t clock, int flags, const struct timespec* req, struct timespec* rem);
 
+// POSIX timers (posix.c): up to 31 per program. When one is due the
+// kernel sends its signal (sigev_signo; SIGALRM by default), and again
+// every it_interval if that isn't zero. Only SIGEV_SIGNAL and SIGEV_NONE
+// work (SIGEV_THREAD fails with ENOTSUP), and a handler's siginfo doesn't
+// carry sigev_value. Any clock may be named: all of them count real time.
+// fork's child has none of its parent's timers, and exec drops them.
+typedef void* timer_t;
+struct sigevent;
+struct itimerspec {
+    struct timespec it_interval;
+    struct timespec it_value;
+};
+int timer_create(clockid_t clock, struct sigevent* ev, timer_t* timer);
+int timer_delete(timer_t timer);
+// With TIMER_ABSTIME, it_value is a time on the timer's clock.
+int timer_settime(timer_t timer, int flags, const struct itimerspec* value, struct itimerspec* old);
+int timer_gettime(timer_t timer, struct itimerspec* value);
+// Always 0: missed periods aren't counted.
+int timer_getoverrun(timer_t timer);
+
 extern char* tzname[2];
 extern long timezone;
 extern int daylight;

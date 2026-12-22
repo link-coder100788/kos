@@ -99,7 +99,8 @@ unsigned int sleep(unsigned int s);
 int usleep(useconds_t us);
 // Waits for a handled signal: -1 with EINTR once its handler has run.
 int pause(void);
-// KOS has no timers: always 0, and no SIGALRM comes.
+// Sends SIGALRM in s seconds (0: cancels it). Returns the seconds that
+// were left on the last alarm (or setitimer ITIMER_REAL), else 0.
 unsigned int alarm(unsigned int s);
 
 // The user this program acts as (sys.h has it too): root is 0, everyone

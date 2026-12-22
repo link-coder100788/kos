@@ -849,6 +849,7 @@ pub fn reap() {
             PENDING_PROGRAMS.fetch_sub(1, Ordering::AcqRel);
         }
         futex_forget(process.task);
+        crate::timers::forget(process.task, false);
         // Frees its pages and page tables, outside the lock.
         drop(process);
         {
@@ -1089,6 +1090,8 @@ pub fn exec(new: NewProcess, entry: usize, image_end: usize, tp: usize, frame: &
         p.sig_handled = 0;
         p.sig_entry = 0;
         p.http = None;
+        // POSIX timers go; alarm's stays (POSIX).
+        crate::timers::forget(pid, true);
         for t in &mut p.threads {
             t.clear_tid = 0;
             t.sig_restore = None;

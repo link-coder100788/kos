@@ -207,8 +207,173 @@ int usleep(useconds_t us) {
     return 0;
 }
 
+// ---- timers -----------------------------------------------------------------------
+// Timer 0 is ITIMER_REAL (alarm, setitimer); timer_create hands out 1..31.
+
+#define NS 1000000000ULL
+
+// Arms (value 0: disarms) kernel timer id. old[2] = (ns left, interval).
+static int timer_set(int id, int sig, uint64_t value, uint64_t interval, uint64_t old[2]) {
+    return KOS_SVC(0xd, 32, id, sig, value, interval, old) == KFAIL ? __kos_failed() : 0;
+}
+
+static int timer_get(int id, uint64_t out[2]) {
+    return KOS_SVC(0xd, 33, id, out, 0, 0, 0) == KFAIL ? __kos_failed() : 0;
+}
+
 unsigned int alarm(unsigned int s) {
-    (void)s;
+    uint64_t old[2] = {0, 0};
+    timer_set(0, SIGALRM, (uint64_t)s * NS, 0, old);
+    // Rounded to the nearest second, but never 0 for an armed one.
+    unsigned int left = (unsigned int)((old[0] + NS / 2) / NS);
+    return old[0] && !left ? 1 : left;
+}
+
+static uint64_t tv_ns(const struct timeval* tv) {
+    return (uint64_t)tv->tv_sec * NS + (uint64_t)tv->tv_usec * 1000;
+}
+
+static void ns_tv(uint64_t ns, struct timeval* tv) {
+    tv->tv_sec = (time_t)(ns / NS);
+    tv->tv_usec = (long)(ns % NS / 1000);
+}
+
+static int tv_ok(const struct timeval* tv) {
+    return tv->tv_sec >= 0 && tv->tv_usec >= 0 && tv->tv_usec < 1000000;
+}
+
+int setitimer(int which, const struct itimerval* value, struct itimerval* old) {
+    if (which != ITIMER_REAL || !value || !tv_ok(&value->it_value) || !tv_ok(&value->it_interval)) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint64_t was[2];
+    if (timer_set(0, SIGALRM, tv_ns(&value->it_value), tv_ns(&value->it_interval), was) < 0) return -1;
+    if (old) {
+        ns_tv(was[0], &old->it_value);
+        ns_tv(was[1], &old->it_interval);
+    }
+    return 0;
+}
+
+int getitimer(int which, struct itimerval* value) {
+    uint64_t now[2];
+    if (which != ITIMER_REAL || !value) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (timer_get(0, now) < 0) return -1;
+    ns_tv(now[0], &value->it_value);
+    ns_tv(now[1], &value->it_interval);
+    return 0;
+}
+
+#define POSIX_TIMERS 32
+// What timer_create made, by timer id.
+static struct {
+    char used;
+    int sig;  // 0: SIGEV_NONE (it runs, but sends nothing)
+    clockid_t clock;
+} timers[POSIX_TIMERS];
+
+static int timer_id(timer_t t) {
+    intptr_t id = (intptr_t)t;
+    return id > 0 && id < POSIX_TIMERS && timers[id].used ? (int)id : -1;
+}
+
+int timer_create(clockid_t clock, struct sigevent* ev, timer_t* timer) {
+    struct timespec ts;
+    if (clock_gettime(clock, &ts) < 0) return -1;
+    int sig = SIGALRM;
+    if (ev) {
+        if (ev->sigev_notify == SIGEV_THREAD) {
+            errno = ENOTSUP;
+            return -1;
+        }
+        if (ev->sigev_notify == SIGEV_NONE) sig = 0;
+        else if (ev->sigev_notify != SIGEV_SIGNAL || ev->sigev_signo <= 0 || ev->sigev_signo >= NSIG) {
+            errno = EINVAL;
+            return -1;
+        } else sig = ev->sigev_signo;
+    }
+    __kos_lock();
+    int id = 1;
+    while (id < POSIX_TIMERS && timers[id].used) id++;
+    if (id < POSIX_TIMERS) {
+        timers[id].used = 1;
+        timers[id].sig = sig;
+        timers[id].clock = clock;
+    }
+    __kos_unlock();
+    if (id == POSIX_TIMERS) {
+        errno = EAGAIN;
+        return -1;
+    }
+    *timer = (timer_t)(intptr_t)id;
+    return 0;
+}
+
+int timer_delete(timer_t timer) {
+    int id = timer_id(timer);
+    if (id < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    timer_set(id, SIGALRM, 0, 0, NULL);
+    timers[id].used = 0;
+    return 0;
+}
+
+static uint64_t ts_ns(const struct timespec* ts) {
+    return (uint64_t)ts->tv_sec * NS + (uint64_t)ts->tv_nsec;
+}
+
+static void ns_ts(uint64_t ns, struct timespec* ts) {
+    ts->tv_sec = (time_t)(ns / NS);
+    ts->tv_nsec = (long)(ns % NS);
+}
+
+int timer_settime(timer_t timer, int flags, const struct itimerspec* value, struct itimerspec* old) {
+    int id = timer_id(timer);
+    if (id < 0 || !value || !timespec_ok(&value->it_value) || !timespec_ok(&value->it_interval)) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint64_t when = ts_ns(&value->it_value), interval = ts_ns(&value->it_interval);
+    if ((flags & TIMER_ABSTIME) && when) {
+        struct timespec now;
+        clock_gettime(timers[id].clock, &now);
+        uint64_t n = ts_ns(&now);
+        when = when > n ? when - n : 1;  // already passed: due now
+    }
+    // A SIGEV_NONE timer (sig 0) runs but sends nothing.
+    uint64_t was[2];
+    if (timer_set(id, timers[id].sig, when, interval, was) < 0) return -1;
+    if (old) {
+        ns_ts(was[0], &old->it_value);
+        ns_ts(was[1], &old->it_interval);
+    }
+    return 0;
+}
+
+int timer_gettime(timer_t timer, struct itimerspec* value) {
+    int id = timer_id(timer);
+    uint64_t now[2];
+    if (id < 0 || !value) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (timer_get(id, now) < 0) return -1;
+    ns_ts(now[0], &value->it_value);
+    ns_ts(now[1], &value->it_interval);
+    return 0;
+}
+
+int timer_getoverrun(timer_t timer) {
+    if (timer_id(timer) < 0) {
+        errno = EINVAL;
+        return -1;
+    }
     return 0;
 }
 

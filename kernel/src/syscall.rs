@@ -1465,10 +1465,12 @@ mod proc {
     pub const PROGRAM_CORES: u64 = 29; // -> how many cores run programs (sysconf's processor count)
     pub const FORK: u64 = 30;       // -> the child's id in the caller, 0 in the child (see process::fork)
     pub const EXEC: u64 = 31;       // (path, struct kos_spawn*) -> only returns if it fails; the caller becomes that program (its fds are ignored)
+    pub const TIMER_SET: u64 = 32;  // (id, sig, value ns, interval ns, u64 old[2] or 0) -> 0; arms (value 0: disarms) timer id (0: ITIMER_REAL); old = (ns left, interval)
+    pub const TIMER_GET: u64 = 33;  // (id, u64 out[2]) -> 0; (ns left, interval ns), (0, 0) if not armed
 
     const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
         SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND, THREAD_CREATE, THREAD_EXIT, FUTEX_WAIT, FUTEX_WAKE,
-        THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK, EXEC);
+        THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK, EXEC, TIMER_SET, TIMER_GET);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1687,6 +1689,28 @@ pub fn syscall_process(frame: &mut SyscallContext) {
                 return;
             }
             crate::process::fork(frame).map(|t| t as u64).unwrap_or_else(fail)
+        }
+        proc::TIMER_SET | proc::TIMER_GET => {
+            let out = if syscall_num == proc::TIMER_GET { frame[1] } else { frame[4] };
+            if !frame.is_user() || (out != 0 && !user_ok(frame, out, 16, 8)) {
+                frame[0] = fail("bad timer arguments");
+                return;
+            }
+            let pid = scheduler::current_pid();
+            let r = if syscall_num == proc::TIMER_GET {
+                Ok(crate::timers::get(pid, frame[0] as u32))
+            } else {
+                crate::timers::set(pid, frame[0] as u32, frame[1] as u32, frame[2], frame[3])
+            };
+            match r {
+                Ok((left, interval)) => {
+                    if out != 0 {
+                        unsafe { (out as *mut [u64; 2]).write([left, interval]) };
+                    }
+                    0
+                }
+                Err(e) => fail(e),
+            }
         }
         proc::SIG_WAIT => match crate::process::signal_wait(frame[0] as u32) {
             Some(sig) => sig as u64,

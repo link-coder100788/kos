@@ -16,6 +16,20 @@ struct timeval {
 // clock can't be read.
 int gettimeofday(struct timeval* tv, void* tz);
 
+// Interval timers (posix.c). Only ITIMER_REAL is here: it sends SIGALRM
+// when it_value has passed, then every it_interval (if not zero). It's
+// the same timer alarm() sets. ITIMER_VIRTUAL and ITIMER_PROF fail with
+// EINVAL (KOS doesn't keep CPU time per program).
+#define ITIMER_REAL 0
+#define ITIMER_VIRTUAL 1
+#define ITIMER_PROF 2
+struct itimerval {
+    struct timeval it_interval;
+    struct timeval it_value;
+};
+int setitimer(int which, const struct itimerval* value, struct itimerval* old);
+int getitimer(int which, struct itimerval* value);
+
 // As on most Unix systems, sys/time.h also gives select (sys/select.h).
 #include "select.h"
 

@@ -1509,6 +1509,114 @@ int main(void) {
     remove_file(PROGRAM);
 }
 
+/// Timers, in a tcc-built program: alarm sends SIGALRM (and says what was
+/// left on the last one), a cancelled alarm never comes, setitimer repeats,
+/// getitimer counts down, an unhandled SIGALRM ends the program (142),
+/// POSIX timers with their own signal and TIMER_ABSTIME, SIGEV_NONE
+/// counts down quietly, and fork's child has none of its parent's timers.
+fn test_timers() {
+    const SOURCE: &str = "/timers.c";
+    const PROGRAM: &str = "/timers.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <signal.h>
+#include <time.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s (errno %d)\n", __LINE__, #c, errno); failures++; } } while (0)
+
+static volatile sig_atomic_t alarms, usr1;
+static void on_alarm(int sig) { (void)sig; alarms++; }
+static void on_usr1(int sig) { (void)sig; usr1++; }
+
+int main(int argc, char** argv) {
+    if (argc > 1) {  // unhandled SIGALRM
+        alarm(1);
+        pause();
+        return 0;
+    }
+    signal(SIGALRM, on_alarm);
+    signal(SIGUSR1, on_usr1);
+
+    CHECK(alarm(5) == 0);
+    CHECK(alarm(1) == 5);
+    pause();
+    CHECK(alarms == 1);
+    CHECK(alarm(0) == 0);
+
+    alarm(1);
+    CHECK(alarm(0) == 1);
+    usleep(1300000);
+    CHECK(alarms == 1);
+
+    // Interrupts sleep.
+    alarm(1);
+    CHECK(sleep(10) > 0);
+    CHECK(alarms == 2);
+
+    struct itimerval it = {{0, 100000}, {0, 100000}}, got;
+    CHECK(setitimer(ITIMER_REAL, &it, NULL) == 0);
+    CHECK(getitimer(ITIMER_REAL, &got) == 0);
+    CHECK(got.it_interval.tv_usec == 100000 && got.it_value.tv_sec == 0 && got.it_value.tv_usec > 0);
+    while (alarms < 7) pause();
+    memset(&it, 0, sizeof it);
+    CHECK(setitimer(ITIMER_REAL, &it, &got) == 0);
+    CHECK(got.it_interval.tv_usec == 100000);
+    int now = alarms;
+    usleep(300000);
+    CHECK(alarms == now);
+    CHECK(setitimer(ITIMER_PROF, &it, NULL) == -1 && errno == EINVAL);
+
+    timer_t t, quiet;
+    struct sigevent ev = {0};
+    ev.sigev_notify = SIGEV_SIGNAL;
+    ev.sigev_signo = SIGUSR1;
+    CHECK(timer_create(CLOCK_MONOTONIC, &ev, &t) == 0);
+    struct itimerspec spec = {{0, 0}, {0, 0}}, left;
+    clock_gettime(CLOCK_MONOTONIC, &spec.it_value);
+    spec.it_value.tv_nsec += 200000000;
+    if (spec.it_value.tv_nsec >= 1000000000) { spec.it_value.tv_sec++; spec.it_value.tv_nsec -= 1000000000; }
+    CHECK(timer_settime(t, TIMER_ABSTIME, &spec, NULL) == 0);
+    CHECK(timer_gettime(t, &left) == 0 && left.it_value.tv_sec == 0 && left.it_value.tv_nsec > 0);
+    while (!usr1) pause();
+    CHECK(usr1 == 1 && alarms == now);
+    CHECK(timer_gettime(t, &left) == 0 && left.it_value.tv_sec == 0 && left.it_value.tv_nsec == 0);
+    CHECK(timer_delete(t) == 0);
+    CHECK(timer_delete(t) == -1 && errno == EINVAL);
+
+    ev.sigev_notify = SIGEV_NONE;
+    CHECK(timer_create(CLOCK_REALTIME, &ev, &quiet) == 0);
+    struct itimerspec ten = {{0, 0}, {10, 0}};
+    CHECK(timer_settime(quiet, 0, &ten, NULL) == 0);
+    CHECK(timer_gettime(quiet, &left) == 0 && left.it_value.tv_sec == 9);
+    ev.sigev_notify = SIGEV_THREAD;
+    CHECK(timer_create(CLOCK_REALTIME, &ev, &t) == -1 && errno == ENOTSUP);
+
+    alarm(30);
+    pid_t pid = fork();
+    if (pid == 0) _exit(alarm(0) == 0 && timer_gettime(quiet, &left) == 0 && left.it_value.tv_sec == 0 ? 0 : 1);
+    int st = -1;
+    CHECK(waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    CHECK(alarm(0) > 25);
+
+    printf("%d failed\n", failures);
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc failed: {}", printed);
+    let (status, printed) = run_program(PROGRAM, "", 30_000);
+    assert_eq!((status, printed.as_str()), (0, "0 failed\n"));
+    let (status, _) = run_program(PROGRAM, "unhandled", 10_000);
+    assert_eq!(status, 128 + 14);
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// pthreads, in a tcc-built program: a mutex-guarded counter across 8
 /// threads, condition variables, recursive/errorcheck/timed mutexes, join
 /// results, detached threads freeing their memory, keys and destructors,
@@ -2526,6 +2634,7 @@ pub fn run() {
         &test_posix_system_calls,
         &test_pthreads,
         &test_fork,
+        &test_timers,
         &test_dash,
         &test_exec_hands_over_the_console,
         &test_termios_raw_mode,
