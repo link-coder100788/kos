@@ -1147,7 +1147,8 @@ int main(int argc, char** argv) {
 /// and many forks in a row. Then execve: the program keeps its pid and
 /// descriptors, but not close-on-exec ones; it gets the environment
 /// given; a failed exec leaves the caller as it was; exec from a program
-/// with threads.
+/// with threads. And socketpair: bytes both ways, and a descriptor passed
+/// to the child with sendmsg's SCM_RIGHTS.
 fn test_fork() {
     const SOURCE: &str = "/fork.c";
     const PROGRAM: &str = "/fork.elf";
@@ -1183,6 +1184,7 @@ static void* spin(void* arg) {
 }
 
 #include <fcntl.h>
+#include <sys/socket.h>
 
 // Run by exec: checks what it was given, and exits 0 if all is well.
 static int exec_checks(int argc, char** argv) {
@@ -1330,6 +1332,61 @@ int main(int argc, char** argv) {
     while ((pid = wait(&st)) > 0) seen |= 1 << WEXITSTATUS(st);
     CHECK(errno == ECHILD && seen == (1 << 20) - 1);
     CHECK(heap[4096] == 'P');
+
+    // socketpair, passing the write end of a pipe to the child.
+    int sv[2], via[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0 && pipe(via) == 0);
+    char byte;
+    errno = 0;
+    CHECK(recv(sv[0], &byte, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    pid = fork();
+    if (pid == 0) {
+        close(sv[0]);
+        close(via[0]);
+        close(via[1]);  // only the one it's sent remains
+        char got[4];
+        struct iovec iov = {got, sizeof got};
+        char control[CMSG_SPACE(2 * sizeof(int))];
+        struct msghdr m = {0};
+        m.msg_iov = &iov;
+        m.msg_iovlen = 1;
+        m.msg_control = control;
+        m.msg_controllen = sizeof control;
+        if (recvmsg(sv[1], &m, 0) != 4 || memcmp(got, "pipe", 4) != 0) _exit(60);
+        struct cmsghdr* c = CMSG_FIRSTHDR(&m);
+        if (!c || c->cmsg_type != SCM_RIGHTS || c->cmsg_len != CMSG_LEN(sizeof(int)) || (m.msg_flags & MSG_CTRUNC)) _exit(61);
+        int fd;
+        memcpy(&fd, CMSG_DATA(c), sizeof fd);
+        if (write(fd, "via fd", 6) != 6) _exit(62);
+        if (send(sv[1], "pong", 4, 0) != 4) _exit(63);
+        _exit(0);
+    }
+    close(sv[1]);
+    {
+        struct iovec iov = {"pipe", 4};
+        char control[CMSG_SPACE(sizeof(int))];
+        struct msghdr m = {0};
+        m.msg_iov = &iov;
+        m.msg_iovlen = 1;
+        m.msg_control = control;
+        m.msg_controllen = sizeof control;
+        struct cmsghdr* c = CMSG_FIRSTHDR(&m);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(c), &via[1], sizeof(int));
+        CHECK(sendmsg(sv[0], &m, 0) == 4);
+    }
+    close(via[1]);
+    char said[16] = {0};
+    CHECK(read(via[0], said, sizeof said - 1) == 6 && strcmp(said, "via fd") == 0);
+    memset(said, 0, sizeof said);
+    CHECK(recv(sv[0], said, sizeof said - 1, 0) == 4 && strcmp(said, "pong") == 0);
+    CHECK(status_of(pid) == 0);
+    // Every write end is gone with the child: the end of both.
+    CHECK(read(via[0], said, 1) == 0 && read(sv[0], said, 1) == 0);
+    close(via[0]);
+    close(sv[0]);
 
     // execve, with and without other threads in the child.
     for (int threaded = 0; threaded < 2; threaded++) {
@@ -2307,6 +2364,33 @@ fn test_erlang_runs() {
     );
 }
 
+/// Erlang ports: os:cmd runs a command with /bin/sh (through beam's
+/// forker, erl_child_setup), and a spawned port gives its exit status.
+/// Then Elixir's System.cmd.
+fn test_erlang_ports() {
+    const PROGRAM: &str = "/bin/erl.elf";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: Erlang ports test skipped (make otp, then make disk)", PROGRAM);
+        return;
+    }
+    // No spaces: the arguments are split on them ("\s" is one in Erlang).
+    let eval = concat!(
+        "P=open_port({spawn,\"sh\\s-c\\s'exit\\s7'\"},[exit_status]),",
+        "S=receive{P,{exit_status,X}}->(X)end,",
+        "io:format(\"~p~n\",[{os:cmd(\"echo\\shi\"),os:cmd(\"echo\\s$((6*7))|cat\"),S}]),halt()."
+    );
+    let (status, printed) = run_program(PROGRAM, &alloc::format!("-noshell -eval {}", eval), 120_000);
+    assert_eq!((status, printed.as_str()), (0, "{\"hi\\n\",\"42\\n\",7}\n"));
+
+    const ELIXIR: &str = "/bin/elixir.elf";
+    if read_file(ELIXIR).is_none() {
+        return;
+    }
+    let expr = "IO.inspect({System.cmd(\"echo\",[\"hi\"]),System.cmd(\"sh\",[\"-c\",\"exit\\s5\"])})";
+    let (status, printed) = run_program(ELIXIR, &alloc::format!("-e {}", expr), 180_000);
+    assert_eq!((status, printed.as_str()), (0, "{{\"hi\\n\", 0}, {\"\", 5}}\n"));
+}
+
 /// The Erlang shell (no -noshell) reads expressions from stdin, line by
 /// line, as it would from the Terminal, and prints their values.
 fn test_erlang_shell() {
@@ -2455,6 +2539,7 @@ pub fn run() {
         &test_v_command_runs,
         &test_commands_can_be_plain_elfs,
         &test_erlang_runs,
+        &test_erlang_ports,
         &test_erlang_shell,
         &test_erlang_tcp,
         &test_elixir_runs,

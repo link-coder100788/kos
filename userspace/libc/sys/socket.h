@@ -62,6 +62,7 @@ typedef unsigned short sa_family_t;
 #define MSG_EOR 0x80
 #define MSG_WAITALL 0x100
 #define MSG_NOSIGNAL 0x4000
+#define MSG_CMSG_CLOEXEC 0x40000000 // recvmsg: the descriptors it gets are close-on-exec
 
 #define SHUT_RD 0
 #define SHUT_WR 1
@@ -98,18 +99,21 @@ struct cmsghdr {
     int cmsg_level;
     int cmsg_type;
 };
-// KOS sends no control messages (it can't pass descriptors between
-// programs), so a message never has any: CMSG_FIRSTHDR is always NULL,
-// recvmsg sets msg_controllen to 0, and sendmsg with control data fails
-// with EOPNOTSUPP. SCM_RIGHTS is defined for code that
-// mentions it.
+// Control messages: the one KOS has is SCM_RIGHTS (level SOL_SOCKET),
+// passing descriptors over a Unix-domain socket from socketpair. sendmsg
+// sends those in its control data with the bytes; recvmsg gives the
+// receiver new descriptors for them, in one SCM_RIGHTS message (and
+// MSG_CTRUNC if they didn't all fit). Other control messages: sendmsg
+// fails with EOPNOTSUPP.
 #define SCM_RIGHTS 1
-#define CMSG_FIRSTHDR(m) ((struct cmsghdr*)0)
-#define CMSG_NXTHDR(m, c) ((struct cmsghdr*)0)
-#define CMSG_DATA(c) ((unsigned char*)((c) + 1))
 #define CMSG_ALIGN(n) (((n) + sizeof(size_t) - 1) & ~(sizeof(size_t) - 1))
 #define CMSG_SPACE(n) (CMSG_ALIGN(n) + CMSG_ALIGN(sizeof(struct cmsghdr)))
 #define CMSG_LEN(n) (CMSG_ALIGN(sizeof(struct cmsghdr)) + (n))
+#define CMSG_DATA(c) ((unsigned char*)(c) + CMSG_ALIGN(sizeof(struct cmsghdr)))
+#define CMSG_FIRSTHDR(m) ((m)->msg_controllen >= sizeof(struct cmsghdr) ? (struct cmsghdr*)(m)->msg_control : (struct cmsghdr*)0)
+#define CMSG_NXTHDR(m, c) \
+    ((unsigned char*)(c) + CMSG_ALIGN((c)->cmsg_len) + sizeof(struct cmsghdr) > (unsigned char*)(m)->msg_control + (m)->msg_controllen \
+        ? (struct cmsghdr*)0 : (struct cmsghdr*)((unsigned char*)(c) + CMSG_ALIGN((c)->cmsg_len)))
 
 // A new socket: AF_INET with SOCK_STREAM (TCP) or SOCK_DGRAM (UDP), maybe
 // | SOCK_NONBLOCK. Returns its descriptor, or -1 (EAFNOSUPPORT,
@@ -144,7 +148,10 @@ int shutdown(int fd, int how);
 // SO_ACCEPTCONN and buffer sizes, and 0 for the rest.
 int setsockopt(int fd, int level, int name, const void* value, socklen_t len);
 int getsockopt(int fd, int level, int name, void* value, socklen_t* len);
-// Not on KOS: -1 with EAFNOSUPPORT (use pipe).
+// Two connected Unix-domain stream sockets (AF_UNIX, SOCK_STREAM, maybe
+// | SOCK_NONBLOCK | SOCK_CLOEXEC): what's written to one is read from the
+// other, both ways, and sendmsg can pass descriptors over them. Named
+// Unix sockets (bind to a path) aren't on KOS: socket(AF_UNIX) fails.
 int socketpair(int domain, int type, int protocol, int fds[2]);
 
 #endif //C_SYS_SOCKET_H

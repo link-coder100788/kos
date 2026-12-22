@@ -424,8 +424,11 @@ mod fds {
     pub const TCFLUSH: u64 = 23;   // (fd) -> 0; drops input typed but not yet read
     pub const SET_CLOEXEC: u64 = 24; // (fd, on) -> 0; whether exec closes it (FD_CLOEXEC)
     pub const GET_CLOEXEC: u64 = 25; // (fd) -> 1 if exec closes it, else 0
+    pub const SOCKETPAIR: u64 = 26;  // (int[2]) -> 0; two connected Unix-domain stream sockets
+    pub const SENDMSG: u64 = 27;     // (fd, data, len, const int* fds, nfds | dont_wait << 32) -> bytes sent; the fds go with them (SCM_RIGHTS)
+    pub const RECVMSG: u64 = 28;     // (fd, buf, max, int fds[max_fds + 1], max_fds | dont_wait << 32) -> bytes read; fds sent with them are added and written to fds, then -1 (or -2 if some didn't fit and were closed)
 
-    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH, SET_CLOEXEC, GET_CLOEXEC);
+    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH, SET_CLOEXEC, GET_CLOEXEC, SOCKETPAIR, SENDMSG, RECVMSG);
 }
 
 /// An IPv4 address as a number (a << 24 | b << 16 | c << 8 | d), as text.
@@ -532,6 +535,79 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
             Err(_) => Err("bad file descriptor".to_string()),
         }),
         fds::DUP => get(frame[0]).and_then(|f| fd_add(f).map_err(|_| "too many open files".to_string())),
+        fds::SOCKETPAIR => {
+            if !user_ok(frame, frame[0], 8, 4) || !frame.is_user() {
+                Err("bad buffer".to_string())
+            } else {
+                let (a, b) = crate::fd::unix_pair();
+                match fd_add(a) {
+                    Err(_) => Err("too many open files".to_string()),
+                    Ok(afd) => match fd_add(b) {
+                        Err(_) => { drop(fd_take(afd)); Err("too many open files".to_string()) }
+                        Ok(bfd) => {
+                            unsafe { (frame[0] as *mut [i32; 2]).write([afd as i32, bfd as i32]) };
+                            Ok(0)
+                        }
+                    },
+                }
+            }
+        }
+        fds::SENDMSG => {
+            let nfds = (frame[4] & 0xffff_ffff) as usize;
+            let dont_wait = frame[4] >> 32 != 0;
+            let numbers = if nfds == 0 { Some(&[][..]) } else if nfds <= 64 && user_ok(frame, frame[3], nfds * 4, 4) {
+                Some(unsafe { core::slice::from_raw_parts(frame[3] as *const i32, nfds) })
+            } else {
+                None
+            };
+            match (get(frame[0]), user_bytes(frame, frame[1], frame[2]), numbers) {
+                (Ok(f), Some(data), Some(numbers)) => {
+                    let rights: Option<alloc::vec::Vec<_>> = numbers.iter().map(|&n| crate::process::fd_get(n as u64)).collect();
+                    match rights {
+                        Some(rights) => f.send_with_rights(data, rights, !dont_wait).map(|n| n.map_or(u64::MAX - 1, |n| n as u64)),
+                        None => Err("bad file descriptor to send".to_string()),
+                    }
+                }
+                (Err(e), _, _) => Err(e),
+                _ => Err("bad buffer".to_string()),
+            }
+        }
+        fds::RECVMSG => {
+            let max_fds = (frame[4] & 0xffff_ffff) as usize;
+            let dont_wait = frame[4] >> 32 != 0;
+            if max_fds > 0 && (max_fds > 64 || !user_ok(frame, frame[3], (max_fds + 1) * 4, 4)) {
+                frame[0] = fail("bad descriptor buffer");
+                return;
+            }
+            match (get(frame[0]), user_bytes_mut(frame, frame[1], frame[2])) {
+                (Ok(f), Some(buf)) => {
+                    let mut rights = alloc::vec::Vec::new();
+                    let result = f.recv_with_rights(buf, !dont_wait, &mut rights);
+                    // New descriptors for what came, as many as fit; the
+                    // rest are closed (MSG_CTRUNC).
+                    let mut numbers = alloc::vec::Vec::new();
+                    let mut dropped = false;
+                    for r in rights.into_iter() {
+                        if numbers.len() == max_fds {
+                            dropped = true;
+                            continue;
+                        }
+                        match fd_add(r) {
+                            Ok(n) => numbers.push(n as i32),
+                            Err(_) => dropped = true,
+                        }
+                    }
+                    if max_fds > 0 {
+                        numbers.push(if dropped { -2 } else { -1 });
+                        let out = unsafe { core::slice::from_raw_parts_mut(frame[3] as *mut i32, max_fds + 1) };
+                        out[..numbers.len()].copy_from_slice(&numbers);
+                    }
+                    result.map(|n| n.map_or(u64::MAX - 1, |n| n as u64))
+                }
+                (Err(e), _) => Err(e),
+                (_, None) => Err("bad buffer".to_string()),
+            }
+        }
         fds::SET_CLOEXEC => if crate::process::fd_set_cloexec(frame[0], frame[1] != 0) { Ok(0) } else { Err("bad file descriptor".to_string()) },
         fds::GET_CLOEXEC => crate::process::fd_cloexec(frame[0]).map(|c| c as u64).ok_or_else(|| "bad file descriptor".to_string()),
         fds::PIPE => {
@@ -653,6 +729,9 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
         }),
         fds::SENDTO => match (get(frame[0]), user_bytes(frame, frame[1], frame[2])) {
             (Ok(f), Some(data)) => (|| {
+                if matches!(&*f, crate::fd::Object::Unix { .. }) {
+                    return f.write(data, true).map(|n| n.map_or(u64::MAX - 1, |n| n as u64));
+                }
                 let udp = matches!(&*socket_of(&f)?.lock(), crate::fd::Socket::Udp { .. });
                 if udp && frame[4] != 0 {
                     let Ok(port) = u16::try_from(frame[4]) else { return Err("bad port".to_string()) };
@@ -672,6 +751,12 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
             }
             match (get(frame[0]), user_bytes_mut(frame, frame[1], frame[2])) {
                 (Ok(f), Some(buf)) => (|| {
+                    if matches!(&*f, crate::fd::Object::Unix { .. }) {
+                        return f.read(buf, !dont_wait).map(|n| {
+                            write_peer(from as *mut u64, None);
+                            n.map_or(u64::MAX - 1, |n| n as u64)
+                        });
+                    }
                     let (udp, peer) = match &*socket_of(&f)?.lock() {
                         crate::fd::Socket::Udp { sock, .. } => (sock.clone(), None),
                         crate::fd::Socket::Conn(c) => (None, crate::net::conn_ends(c).0),
@@ -732,6 +817,9 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
         }
         fds::TRUNCATE => get(frame[0]).and_then(|f| f.truncate(frame[1] as usize).map(|()| 0)),
         fds::SHUTDOWN => get(frame[0]).and_then(|f| {
+            if matches!(&*f, crate::fd::Object::Unix { .. }) {
+                return Ok(0);
+            }
             if frame[1] != 0 {
                 if let crate::fd::Socket::Conn(c) = &*socket_of(&f)?.lock() {
                     crate::net::conn_close(c);

@@ -77,6 +77,7 @@ if [ ! -f "$SRC/.kos-patched" ]; then
     rm -rf "$SRC" 2>/dev/null || { sleep 1; rm -rf "$SRC"; }
     tar xzf "$TARBALL" -C "$OUT"
     for p in "$PORT"/patches/*.patch; do
+        [ -f "$p" ] || continue
         (cd "$SRC" && patch -p1 -s < "$p")
     done
     touch "$SRC/.kos-patched"
@@ -113,6 +114,9 @@ say "laying out /otp"
 rm -rf "$DISK"
 mkdir -p "$DISK/otp/bin" "$DISK/otp/erts-$ERTS_VSN/bin" "$DISK/otp/lib" "$DISK/otp/releases" "$DISK/bin"
 rust-objcopy --strip-debug "$BEAM" "$DISK/otp/erts-$ERTS_VSN/bin/beam.smp.elf"
+# The forker: beam.smp forks and execs it, and it starts the programs
+# ports run (open_port({spawn, ...}), os:cmd).
+rust-objcopy --strip-debug "$SRC/bin/aarch64-unknown-elf/erl_child_setup" "$DISK/otp/erts-$ERTS_VSN/bin/erl_child_setup.elf"
 # The boot files: init's default is $ROOT/bin/start.boot.
 cp "$HOST_ROOT"/bin/*.boot "$DISK/otp/bin/"
 cp -R "$HOST_ROOT/releases/${OTP_VSN%%.*}" "$DISK/otp/releases/"

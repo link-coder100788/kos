@@ -17,6 +17,10 @@
 //!   write end is closed; a write waits for room, and fails once every read
 //!   end is.
 //!
+//! - `Unix`: one end of a Unix-domain stream socket pair (socketpair):
+//!   two pipes, one each way. Besides bytes, it can pass descriptors
+//!   (sendmsg's SCM_RIGHTS): they travel with the bytes sent with them,
+//!   and the receiver gets new descriptors for the same things.
 //! - `Socket`: a BSD-style socket (TCP or UDP over `net`). It starts
 //!   unconnected; bind, listen and connect (syscall's fd calls) make it a
 //!   listener, a connection or a bound UDP socket. Reading and writing a
@@ -34,7 +38,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use crate::filesys::fs_ipc::{fs_call, fs_call_as, FsRequest, FsResponse};
 use crate::users::Uid;
 use crate::process::Console;
@@ -61,6 +65,8 @@ pub enum Object {
     File(IrqMutex<OpenFile>),
     PipeRead(Arc<Pipe>),
     PipeWrite(Arc<Pipe>),
+    /// A Unix-domain socket: reads come from `rx`, writes go to `tx`.
+    Unix { rx: Arc<Pipe>, tx: Arc<Pipe> },
     Socket(IrqMutex<Socket>),
 }
 
@@ -106,6 +112,13 @@ pub struct Pipe {
     writers: AtomicUsize,
     /// Woken when bytes go in or come out, or an end closes.
     changed: WaitQueue,
+    /// How many bytes have gone in and come out, ever (changed with
+    /// `buf` locked): where in the stream each of `rights` is.
+    pushed: AtomicU64,
+    popped: AtomicU64,
+    /// Descriptors sent through it (a Unix socket's), each with where in
+    /// the stream the bytes sent with them start. Locked after `buf`.
+    rights: IrqMutex<VecDeque<(u64, Vec<Fd>)>>,
 }
 
 impl Pipe {
@@ -193,15 +206,110 @@ pub fn open(cwd: String, path: &str, flags: u64) -> Result<Fd, String> {
     }))))
 }
 
-/// A new pipe: (read end, write end).
-pub fn pipe() -> (Fd, Fd) {
-    let pipe = Arc::new(Pipe {
+fn new_pipe() -> Arc<Pipe> {
+    Arc::new(Pipe {
         buf: IrqMutex::new(VecDeque::new()),
         readers: AtomicUsize::new(1),
         writers: AtomicUsize::new(1),
         changed: WaitQueue::new(),
-    });
+        pushed: AtomicU64::new(0),
+        popped: AtomicU64::new(0),
+        rights: IrqMutex::new(VecDeque::new()),
+    })
+}
+
+/// A new pipe: (read end, write end).
+pub fn pipe() -> (Fd, Fd) {
+    let pipe = new_pipe();
     (Arc::new(Object::PipeRead(pipe.clone())), Arc::new(Object::PipeWrite(pipe)))
+}
+
+/// A new pair of connected Unix-domain stream sockets (socketpair).
+pub fn unix_pair() -> (Fd, Fd) {
+    let (a_to_b, b_to_a) = (new_pipe(), new_pipe());
+    (Arc::new(Object::Unix { rx: b_to_a.clone(), tx: a_to_b.clone() }), Arc::new(Object::Unix { rx: a_to_b, tx: b_to_a }))
+}
+
+/// Reads from `pipe` (see `Object::read`). With `rights`, it also takes
+/// the descriptors sent with the bytes it reads; without, they're
+/// dropped. A read stops where the bytes of the next sendmsg with
+/// descriptors start, so those arrive with their own bytes.
+fn pipe_read(pipe: &Pipe, buf: &mut [u8], wait: bool, rights: Option<&mut Vec<Fd>>) -> Result<Option<usize>, String> {
+    let has_data = || !pipe.buf.lock().is_empty() || pipe.writers.load(Ordering::Acquire) == 0 || scheduler::current_killed();
+    if wait {
+        pipe.changed.wait_until(has_data);
+    }
+    let mut n = 0;
+    let (mut taken, mut stale) = (Vec::new(), Vec::new());
+    {
+        let mut b = pipe.buf.lock();
+        let start = pipe.popped.load(Ordering::Acquire);
+        let mut limit = buf.len();
+        {
+            let mut r = pipe.rights.lock();
+            while r.front().is_some_and(|&(at, _)| at <= start) {
+                let (at, fds) = r.pop_front().unwrap();
+                // Ones whose bytes were read already are left behind
+                // (and closed below, outside the locks, like the rest).
+                if at == start {
+                    taken.extend(fds);
+                } else {
+                    stale.extend(fds);
+                }
+            }
+            if let Some(&(at, _)) = r.front() {
+                limit = limit.min((at - start) as usize);
+            }
+        }
+        while n < limit {
+            let Some(byte) = b.pop_front() else { break };
+            buf[n] = byte;
+            n += 1;
+        }
+        pipe.popped.fetch_add(n as u64, Ordering::AcqRel);
+    }
+    drop(stale);
+    if let Some(rights) = rights {
+        rights.extend(taken);
+    }
+    if n > 0 {
+        pipe.wake();
+        return Ok(Some(n));
+    }
+    if pipe.writers.load(Ordering::Acquire) == 0 || wait {
+        return Ok(Some(0));
+    }
+    Ok(None)
+}
+
+/// Writes to `pipe` (see `Object::write`), sending `rights` with the
+/// first of the bytes.
+fn pipe_write(pipe: &Pipe, data: &[u8], wait: bool, mut rights: Option<Vec<Fd>>) -> Result<Option<usize>, String> {
+    let mut done = 0;
+    loop {
+        if pipe.readers.load(Ordering::Acquire) == 0 {
+            return if done > 0 { Ok(Some(done)) } else { Err(String::from("nothing reads from that pipe any more")) };
+        }
+        {
+            let mut b = pipe.buf.lock();
+            let n = (PIPE_CAPACITY - b.len().min(PIPE_CAPACITY)).min(data.len() - done);
+            if n > 0 {
+                if let Some(fds) = rights.take() {
+                    pipe.rights.lock().push_back((pipe.pushed.load(Ordering::Acquire), fds));
+                }
+            }
+            b.extend(&data[done..done + n]);
+            pipe.pushed.fetch_add(n as u64, Ordering::AcqRel);
+            done += n;
+        }
+        pipe.wake();
+        if done == data.len() || !wait || scheduler::current_killed() {
+            return Ok(if done == 0 && !wait { None } else { Some(done) });
+        }
+        pipe.changed.wait_until(|| {
+            pipe.buf.lock().len() < PIPE_CAPACITY || pipe.readers.load(Ordering::Acquire) == 0 || scheduler::current_killed()
+        });
+    }
 }
 
 pub fn console() -> Fd {
@@ -262,29 +370,7 @@ impl Object {
                 f.pos = start + n;
                 Ok(Some(n))
             }
-            Object::PipeRead(pipe) => {
-                let mut n = 0;
-                let has_data = || !pipe.buf.lock().is_empty() || pipe.writers.load(Ordering::Acquire) == 0 || scheduler::current_killed();
-                if wait {
-                    pipe.changed.wait_until(has_data);
-                }
-                {
-                    let mut b = pipe.buf.lock();
-                    while n < buf.len() {
-                        let Some(byte) = b.pop_front() else { break };
-                        buf[n] = byte;
-                        n += 1;
-                    }
-                }
-                if n > 0 {
-                    pipe.wake();
-                    return Ok(Some(n));
-                }
-                if pipe.writers.load(Ordering::Acquire) == 0 || wait {
-                    return Ok(Some(0));
-                }
-                Ok(None)
-            }
+            Object::PipeRead(pipe) | Object::Unix { rx: pipe, .. } => pipe_read(pipe, buf, wait, None),
             Object::PipeWrite(_) => Err(String::from("that's a pipe's write end")),
             Object::Socket(sock) => {
                 let conn = match &*sock.lock() {
@@ -339,27 +425,7 @@ impl Object {
                 f.dirty = true;
                 Ok(Some(data.len()))
             }
-            Object::PipeWrite(pipe) => {
-                let mut done = 0;
-                loop {
-                    if pipe.readers.load(Ordering::Acquire) == 0 {
-                        return if done > 0 { Ok(Some(done)) } else { Err(String::from("nothing reads from that pipe any more")) };
-                    }
-                    {
-                        let mut b = pipe.buf.lock();
-                        let n = (PIPE_CAPACITY - b.len().min(PIPE_CAPACITY)).min(data.len() - done);
-                        b.extend(&data[done..done + n]);
-                        done += n;
-                    }
-                    pipe.wake();
-                    if done == data.len() || !wait || scheduler::current_killed() {
-                        return Ok(if done == 0 && !wait { None } else { Some(done) });
-                    }
-                    pipe.changed.wait_until(|| {
-                        pipe.buf.lock().len() < PIPE_CAPACITY || pipe.readers.load(Ordering::Acquire) == 0 || scheduler::current_killed()
-                    });
-                }
-            }
+            Object::PipeWrite(pipe) | Object::Unix { tx: pipe, .. } => pipe_write(pipe, data, wait, None),
             Object::PipeRead(_) => Err(String::from("that's a pipe's read end")),
             Object::Socket(sock) => {
                 let target = match &*sock.lock() {
@@ -399,6 +465,25 @@ impl Object {
 
     /// For poll: which of POLLIN, POLLOUT, POLLERR and POLLHUP hold now.
     pub fn ready(&self) -> u16 {
+        fn read_ready(pipe: &Pipe) -> u16 {
+            let mut r = 0;
+            if !pipe.buf.lock().is_empty() {
+                r |= POLLIN;
+            }
+            if pipe.writers.load(Ordering::Acquire) == 0 {
+                r |= POLLIN | POLLHUP;
+            }
+            r
+        }
+        fn write_ready(pipe: &Pipe) -> u16 {
+            if pipe.readers.load(Ordering::Acquire) == 0 {
+                POLLERR | POLLOUT
+            } else if pipe.buf.lock().len() < PIPE_CAPACITY {
+                POLLOUT
+            } else {
+                0
+            }
+        }
         match self {
             Object::Null | Object::File(_) => POLLIN | POLLOUT,
             Object::Console => {
@@ -413,25 +498,9 @@ impl Object {
                     POLLOUT | POLLIN
                 }
             }
-            Object::PipeRead(pipe) => {
-                let mut r = 0;
-                if !pipe.buf.lock().is_empty() {
-                    r |= POLLIN;
-                }
-                if pipe.writers.load(Ordering::Acquire) == 0 {
-                    r |= POLLIN | POLLHUP;
-                }
-                r
-            }
-            Object::PipeWrite(pipe) => {
-                if pipe.readers.load(Ordering::Acquire) == 0 {
-                    POLLERR | POLLOUT
-                } else if pipe.buf.lock().len() < PIPE_CAPACITY {
-                    POLLOUT
-                } else {
-                    0
-                }
-            }
+            Object::PipeRead(pipe) => read_ready(pipe),
+            Object::PipeWrite(pipe) => write_ready(pipe),
+            Object::Unix { rx, tx } => read_ready(rx) | write_ready(tx),
             Object::Socket(sock) => match &*sock.lock() {
                 Socket::Tcp { .. } => POLLOUT | POLLHUP,
                 Socket::Listener(l) => if crate::net::listen_ready(l) { POLLIN } else { 0 },
@@ -442,6 +511,23 @@ impl Object {
                 Socket::Udp { sock, .. } => POLLOUT | if sock.as_ref().is_some_and(|u| crate::net::sock_ready(u)) { POLLIN } else { 0 },
             },
         }
+    }
+
+    /// sendmsg on a Unix socket: writes `data` with `rights` (descriptors
+    /// the receiver gets copies of) going along with its first byte.
+    pub fn send_with_rights(&self, data: &[u8], rights: Vec<Fd>, wait: bool) -> Result<Option<usize>, String> {
+        let Object::Unix { tx, .. } = self else { return Err(String::from("only Unix sockets pass descriptors")) };
+        if data.is_empty() {
+            return Err(String::from("descriptors need at least a byte to go with"));
+        }
+        pipe_write(tx, data, wait, Some(rights))
+    }
+
+    /// recvmsg on a Unix socket: reads, and adds the descriptors sent with
+    /// what it read to `rights`.
+    pub fn recv_with_rights(&self, buf: &mut [u8], wait: bool, rights: &mut Vec<Fd>) -> Result<Option<usize>, String> {
+        let Object::Unix { rx, .. } = self else { return self.read(buf, wait) };
+        pipe_read(rx, buf, wait, Some(rights))
     }
 
     /// Moves a file's position: `whence` 0 from the start, 1 from where it
@@ -484,7 +570,7 @@ impl Object {
                 (STAT_FILE, f.data.len() as u64, f.uid)
             }
             Object::PipeRead(_) | Object::PipeWrite(_) => (STAT_PIPE, 0, scheduler::current_uid()),
-            Object::Socket(_) => (crate::syscall::STAT_SOCKET, 0, scheduler::current_uid()),
+            Object::Socket(_) | Object::Unix { .. } => (crate::syscall::STAT_SOCKET, 0, scheduler::current_uid()),
         }
     }
 
@@ -519,6 +605,15 @@ impl Drop for Object {
             Object::PipeRead(pipe) => {
                 pipe.readers.fetch_sub(1, Ordering::AcqRel);
                 pipe.wake();
+            }
+            Object::Unix { rx, tx } => {
+                // Nobody can receive what's still in flight to it now.
+                rx.readers.fetch_sub(1, Ordering::AcqRel);
+                let left = core::mem::take(&mut *rx.rights.lock());
+                drop(left);
+                rx.wake();
+                tx.writers.fetch_sub(1, Ordering::AcqRel);
+                tx.wake();
             }
             Object::PipeWrite(pipe) => {
                 pipe.writers.fetch_sub(1, Ordering::AcqRel);

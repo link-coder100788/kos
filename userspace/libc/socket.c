@@ -196,26 +196,70 @@ ssize_t recv(int fd, void* buf, size_t n, int flags) {
     return recvfrom(fd, buf, n, flags, NULL, NULL);
 }
 
-ssize_t sendmsg(int fd, const struct msghdr* msg, int flags) {
-    // Control messages (passing descriptors, SCM_RIGHTS) can't be sent:
-    // fail rather than drop them.
-    if (msg->msg_control && msg->msg_controllen) {
-        errno = EOPNOTSUPP;
-        return -1;
-    }
-    size_t len = 0;
-    for (size_t i = 0; i < msg->msg_iovlen; i++) len += msg->msg_iov[i].iov_len;
-    char* buf = malloc(len ? len : 1);
+// The bytes of msg's iovecs, in one malloc (NULL with errno if memory ran
+// out); *len is how many.
+static char* gather(const struct msghdr* msg, size_t* len) {
+    *len = 0;
+    for (size_t i = 0; i < msg->msg_iovlen; i++) *len += msg->msg_iov[i].iov_len;
+    char* buf = malloc(*len ? *len : 1);
     if (!buf) {
         errno = ENOBUFS;
-        return -1;
+        return NULL;
     }
     size_t at = 0;
     for (size_t i = 0; i < msg->msg_iovlen; i++) {
         memcpy(buf + at, msg->msg_iov[i].iov_base, msg->msg_iov[i].iov_len);
         at += msg->msg_iov[i].iov_len;
     }
-    ssize_t r = sendto(fd, buf, len, flags, msg->msg_name, msg->msg_namelen);
+    return buf;
+}
+
+// Copies r bytes of buf out into msg's iovecs.
+static void scatter(const struct msghdr* msg, const char* buf, size_t r) {
+    size_t at = 0;
+    for (size_t i = 0; i < msg->msg_iovlen && at < r; i++) {
+        size_t k = msg->msg_iov[i].iov_len < r - at ? msg->msg_iov[i].iov_len : r - at;
+        memcpy(msg->msg_iov[i].iov_base, buf + at, k);
+        at += k;
+    }
+}
+
+#define MAX_RIGHTS 64
+
+ssize_t sendmsg(int fd, const struct msghdr* msg, int flags) {
+    // The descriptors in its SCM_RIGHTS messages.
+    int fds[MAX_RIGHTS];
+    int nfds = 0;
+    struct msghdr m = *msg;
+    for (struct cmsghdr* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) {
+            errno = EOPNOTSUPP;
+            return -1;
+        }
+        int n = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+        if (nfds + n > MAX_RIGHTS) {
+            errno = ETOOMANYREFS;
+            return -1;
+        }
+        memcpy(fds + nfds, CMSG_DATA(c), n * sizeof(int));
+        nfds += n;
+    }
+    size_t len;
+    char* buf = gather(msg, &len);
+    if (!buf) return -1;
+    ssize_t r;
+    if (nfds == 0) {
+        r = sendto(fd, buf, len, flags, msg->msg_name, msg->msg_namelen);
+    } else {
+        int dont_wait = (flags & MSG_DONTWAIT) || __kos_nonblocking(fd);
+        uint64_t k = KOS_SVC(0x11, 27, fd, buf, len, fds, (uint64_t)nfds | (uint64_t)dont_wait << 32);
+        if (k == KAGAIN) {
+            errno = EAGAIN;
+            r = -1;
+        } else {
+            r = k == KFAIL ? __kos_failed() : (ssize_t)k;
+        }
+    }
     free(buf);
     return r;
 }
@@ -228,18 +272,43 @@ ssize_t recvmsg(int fd, struct msghdr* msg, int flags) {
         errno = ENOBUFS;
         return -1;
     }
-    ssize_t r = recvfrom(fd, buf, len, flags, msg->msg_name, msg->msg_name ? &msg->msg_namelen : NULL);
-    if (r > 0) {
-        size_t at = 0;
-        for (size_t i = 0; i < msg->msg_iovlen && at < (size_t)r; i++) {
-            size_t k = msg->msg_iov[i].iov_len < (size_t)r - at ? msg->msg_iov[i].iov_len : (size_t)r - at;
-            memcpy(msg->msg_iov[i].iov_base, buf + at, k);
-            at += k;
+    // Room for descriptors: what fits in one SCM_RIGHTS message there.
+    int room = 0;
+    if (msg->msg_control && msg->msg_controllen >= CMSG_LEN(sizeof(int)))
+        room = (int)((msg->msg_controllen - CMSG_LEN(0)) / sizeof(int));
+    if (room > MAX_RIGHTS) room = MAX_RIGHTS;
+    ssize_t r;
+    int got = 0, truncated = 0;
+    if (room == 0) {
+        r = recvfrom(fd, buf, len, flags, msg->msg_name, msg->msg_name ? &msg->msg_namelen : NULL);
+    } else {
+        int fds[MAX_RIGHTS + 1];
+        int dont_wait = (flags & MSG_DONTWAIT) || __kos_nonblocking(fd);
+        uint64_t k = KOS_SVC(0x11, 28, fd, buf, len, fds, (uint64_t)room | (uint64_t)dont_wait << 32);
+        if (k == KAGAIN) {
+            errno = EAGAIN;
+            r = -1;
+        } else {
+            r = k == KFAIL ? __kos_failed() : (ssize_t)k;
         }
+        while (r >= 0 && fds[got] >= 0) got++;
+        truncated = r >= 0 && fds[got] == -2;
+        if (got > 0) {
+            struct cmsghdr* c = (struct cmsghdr*)msg->msg_control;
+            c->cmsg_len = CMSG_LEN(got * sizeof(int));
+            c->cmsg_level = SOL_SOCKET;
+            c->cmsg_type = SCM_RIGHTS;
+            memcpy(CMSG_DATA(c), fds, got * sizeof(int));
+            if (flags & MSG_CMSG_CLOEXEC)
+                for (int i = 0; i < got; i++) __kos_set_cloexec(fds[i], 1);
+        }
+        if (msg->msg_name) msg->msg_namelen = 0;
     }
+    if (r > 0) scatter(msg, buf, (size_t)r);
     free(buf);
-    msg->msg_controllen = 0;
-    msg->msg_flags = 0;
+    msg->msg_controllen = got > 0 ? CMSG_SPACE(got * sizeof(int)) : 0;
+    // More came than fitted: those were closed.
+    msg->msg_flags = truncated ? MSG_CTRUNC : 0;
     return r;
 }
 
@@ -309,9 +378,22 @@ int getsockopt(int fd, int level, int name, void* value, socklen_t* len) {
 }
 
 int socketpair(int domain, int type, int protocol, int fds[2]) {
-    (void)domain, (void)type, (void)protocol, (void)fds;
-    errno = EAFNOSUPPORT;
-    return -1;
+    if (domain != AF_UNIX) {
+        errno = EAFNOSUPPORT;
+        return -1;
+    }
+    int kind = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (kind != SOCK_STREAM || protocol != 0) {
+        errno = EPROTONOSUPPORT;
+        return -1;
+    }
+    if (KOS_SVC(0x11, 26, fds, 0, 0, 0, 0) == KFAIL) return __kos_failed();
+    for (int i = 0; i < 2; i++) {
+        __kos_set_nonblocking(fds[i], type & SOCK_NONBLOCK);
+        if (type & SOCK_CLOEXEC) __kos_set_cloexec(fds[i], 1);
+        set_type(fds[i], SOCK_STREAM);
+    }
+    return 0;
 }
 
 // ---- addresses as text -------------------------------------------------------------

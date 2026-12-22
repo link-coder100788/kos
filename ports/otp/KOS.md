@@ -32,7 +32,6 @@ Everything is compiled on the Mac; nothing is compiled inside KOS.
 | `configure-kos.sh` | Runs OTP's `configure` for KOS: the interpreter, `poll` (no epoll or kqueue), no dynamic loading, no crypto or ssl, and the answers configure can't find out by running a test on the Mac. The archiver is `rust-ar`, because macOS's `ar` writes archives lld can't read. |
 | `kos_cmd.erl` | Runs commands written in Elixir. `/bin/<name>.beams` is every module of `userspace/cmd/<name>.ex`, packed by `elixir_cmd.exs`. The loader starts it as `/bin/elixir --run-beams <file> <args>`, and `kos_cmd` loads the modules, starts Elixir and calls `main/1`. It goes in `/otp/lib/kos_cmd`. |
 | `elixir_cmd.exs` | `make disk` runs it on the Mac for each Elixir command. It compiles the command and packs its modules as `[{Module, Beam}]` in Erlang's term format. |
-| `patches/0001-kos-no-forker.patch` | KOS has no `fork` and can't pass descriptors over a socket, so OTP's forker (the helper that starts other programs for `open_port({spawn, ...})`) isn't started. Spawning a port fails with `enotsup` instead. |
 
 ## Building and running it
 
@@ -46,10 +45,10 @@ forever in the emulator's makefile. It also needs this computer's Erlang to be O
 three, then does each step only if it isn't done yet:
 
 1. Download and check the source.
-2. Unpack and patch it.
+2. Unpack it (and apply `patches/*.patch`, if there are any: there are none now).
 3. Configure.
 4. Build `erl_interface` and the emulator.
-5. Lay out `/otp`: `beam.smp.elf`, the boot files, and the `kernel`, `stdlib` and `compiler` applications from this computer's Erlang.
+5. Lay out `/otp`: `beam.smp.elf`, `erl_child_setup.elf`, the boot files, and the `kernel`, `stdlib` and `compiler` applications from this computer's Erlang.
 6. Build `/bin/erl`.
 
 OTP's makefiles don't know about KOS's `libc.a`, so the script relinks
@@ -126,4 +125,4 @@ What the kernel gained for it:
 ## Not built yet
 
 - Nothing else: `run_erl` and `to_erl` build now, but can't work, since KOS has no named pipes or pseudo-terminals.
-- Ports to other programs (M5) and a line-editing shell come later. A line-editing shell needs a raw console mode. `iex` has only been tested with piped input, not typed into the Terminal.
+- Ports to other programs work as on any Unix, with OTP unchanged: beam.smp forks and execs its forker, `erl_child_setup`, over a `socketpair`; for each `open_port({spawn, ...})`, `os:cmd` or Elixir `System.cmd`, beam sends it the port's pipes (SCM_RIGHTS), and it forks and runs the command with `/bin/sh -c` (dash, `ports/dash`). `test_erlang_ports` checks it. Until 2026-12-21 a patch turned the forker off, because KOS had no `fork`.

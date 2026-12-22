@@ -518,6 +518,9 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 23 | fd (the console) → 0; drops typed input not yet read | `tcflush` |
 | | 24 | fd, on → 0; whether exec closes it | `fcntl(F_SETFD)`, `O_CLOEXEC` |
 | | 25 | fd → 1 if exec closes it, else 0 | `fcntl(F_GETFD)` |
+| | 26 | `int[2]` → 0; two connected Unix-domain stream sockets | `socketpair` |
+| | 27 | fd, data, len, `const int* fds`, nfds \| dont_wait << 32 → bytes sent; the descriptors go with them | `sendmsg` (SCM_RIGHTS) |
+| | 28 | fd, buf, max, `int fds[max_fds + 1]`, max_fds \| dont_wait << 32 → bytes read; descriptors sent with them, then -1 (-2: some didn't fit) | `recvmsg` (SCM_RIGHTS) |
 | 16 sound | 0 | hz → 0 (a steady tone until the next sound; 0 is silence) | `snd` |
 | | 1 | → 0, once the beep is over | `beep` |
 | | 2 | notes, len → 0 once the tune is over, or -1 for bad notes | `play` |
@@ -871,7 +874,7 @@ userspace/
 games/                 games, one per folder, in /games (C, or Rust with a Cargo.toml)
 ports/dash/            dash 0.5.12, unchanged, as /bin/sh (system, popen, sh -c)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
-ports/otp/             Erlang/OTP 29.2: build script, one patch, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
+ports/otp/             Erlang/OTP 29.2: build script, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)
 tools/assistant/       K-AI's training: intents, data generator, model, tests, export

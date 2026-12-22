@@ -1,9 +1,10 @@
 #ifndef C_SYS_UN_H
 #define C_SYS_UN_H
 
-// Unix-domain socket addresses. KOS has no Unix-domain sockets (socket()
-// gives EAFNOSUPPORT for AF_UNIX); this is so code that mentions them
-// compiles.
+// Unix-domain socket addresses. KOS's Unix-domain sockets are only the
+// unnamed pairs socketpair makes (socket() gives EAFNOSUPPORT for
+// AF_UNIX, so nothing binds to a path); this is so code that mentions
+// addresses compiles.
 
 #include "socket.h"
 
