@@ -108,9 +108,7 @@ impl ToSocketAddrs for (Ipv4Addr, u16) {
 /// for the answer. An address is returned as it is.
 pub fn lookup_host(name: &str) -> io::Result<Ipv4Addr> {
     let url = kernel_net::Url::parse(name).map_err(|e| Error::new(ErrorKind::InvalidInput, e))?;
-    if let Ok(ip) = url.host.parse::<Ipv4Addr>() {
-        return Ok(ip);
-    }
+    if let Ok(ip) = url.host.parse::<Ipv4Addr>() { return Ok(ip); }
     kernel_net::resolve(&url.host).wait_unless_killed()
         .unwrap_or_else(|| Err("killed".to_string()))
         .map_err(error)

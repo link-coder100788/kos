@@ -53,6 +53,7 @@ enum UartCommand<'a> {
     Snd(&'a str),
     Play(&'a str),
     Settings(&'a str),
+    Uptime,
 }
 
 impl<'a> UartCommand<'a> {
@@ -120,6 +121,7 @@ impl<'a> UartCommand<'a> {
             "stats" => Some(UartCommand::Stats),
             "time" => Some(UartCommand::Time),
             "beep" => Some(UartCommand::Beep),
+            "uptime" => Some(UartCommand::Uptime),
             _ => Some(UartCommand::ShellCommand(fs::ShellCommand::parse(s).unwrap_or(fs::ShellCommand::Help))),
         }
     }
@@ -334,6 +336,10 @@ impl<'a> UartCommand<'a> {
             UartCommand::Time => {
                 use crate::drivers::rtc;
                 println!("{}", rtc::local_now().unwrap_or(rtc::DateTime::new()))
+            }
+            UartCommand::Uptime => {
+                let up = crate::timer::uptime_ms() / 1000;
+                println!("{:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60)
             }
         }
     }
