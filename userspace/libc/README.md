@@ -36,9 +36,10 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 
 | Header | What's in it |
 |---|---|
-| `unistd.h` | `read`, `write`, `lseek`, `close`, `dup`, `dup2`, `pipe`, `pipe2`, `isatty`, `unlink`, `rmdir`, `access`, `getcwd`, `chdir`, `getpid`, `getppid`, `environ`, `execve`/`execv`/`execvp`/`execl`..., `_exit`, `sleep`/`usleep`, `pread`/`pwrite`, `ftruncate`, `fsync`, `sysconf`, `gethostname`, `getopt`... |
+| `unistd.h` | `read`, `write`, `lseek`, `close`, `dup`, `dup2`, `pipe`, `pipe2`, `isatty`, `unlink`, `rmdir`, `access`, `getcwd`, `chdir`, `getpid`, `getppid`, `environ`, `fork`/`vfork`, `execve`/`execv`/`execvp`/`execl`..., `_exit`, `sleep`/`usleep`, `pread`/`pwrite`, `ftruncate`, `fsync`, `sysconf`, `gethostname`, `getopt` (also `getopt.h`)... |
 | `spawn.h` | `posix_spawn`, `posix_spawnp`, file actions (`adddup2`, `addopen`, `addclose`) |
-| `sys/wait.h` | `waitpid`, `wait`, `WIFEXITED`/`WEXITSTATUS`... |
+| `sys/wait.h` | `waitpid`, `wait`, `wait3`, `WIFEXITED`/`WEXITSTATUS`... |
+| `alloca.h` | `alloca` (clang only) |
 | `sys/mman.h` | `mmap`, `munmap`, `mprotect`, `madvise` |
 | `poll.h`, `sys/select.h` | `poll`, `select`, `pselect` |
 | `sys/socket.h`, `netinet/in.h`, `netinet/tcp.h`, `arpa/inet.h`, `netdb.h`, `sys/un.h` | BSD sockets (TCP, UDP), `getaddrinfo`, `gethostbyname`, `inet_pton`... |

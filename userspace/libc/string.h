@@ -35,6 +35,8 @@ char* strcpy(char* dst, const char* src);
 // Copies at most n bytes, padding with NULs; doesn't NUL-terminate if src
 // is n bytes or longer. Returns dst. (strlcpy is usually what you want.)
 char* strncpy(char* dst, const char* src, size_t n);
+// strncpy, returning where the copy ends (its first NUL, or dst + n).
+char* stpncpy(char* dst, const char* src, size_t n);
 // Copies src into a buffer of `size` bytes, always NUL-terminating it
 // (unless size is 0). Returns strlen(src), so a result >= size means it
 // was cut short.

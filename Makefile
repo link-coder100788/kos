@@ -663,6 +663,16 @@ CMD_B64     += $(CMD_OUT)/disk/bin/lua.elf.b64
 $(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(LIBC_A) $(LIBC_H) | $(CMD_OUT)
 	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(LIBC_A)
 
+# dash, as /bin/sh: its sources unchanged, with kos/config.h and the C
+# files its build generates (ports/dash/generate.sh made kos/gen).
+DASH_SRC    := $(wildcard ports/dash/src/*.c ports/dash/src/bltin/*.c ports/dash/kos/gen/*.c)
+DASH_SRC    := $(filter-out $(addprefix ports/dash/src/,mkinit.c mknodes.c mksyntax.c mksignames.c),$(DASH_SRC))
+CMD_PROGS   += $(CMD_OUT)/sh.elf
+CMD_B64     += $(CMD_OUT)/disk/bin/sh.elf.b64
+
+$(CMD_OUT)/sh.elf: $(DASH_SRC) $(wildcard ports/dash/src/*.h ports/dash/kos/*.h ports/dash/kos/gen/*.h) $(LIBC_A) $(LIBC_H) | $(CMD_OUT)
+	$(USER_CC) $(USER_CFLAGS) -O2 -DBSD=1 -DSHELL -include ports/dash/kos/config.h -I ports/dash/kos/gen -I ports/dash/src -Wno-unused -Wno-deprecated-non-prototype -o $@ $(DASH_SRC) $(LIBC_A)
+
 user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64) $(CMD_BEAMS)
 
 # ---- Swift editor support ------------------------------------------------

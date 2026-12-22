@@ -222,9 +222,31 @@ int rmdir(const char* path) {
     return fs_remove(path) < 0 ? failed() : 0;
 }
 
+// A program may be named without its extension ("/bin/ls" for
+// /bin/ls.elf.b64), as exec takes it: so a shell's PATH search finds it.
+// For a path with no '.' in its last part that doesn't exist, stat and
+// access look at the program it names, if there is one.
+static const char* const program_exts[] = {".elf", ".elf.b64", ".kbin", ".beams"};
+
+static long stat_or_program(const char* path, kos_stat_t* st) {
+    if (fs_stat(path, st) == 0) return 0;
+    const char* base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    size_t n = strlen(path);
+    if (!*base || strchr(base, '.') || n + 9 > 512) return -1;
+    char buf[512];
+    for (size_t i = 0; i < sizeof program_exts / sizeof *program_exts; i++) {
+        memcpy(buf, path, n);
+        strcpy(buf + n, program_exts[i]);
+        if (fs_stat(buf, st) == 0 && st->kind != KOS_FOLDER) return 0;
+    }
+    // Why the name itself wasn't found.
+    return fs_stat(path, st);
+}
+
 int access(const char* path, int mode) {
     kos_stat_t st;
-    if (fs_stat(path, &st) < 0) return failed();
+    if (stat_or_program(path, &st) < 0) return failed();
     long me = getuid();
     int mine = me == 0 || (long)st.owner == me;
     if (((mode & (R_OK | X_OK)) && !mine && !(st.flags & 1)) || ((mode & W_OK) && !mine && !(st.flags & 2))) {
@@ -509,7 +531,7 @@ static void to_stat(const kos_stat_t* k, struct stat* st) {
 
 int stat(const char* path, struct stat* st) {
     kos_stat_t k;
-    if (fs_stat(path, &k) < 0) return failed();
+    if (stat_or_program(path, &k) < 0) return failed();
     to_stat(&k, st);
     return 0;
 }

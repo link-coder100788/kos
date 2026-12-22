@@ -7,6 +7,9 @@
 #include "signal.h"
 #include "syscall.h"
 #include "sys/mman.h"
+#include "spawn.h"
+#include "sys/wait.h"
+#include "unistd.h"
 #include <stdint.h>
 
 void* malloc(size_t size) {
@@ -164,10 +167,23 @@ float strtof(const char* s, char** end) { return (float)strtod(s, end); }
 
 long double strtold(const char* s, char** end) { return strtod(s, end); }
 
+// Runs `command` with /bin/sh -c and waits for it: its status as waitpid
+// gives it, or -1 if the shell couldn't start. system(NULL) says whether
+// there's a shell.
 int system(const char* command) {
-    if (!command) return 0;
-    errno = ENOSYS;
-    return -1;
+    if (!command) return access("/bin/sh", X_OK) == 0;
+    char* argv[] = {"sh", "-c", (char*)command, NULL};
+    pid_t pid;
+    int err = posix_spawn(&pid, "/bin/sh", NULL, NULL, argv, NULL);
+    if (err) {
+        errno = err;
+        return -1;
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return status;
 }
 
 // ---- locale.h ------------------------------------------------------------------

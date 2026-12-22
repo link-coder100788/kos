@@ -17,12 +17,15 @@
 #define WIFSIGNALED(s) (((signed char)(((s) & 0x7f) + 1) >> 1) > 0)
 #define WIFSTOPPED(s) (((s) & 0xff) == 0x7f)
 
-// Waits for program pid to end (any of the ones posix_spawn started, for
-// -1 or 0), puts its status in *status (if not NULL) and returns its id.
+// Waits for program pid to end (any of the ones fork or posix_spawn
+// started, for -1 or 0), puts its status in *status (if not NULL) and returns its id.
 // With WNOHANG, returns 0 if it hasn't ended. -1 with errno ECHILD if
 // there's no such program (or none to wait for).
 pid_t waitpid(pid_t pid, int* status, int options);
 // waitpid(-1, status, 0).
 pid_t wait(int* status);
+// waitpid(-1, status, options); *usage (if not NULL) is all zeros.
+struct rusage;
+pid_t wait3(int* status, int options, struct rusage* usage);
 
 #endif //C_SYS_WAIT_H

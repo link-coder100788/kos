@@ -28,6 +28,8 @@
 #define LLONG_MAX 9223372036854775807LL
 #define ULLONG_MAX 18446744073709551615ULL
 #define PATH_MAX 4096
+// The longest file name.
+#define NAME_MAX 255
 // The most bytes a character can take (UTF-8: 4).
 #define MB_LEN_MAX 4
 // regex.h: the most a {m,n} repeat may count, and the longest [:class:]

@@ -76,6 +76,14 @@ char* strncpy(char* dst, const char* src, size_t n) {
     return dst;
 }
 
+char* stpncpy(char* dst, const char* src, size_t n) {
+    size_t i = 0;
+    for (; i < n && src[i]; i++) dst[i] = src[i];
+    char* end = dst + i;
+    for (; i < n; i++) dst[i] = '\0';
+    return end;
+}
+
 size_t strlcpy(char* dst, const char* src, size_t size) {
     size_t len = strlen(src);
     if (size > 0) {

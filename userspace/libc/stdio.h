@@ -113,6 +113,11 @@ FILE* fopen(const char* path, const char* mode);
 // A stream over an open file descriptor; fclose() closes that too. The
 // mode isn't checked against how fd was opened. NULL if memory ran out.
 FILE* fdopen(int fd, const char* mode);
+// Runs `command` with /bin/sh -c, with its stdout (mode "r") or stdin
+// ("w") a pipe to the stream returned. pclose closes it, waits for the
+// command and returns its status as waitpid gives it.
+FILE* popen(const char* command, const char* mode);
+int pclose(FILE* f);
 // Closes the stream and its descriptor, which writes the file back if it
 // changed. 0, or EOF if that failed. stdin, stdout and stderr stay open.
 int fclose(FILE* f);

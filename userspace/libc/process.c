@@ -8,6 +8,7 @@
 
 #include "spawn.h"
 #include "sys/wait.h"
+#include "sys/resource.h"
 #include "unistd.h"
 #include "fcntl.h"
 #include "sys/stat.h"
@@ -529,4 +530,78 @@ pid_t waitpid(pid_t pid, int* status, int options) {
 
 pid_t wait(int* status) {
     return waitpid(-1, status, 0);
+}
+
+// ---- popen ----------------------------------------------------------------------------
+
+// Which program each popen stream reads from or writes to.
+#define MAX_POPEN 32
+static struct { FILE* f; pid_t pid; } popened[MAX_POPEN];
+
+FILE* popen(const char* command, const char* mode) {
+    int reading = mode[0] == 'r';
+    if (!reading && mode[0] != 'w') {
+        errno = EINVAL;
+        return NULL;
+    }
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) < 0) return NULL;
+    // Ours is fds[0] when reading its output, fds[1] when writing its input.
+    int mine = reading ? fds[0] : fds[1], its = reading ? fds[1] : fds[0];
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, its, reading ? 1 : 0);
+    char* argv[] = {"sh", "-c", (char*)command, NULL};
+    pid_t pid;
+    int err = posix_spawn(&pid, "/bin/sh", &fa, NULL, argv, NULL);
+    posix_spawn_file_actions_destroy(&fa);
+    close(its);
+    FILE* f = err ? NULL : fdopen(mine, reading ? "r" : "w");
+    if (!f) {
+        close(mine);
+        if (!err) waitpid(pid, NULL, 0);
+        errno = err ? err : ENOMEM;
+        return NULL;
+    }
+    __kos_lock();
+    int slot = 0;
+    while (slot < MAX_POPEN && popened[slot].f) slot++;
+    if (slot < MAX_POPEN) {
+        popened[slot].f = f;
+        popened[slot].pid = pid;
+    }
+    __kos_unlock();
+    if (slot == MAX_POPEN) {
+        fclose(f);
+        waitpid(pid, NULL, 0);
+        errno = EMFILE;
+        return NULL;
+    }
+    return f;
+}
+
+int pclose(FILE* f) {
+    pid_t pid = -1;
+    __kos_lock();
+    for (int i = 0; i < MAX_POPEN; i++)
+        if (popened[i].f == f) {
+            pid = popened[i].pid;
+            popened[i].f = NULL;
+        }
+    __kos_unlock();
+    if (pid < 0) {
+        errno = ECHILD;
+        return -1;
+    }
+    fclose(f);
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return status;
+}
+
+pid_t wait3(int* status, int options, struct rusage* usage) {
+    if (usage) memset(usage, 0, sizeof *usage);
+    return waitpid(-1, status, options);
 }

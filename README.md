@@ -869,6 +869,7 @@ userspace/
   tcc/                 test programs built by tcc (make tcc-progs)
   v/                   what V's generated C needs beyond the libc
 games/                 games, one per folder, in /games (C, or Rust with a Cargo.toml)
+ports/dash/            dash 0.5.12, unchanged, as /bin/sh (system, popen, sh -c)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
 ports/otp/             Erlang/OTP 29.2: build script, one patch, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
 disk/                  files that go on disk.img

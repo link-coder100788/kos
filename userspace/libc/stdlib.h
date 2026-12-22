@@ -72,10 +72,9 @@ __attribute__((noreturn)) void _Exit(int status);
 __attribute__((noreturn)) void abort(void);
 // Has exit() call f. Up to 32; returns 0, or -1 if they're used up.
 int atexit(void (*f)(void));
-// Would run a command line with a shell, but KOS has none that can run
-// one without a window yet: system(NULL) is 0 (no shell), and anything
-// else is -1 with errno ENOSYS. To run a program, see spawn and
-// run_program in sys.h.
+// Runs a command line with /bin/sh -c (dash) and waits for it: its
+// status as waitpid gives it (WEXITSTATUS), or -1 if the shell couldn't
+// start. system(NULL) is 1 if there's a shell.
 int system(const char* command);
 
 // ---- numbers -------------------------------------------------------------------

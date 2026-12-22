@@ -1378,6 +1378,80 @@ int main(int argc, char** argv) {
     remove_file(PROGRAM);
 }
 
+/// /bin/sh (dash, ports/dash) runs a script: variables, arithmetic,
+/// functions, loops, command substitution, pipelines of /bin programs,
+/// redirections, cd, PATH lookup of extension-less names, nested sh -c,
+/// here-documents, subshells, background jobs and wait, read, traps.
+/// Then the libc's system() and popen(), which run commands with it.
+fn test_dash() {
+    const SH: &str = "/bin/sh.elf.b64";
+    const SCRIPT: &str = "/dash-test.sh";
+    assert!(read_file(SH).is_some(), "no {} on the disk: run `make disk`", SH);
+    write_file(SCRIPT, r#"echo start
+x=5; y=$((x * 3)); echo "arith $y"
+f() { echo "func $1"; return 3; }
+f arg; echo "status $?"
+for i in 1 2 3; do printf '%s,' $i; done; echo
+echo "sub $(echo inner | cat)"
+echo piped | cat | cat
+echo redirected > /dash-out.txt; cat < /dash-out.txt
+echo appended >> /dash-out.txt; cat /dash-out.txt
+cd /bin && pwd; cd /
+[ -x /bin/echo ] && echo "found echo"
+command -v cat
+sh -c 'exit 7'; echo "nested $?"
+case abc in a*) echo "case ok";; esac
+cat <<EOF
+here $x
+EOF
+(echo subshell; exit 4); echo "sub status $?"
+true & wait $!; echo "bg $?"
+while read line; do echo "got $line"; done <<EOF
+a
+b
+EOF
+trap 'echo trapped' EXIT
+"#);
+    let (status, printed) = run_program(SH, SCRIPT, 60_000);
+    assert_eq!((status, printed.as_str()), (0, "start\narith 15\nfunc arg\nstatus 3\n1,2,3,\nsub inner\npiped\nredirected\nredirected\nappended\n/bin\nfound echo\n/bin/cat\nnested 7\ncase ok\nhere 5\nsubshell\nsub status 4\nbg 0\ngot a\ngot b\ntrapped\n"));
+    remove_file(SCRIPT);
+    remove_file("/dash-out.txt");
+
+    const SOURCE: &str = "/system.c";
+    const PROGRAM: &str = "/system.elf";
+    let (status, printed) = tcc_compile(SOURCE, r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+
+int main(void) {
+    int failures = 0;
+    if (system(NULL) != 1) { printf("no shell\n"); failures++; }
+    int st = system("exit 5");
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 5) { printf("system: %d\n", st); failures++; }
+    FILE* f = popen("echo one; echo two | cat", "r");
+    char buf[64] = {0};
+    size_t n = f ? fread(buf, 1, sizeof buf - 1, f) : 0;
+    if (!f || n != 8 || strcmp(buf, "one\ntwo\n") != 0) { printf("popen r: '%s'\n", buf); failures++; }
+    if (f && pclose(f) != 0) { printf("pclose r\n"); failures++; }
+    f = popen("cat > /popen.txt", "w");
+    if (!f || fputs("written\n", f) < 0 || pclose(f) != 0) { printf("popen w\n"); failures++; }
+    f = fopen("/popen.txt", "r");
+    if (!f || !fgets(buf, sizeof buf, f) || strcmp(buf, "written\n") != 0) { printf("popen w: '%s'\n", buf); failures++; }
+    if (f) fclose(f);
+    remove("/popen.txt");
+    printf("%d failed\n", failures);
+    return failures != 0;
+}
+"#, PROGRAM);
+    assert_eq!(status, 0, "tcc failed: {}", printed);
+    let (status, printed) = run_program(PROGRAM, "", 30_000);
+    assert_eq!((status, printed.as_str()), (0, "0 failed\n"));
+    remove_file(SOURCE);
+    remove_file(PROGRAM);
+}
+
 /// pthreads, in a tcc-built program: a mutex-guarded counter across 8
 /// threads, condition variables, recursive/errorcheck/timed mutexes, join
 /// results, detached threads freeing their memory, keys and destructors,
@@ -2368,6 +2442,7 @@ pub fn run() {
         &test_posix_system_calls,
         &test_pthreads,
         &test_fork,
+        &test_dash,
         &test_exec_hands_over_the_console,
         &test_termios_raw_mode,
         &test_terminal_follows_escape_codes,
