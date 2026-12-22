@@ -356,6 +356,22 @@ pub fn spawn_user_frame(name: &str, frame: TrapFrame, ttbr0: u64, uid: Uid) -> T
     id
 }
 
+/// The running task (a program exec'ing another) moves to the address
+/// space `ttbr0` now, and is called `name` from now on.
+pub fn replace_current_space(name: &str, ttbr0: u64) {
+    crate::arch::irq::without_irqs(|| {
+        let mut sched = here().lock();
+        let task = sched.current_task();
+        task.ttbr0 = ttbr0;
+        task.name = String::from(name);
+        if let Some(slot) = task.debug_slot {
+            KOS_DEBUG_TASKS[slot].ttbr0.store(ttbr0, Ordering::Relaxed);
+        }
+        crate::arch::mmu::set_ttbr0(ttbr0);
+        sched.ttbr0 = ttbr0;
+    });
+}
+
 /// Starts another thread of program `pid`: a task running `entry(arg)` in
 /// user mode on the user stack `sp`, with TPIDR_EL0 = `tp`, in the
 /// program's address space `ttbr0`. It goes to the program core with the

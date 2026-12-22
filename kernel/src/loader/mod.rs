@@ -184,8 +184,25 @@ fn beams_job(job: &Job) -> Job {
 
 /// Loads and starts one job, or says why it couldn't.
 fn start(job: &Job) -> Result<TaskId, String> {
+    let loaded = load_job(job)?;
+    let id = process::start(loaded.new, loaded.entry, loaded.image_end, loaded.tp)?;
+    log::debug!("{}: task {}, image {:#x}..{:#x}, {}", job.path, id, USER_BASE, loaded.image_end, job.console.name());
+    Ok(id)
+}
+
+/// A program loaded into a new address space, ready to start.
+struct Loaded {
+    new: NewProcess,
+    entry: usize,
+    image_end: usize,
+    /// Its first thread's thread pointer.
+    tp: usize,
+}
+
+/// Reads and loads one job's program.
+fn load_job(job: &Job) -> Result<Loaded, String> {
     if job.path.ends_with(".beams") {
-        return start(&beams_job(job));
+        return load_job(&beams_job(job));
     }
     let image = read_program(&job.path, &job.starter).map_err(String::from)?;
     log::debug!("{}: {} byte image", job.path, image.len());
@@ -198,7 +215,21 @@ fn start(job: &Job) -> Result<TaskId, String> {
     if let Some(env) = &job.env {
         new.set_env(env);
     }
-    load_and_start(new, name, &image, job.path.ends_with(".kbin"), job.console)
+    load(new, &image, job.path.ends_with(".kbin"))
+}
+
+/// Turns the calling program into program `path` (execve), given argv and
+/// an environment block (None: the caller's). `frame` is the caller's
+/// registers, which start the new program when the syscall returns.
+/// Returns only if it couldn't, with the caller as it was.
+pub fn exec(path: &str, argv: &[u8], env: Option<&[u8]>, frame: &mut crate::scheduler::task::TrapFrame) -> Result<(), String> {
+    let console = process::console().ok_or("not a program")?;
+    let argv = if argv.is_empty() { None } else { Some(Vec::from(argv)) };
+    let job = Job { path: String::from(path), args: String::new(), console, stdio: None, starter: Starter::caller(), argv, env: env.map(Vec::from) };
+    let loaded = load_job(&job)?;
+    process::exec(loaded.new, loaded.entry, loaded.image_end, loaded.tp, frame)?;
+    log::debug!("exec {}: image {:#x}..{:#x}", path, USER_BASE, loaded.image_end);
+    Ok(())
 }
 
 /// Loads and starts program `path` straight away (for a program's
@@ -229,7 +260,10 @@ pub trait ProgramMemory {
 /// as `starter` says.
 pub fn start_image(name: &str, args: &str, image: &[u8], kbin: bool, console: Console, stdio: Option<[Fd; 3]>, starter: &Starter) -> Result<TaskId, String> {
     let new = new_process(name, args, console, stdio, starter)?;
-    load_and_start(new, name, image, kbin, console)
+    let loaded = load(new, image, kbin)?;
+    let id = process::start(loaded.new, loaded.entry, loaded.image_end, loaded.tp)?;
+    log::debug!("{}: task {}, image {:#x}..{:#x}, {}", name, id, USER_BASE, loaded.image_end, console.name());
+    Ok(id)
 }
 
 /// A process for program `name`, not loaded yet.
@@ -247,8 +281,8 @@ fn new_process(name: &str, args: &str, console: Console, stdio: Option<[Fd; 3]>,
     Ok(new)
 }
 
-/// Loads `image` into `new` and starts it.
-fn load_and_start(mut new: NewProcess, name: &str, image: &[u8], kbin: bool, console: Console) -> Result<TaskId, String> {
+/// Loads `image` into `new`.
+fn load(mut new: NewProcess, image: &[u8], kbin: bool) -> Result<Loaded, String> {
     use alloc::format;
     let loaded = if kbin {
         crate::loader::kbin::load_kbin(image, USER_BASE..HEAP_LIMIT, &mut new).map_err(|e| format!("bad K program: {:?}", e))
@@ -261,9 +295,7 @@ fn load_and_start(mut new: NewProcess, name: &str, image: &[u8], kbin: bool, con
     let tls = if kbin { None } else { elf::tls_image(image) };
     let (tp, image_end) = setup_tls(&mut new, tls, image_end)?;
     new.set_tls(tls.unwrap_or_default());
-    let id = process::start(new, entry, image_end, tp)?;
-    log::debug!("{}: task {}, image {:#x}..{:#x}, {}", name, id, USER_BASE, image_end, console.name());
-    Ok(id)
+    Ok(Loaded { new, entry, image_end, tp })
 }
 
 /// Lays out a TLS block at the first page after `image_end` (AArch64's

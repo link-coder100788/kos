@@ -201,10 +201,9 @@ int getopt(int argc, char* const argv[], const char* options);
 pid_t fork(void);
 pid_t vfork(void);
 
-// Runs another program in this one's place. KOS can't replace a
-// program, so it does the nearest thing: starts it (posix_spawn,
-// spawn.h) with these descriptors 0-2, waits, and exits with its status;
-// what changes is that it has a pid of its own. Returns only if it couldn't
+// Runs another program in this one's place: same pid, parent, folder and
+// descriptors (but FD_CLOEXEC ones are closed), new memory, signal
+// handlers back to their defaults. Returns only if it couldn't
 // start it: -1 with errno ENOENT, EACCES, ENOEXEC... path may leave out the
 // .elf, .elf.b64 or .kbin extension; argv[0] is the name it sees, and envp
 // its environment (the rest use environ). The p ones look for a name

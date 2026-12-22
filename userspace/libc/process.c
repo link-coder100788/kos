@@ -1,11 +1,10 @@
 // Starting other programs and waiting for them: posix_spawn (spawn.h),
 // the exec family and getppid (unistd.h), and wait/waitpid (sys/wait.h).
 //
-// fork copies the calling program (copy-on-write, syscall 13's FORK).
-// A program never turns into another, though: posix_spawn starts a new
-// one beside it (SPAWN_V, which takes argv and the environment), and
-// execve does that and then exits with its status, so fork + exec works
-// as on Unix except that the program exec'd has a pid of its own.
+// fork copies the calling program (copy-on-write, syscall 13's FORK), and
+// execve turns it into another (EXEC), keeping its pid and descriptors.
+// posix_spawn starts a new one beside it in one step (SPAWN_V, which
+// takes argv and the environment).
 
 #include "spawn.h"
 #include "sys/wait.h"
@@ -368,14 +367,33 @@ int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t*
 
 // ---- exec -----------------------------------------------------------------------------
 
-// Runs the program in this one's place, as far as KOS can: it starts with
-// our descriptors 0-2, we wait for it, and exit with its status (without
-// atexit handlers, which exec would never run either). Its pid isn't ours.
+// Turns this program into the one at `path` (found already): EXEC
+// replaces its memory and keeps its pid and descriptors (except
+// close-on-exec ones). Returns only if that failed.
 static int exec_found(const char* path, char* const argv[], char* const envp[]) {
-    static const int same[3] = {-1, -1, -1};
-    pid_t id = start(path, argv, envp, same, 1);
-    if (id < 0) return -1;
-    _Exit((int)proc_wait(id) & 0xff);
+    struct kos_spawn s = {0};
+    unsigned long alen, elen;
+    char* a = join(argv, &alen);
+    // NULL envp means environ, as it is now (or the kernel's, if this
+    // program never looked at it).
+    char* e = join(envp ? envp : environ, &elen);
+    if (alen == (unsigned long)-1 || elen == (unsigned long)-1) {
+        free(a);
+        free(e);
+        errno = ENOMEM;
+        return -1;
+    }
+    s.argv = a;
+    s.argv_len = alen;
+    s.env = e ? e : (envp || environ) ? "" : NULL;
+    s.env_len = elen;
+    // What we've printed would otherwise be lost with our memory.
+    fflush(NULL);
+    KOS_SVC(0xd, 31, path, &s, 0, 0, 0);
+    free(a);
+    free(e);
+    errno = spawn_errno();
+    return -1;
 }
 
 int execve(const char* path, char* const argv[], char* const envp[]) {

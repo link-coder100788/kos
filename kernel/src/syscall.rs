@@ -422,8 +422,10 @@ mod fds {
     pub const TCGETATTR: u64 = 21; // (fd, struct termios*) -> 0; the console's settings (see tty)
     pub const TCSETATTR: u64 = 22; // (fd, const struct termios*, flush) -> 0; flush 1 drops typed input first
     pub const TCFLUSH: u64 = 23;   // (fd) -> 0; drops input typed but not yet read
+    pub const SET_CLOEXEC: u64 = 24; // (fd, on) -> 0; whether exec closes it (FD_CLOEXEC)
+    pub const GET_CLOEXEC: u64 = 25; // (fd) -> 1 if exec closes it, else 0
 
-    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH);
+    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH, SET_CLOEXEC, GET_CLOEXEC);
 }
 
 /// An IPv4 address as a number (a << 24 | b << 16 | c << 8 | d), as text.
@@ -530,6 +532,8 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
             Err(_) => Err("bad file descriptor".to_string()),
         }),
         fds::DUP => get(frame[0]).and_then(|f| fd_add(f).map_err(|_| "too many open files".to_string())),
+        fds::SET_CLOEXEC => if crate::process::fd_set_cloexec(frame[0], frame[1] != 0) { Ok(0) } else { Err("bad file descriptor".to_string()) },
+        fds::GET_CLOEXEC => crate::process::fd_cloexec(frame[0]).map(|c| c as u64).ok_or_else(|| "bad file descriptor".to_string()),
         fds::PIPE => {
             if !user_ok(frame, frame[0], 8, 4) || !frame.is_user() {
                 Err("bad buffer".to_string())
@@ -1372,10 +1376,11 @@ mod proc {
     pub const SIG_WAIT: u64 = 28;      // (set) -> the signal taken; sigwait. Fails "interrupted"
     pub const PROGRAM_CORES: u64 = 29; // -> how many cores run programs (sysconf's processor count)
     pub const FORK: u64 = 30;       // -> the child's id in the caller, 0 in the child (see process::fork)
+    pub const EXEC: u64 = 31;       // (path, struct kos_spawn*) -> only returns if it fails; the caller becomes that program (its fds are ignored)
 
     const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
         SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND, THREAD_CREATE, THREAD_EXIT, FUTEX_WAIT, FUTEX_WAKE,
-        THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK);
+        THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK, EXEC);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1570,6 +1575,24 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             Err(e) => fail(e),
         },
         proc::PROGRAM_CORES => scheduler::program_core_count() as u64,
+        proc::EXEC => {
+            if !frame.is_user() || !user_ok(frame, frame[1], core::mem::size_of::<proc::SpawnV>(), 8) {
+                frame[0] = fail("bad exec arguments");
+                return;
+            }
+            let v = unsafe { (frame[1] as *const proc::SpawnV).read() };
+            let argv = user_bytes(frame, v.argv, v.argv_len).map(alloc::vec::Vec::from);
+            let env = if v.env == 0 { Some(None) } else { user_bytes(frame, v.env, v.env_len).map(|e| Some(alloc::vec::Vec::from(e))) };
+            let (Some(path), Some(argv), Some(env)) = (user_cstr(frame, frame[0]).map(alloc::string::String::from), argv, env) else {
+                frame[0] = fail("bad path, argv or environment");
+                return;
+            };
+            match crate::loader::exec(&path, &argv, env.as_deref(), frame) {
+                // The frame now starts the new program.
+                Ok(()) => return,
+                Err(e) => fail(&format!("{}: {}", path, e)),
+            }
+        }
         proc::FORK => {
             if !frame.is_user() {
                 frame[0] = fail("only programs can fork");

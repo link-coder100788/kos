@@ -541,11 +541,17 @@ ssize_t pwrite(int fd, const void* buf, size_t n, off_t offset) {
     return done;
 }
 
+int __kos_set_cloexec(int fd, int on);
+
 int pipe2(int fds[2], int flags) {
     if (pipe(fds) < 0) return -1;
     if (flags & O_NONBLOCK) {
         __kos_set_nonblocking(fds[0], 1);
         __kos_set_nonblocking(fds[1], 1);
+    }
+    if (flags & O_CLOEXEC) {
+        __kos_set_cloexec(fds[0], 1);
+        __kos_set_cloexec(fds[1], 1);
     }
     return 0;
 }

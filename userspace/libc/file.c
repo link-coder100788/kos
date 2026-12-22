@@ -9,6 +9,9 @@
 #include "stdlib.h"
 #include "string.h"
 #include "sys.h"
+#include "syscall.h"
+
+#define KFAIL ((uint64_t)-1)
 #include "errno.h"
 #include "fcntl.h"
 #include "unistd.h"
@@ -73,10 +76,16 @@ void __kos_set_nonblocking(int fd, int on) {
     if (fd >= 0 && fd < 256) nonblocking[fd] = on != 0;
 }
 
+// FD_CLOEXEC is the kernel's: exec closes those descriptors.
+int __kos_set_cloexec(int fd, int on) {
+    return KOS_SVC(0x11, 24, fd, on != 0, 0, 0, 0) == KFAIL ? failed() : 0;
+}
+
 int open(const char* path, int flags, ...) {
     long fd = fd_open(path, flags & ~(O_NONBLOCK | O_CLOEXEC | O_NOCTTY));
     if (fd < 0) return failed();
     __kos_set_nonblocking((int)fd, flags & O_NONBLOCK);
+    if (flags & O_CLOEXEC) __kos_set_cloexec((int)fd, 1);
     return (int)fd;
 }
 
@@ -115,12 +124,19 @@ int fcntl(int fd, int cmd, ...) {
             va_end(args);
             // The first descriptor from `from` up that isn't open.
             for (int to = from < 0 ? 0 : from; to < 256; to++) {
-                if (fd_stat(to, &st) < 0) return dup2(fd, to);
+                if (fd_stat(to, &st) < 0) {
+                    int r = dup2(fd, to);
+                    if (r >= 0 && cmd == F_DUPFD_CLOEXEC) __kos_set_cloexec(r, 1);
+                    return r;
+                }
             }
             errno = EMFILE;
             return -1;
         }
-        case F_GETFD: return 0;
+        case F_GETFD: {
+            uint64_t r = KOS_SVC(0x11, 25, fd, 0, 0, 0, 0);
+            return r == KFAIL ? failed() : (r ? FD_CLOEXEC : 0);
+        }
         case F_GETFL: return O_RDWR | (__kos_nonblocking(fd) ? O_NONBLOCK : 0);
         case F_SETFL: {
             va_list args;
@@ -130,7 +146,13 @@ int fcntl(int fd, int cmd, ...) {
             __kos_set_nonblocking(fd, flags & O_NONBLOCK);
             return 0;
         }
-        case F_SETFD: return 0;
+        case F_SETFD: {
+            va_list args;
+            va_start(args, cmd);
+            int flags = va_arg(args, int);
+            va_end(args);
+            return __kos_set_cloexec(fd, flags & FD_CLOEXEC);
+        }
         default: errno = EINVAL; return -1;
     }
 }

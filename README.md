@@ -465,7 +465,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 10 | name → that account's uid | `user_id` |
 | | 11 | name, password, len → that account's uid if the password is right (slow on purpose) | `user_login` |
 | | 12 | uid → 0; act as uid from now on (only programs root started) | `set_uid` |
-| | 13 | path, `struct kos_spawn*` (argv, environment or null for the caller's, `fds[3]`) → task id | `posix_spawn`, `execve` |
+| | 13 | path, `struct kos_spawn*` (argv, environment or null for the caller's, `fds[3]`) → task id | `posix_spawn` |
 | | 14 | → the id of the program that started this one, or 0 | `getppid` |
 | | 15 | id, signal → 0 (signal 0 only checks it's there) | `kill`, `raise` |
 | | 16 | dispatcher, handled mask, ignored mask → 0 | `sigaction`, `signal` |
@@ -482,6 +482,8 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 27 | thread id, signal → 0 | `pthread_kill` |
 | | 28 | signal set → the signal taken | `sigwait`: waits for one of them, without running a handler |
 | | 29 | → how many cores run programs | `sysconf(_SC_NPROCESSORS_ONLN)` |
+| | 30 | → the child's id, and 0 in the child (copy-on-write) | `fork`, `vfork` |
+| | 31 | path, `struct kos_spawn*` (its `fds` ignored) → only returns if it failed; the caller becomes that program, keeping its id and descriptors | `execve` and the exec family |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
@@ -514,6 +516,8 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 21 | fd (the console), `struct termios*` → 0 | `tcgetattr` |
 | | 22 | fd (the console), `const struct termios*`, flush → 0; flush 1 drops typed input first | `tcsetattr` |
 | | 23 | fd (the console) → 0; drops typed input not yet read | `tcflush` |
+| | 24 | fd, on → 0; whether exec closes it | `fcntl(F_SETFD)`, `O_CLOEXEC` |
+| | 25 | fd → 1 if exec closes it, else 0 | `fcntl(F_GETFD)` |
 | 16 sound | 0 | hz → 0 (a steady tone until the next sound; 0 is silence) | `snd` |
 | | 1 | → 0, once the beep is over | `beep` |
 | | 2 | notes, len → 0 once the tune is over, or -1 for bad notes | `play` |

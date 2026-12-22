@@ -91,6 +91,8 @@ static void to_sockaddr(const struct kaddr* k, struct sockaddr* sa, socklen_t* l
 
 // ---- sockets ---------------------------------------------------------------------------
 
+int __kos_set_cloexec(int fd, int on);
+
 int socket(int domain, int type, int protocol) {
     if (domain != AF_INET) {
         errno = EAFNOSUPPORT;
@@ -108,6 +110,7 @@ int socket(int domain, int type, int protocol) {
     uint64_t fd = KOS_SVC(0x11, 10, kind == SOCK_STREAM ? 1 : 2, 0, 0, 0, 0);
     if (fd == KFAIL) return __kos_failed();
     __kos_set_nonblocking((int)fd, type & SOCK_NONBLOCK);
+    if (type & SOCK_CLOEXEC) __kos_set_cloexec((int)fd, 1);
     set_type((int)fd, kind);
     return (int)fd;
 }
@@ -139,6 +142,7 @@ int accept4(int fd, struct sockaddr* addr, socklen_t* len, int flags) {
     if (r == KFAIL) return __kos_failed();
     to_sockaddr(&from, addr, len);
     __kos_set_nonblocking((int)r, flags & SOCK_NONBLOCK);
+    if (flags & SOCK_CLOEXEC) __kos_set_cloexec((int)r, 1);
     set_type((int)r, SOCK_STREAM);
     return (int)r;
 }

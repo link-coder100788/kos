@@ -41,8 +41,8 @@ int creat(const char* path, int mode);
 // the lowest free descriptor >= its int argument. F_GETFL gives O_RDWR
 // (whatever fd was opened for), with O_NONBLOCK if it's set, and F_SETFL
 // sets or clears O_NONBLOCK: then a read or write that would wait fails
-// with EAGAIN instead. F_GETFD gives 0, and F_SETFD changes nothing (no
-// exec to close descriptors on).
+// with EAGAIN instead. F_GETFD and F_SETFD get and set FD_CLOEXEC: exec
+// closes such descriptors (O_CLOEXEC, pipe2's and SOCK_CLOEXEC set it).
 #define F_DUPFD 0
 #define F_GETFD 1
 #define F_SETFD 2

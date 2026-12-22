@@ -519,6 +519,8 @@ struct Process {
     status: Option<i32>,
     /// Its file descriptors, by number.
     fds: Vec<Option<Fd>>,
+    /// Which of them exec closes (bit n = descriptor n: FD_CLOEXEC).
+    cloexec: u64,
 }
 
 /// One thread of a program: a scheduler task in its address space.
@@ -777,6 +779,7 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Resu
             last_error: String::new(),
             status: None,
             fds,
+            cloexec: 0,
         });
         Ok(task)
     })
@@ -786,7 +789,7 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Resu
 /// Called by the scheduler when task `id` ends, mid-switch with IRQs
 /// masked: if it was a program, marks it for `reap`.
 pub fn exited(id: TaskId) {
-    let found = {
+    let (thread, program) = {
         let mut table = TABLE.lock();
         match table.processes.iter_mut().find(|p| p.threads.iter().any(|t| t.tid == id)) {
             Some(p) => {
@@ -794,13 +797,16 @@ pub fn exited(id: TaskId) {
                 update_pending(p);
                 // The program ends with its last thread.
                 p.exited = p.threads.is_empty();
-                p.exited
+                (true, p.exited)
             }
-            None => false,
+            None => (false, false),
         }
     };
-    if found {
+    if program {
         TO_REAP.store(true, Ordering::Release);
+    }
+    // Also wakes an exec waiting for the program's other threads to end.
+    if thread {
         EXITED.wake_all();
     }
 }
@@ -1024,12 +1030,78 @@ pub fn fork(frame: &crate::scheduler::task::TrapFrame) -> Result<TaskId, &'stati
             last_error: String::new(),
             status: None,
             fds: p.fds.clone(),
+            cloexec: p.cloexec,
         };
         let child_pid = table.next_pid;
         table.next_pid += 1;
         table.processes.push(Process { pid: child_pid, ..child });
         Ok(task)
     })
+}
+
+// ---- exec -----------------------------------------------------------------------
+
+/// Turns the calling program into `new` (loaded, entry point `entry`,
+/// image ending at `image_end`, first thread pointer `tp`), whose
+/// registers at the syscall are `frame`: it keeps its pid, parent, folder,
+/// user, console and descriptors (but those marked close-on-exec are
+/// closed), and blocked and ignored signals; everything else (memory,
+/// other threads, handlers) is gone. Only fails before anything changed,
+/// or if the program was killed meanwhile.
+pub fn exec(new: NewProcess, entry: usize, image_end: usize, tp: usize, frame: &mut crate::scheduler::task::TrapFrame) -> Result<(), &'static str> {
+    // Nothing else may run in the old address space once it's freed.
+    if !only_thread() {
+        exit_all_threads();
+        EXITED.wait_until(|| only_thread() || scheduler::current_killed());
+    }
+    if scheduler::current_killed() {
+        return Err("killed");
+    }
+    let heap_start = page_up(image_end);
+    let NewProcess { name, args, argv, env, tls, memory, stdio, .. } = new;
+    let mut memory = Some(memory);
+    let (old, closed) = crate::arch::irq::without_irqs(|| {
+        let pid = scheduler::current_pid();
+        let mut table = TABLE.lock();
+        let p = table.processes.iter_mut().find(|p| p.task == pid && !p.exited).ok_or("not a program")?;
+        let mut memory = memory.take().unwrap();
+        memory.asid = p.asid;
+        let ttbr0 = mmu::ttbr0_value(&memory.space, p.asid);
+        let old = core::mem::replace(&mut p.memory, memory);
+        let mut closed = Vec::new();
+        for n in 0..p.fds.len().min(64) {
+            if p.cloexec & (1 << n) != 0 {
+                closed.extend(p.fds[n].take());
+            }
+        }
+        p.cloexec = 0;
+        scheduler::replace_current_space(&name, ttbr0);
+        // The old pages had the same ASID.
+        mmu::flush_asid(p.asid);
+        p.name = name;
+        p.args = args;
+        p.argv = argv;
+        p.env = env;
+        p.tls = tls;
+        p.heap = UserHeap::new(heap_start, heap_start);
+        p.heap_end = heap_start;
+        p.maps.clear();
+        p.sig_handled = 0;
+        p.sig_entry = 0;
+        p.http = None;
+        for t in &mut p.threads {
+            t.clear_tid = 0;
+            t.sig_restore = None;
+            t.sig_waiting = 0;
+        }
+        Ok((old, closed))
+    })?;
+    // Freed outside the lock: its pages, page tables and files.
+    drop(old);
+    drop(closed);
+    drop(stdio);
+    *frame = crate::scheduler::task::TrapFrame::new_user(entry, STACK_TOP, EXIT_STUB, 0, tp as u64);
+    Ok(())
 }
 
 // ---- mmap -----------------------------------------------------------------------
@@ -1752,6 +1824,11 @@ pub fn argv() -> Option<Vec<u8>> {
     with_current(|p| p.argv.clone())
 }
 
+/// Program `id`'s argv block, if it's running.
+pub fn argv_of(id: TaskId) -> Option<Vec<u8>> {
+    TABLE.lock().processes.iter().find(|p| p.task == id && !p.exited).map(|p| p.argv.clone())
+}
+
 /// The calling program's environment block (see `Process::env`).
 pub fn env() -> Option<Vec<u8>> {
     with_current(|p| p.env.clone())
@@ -1840,6 +1917,7 @@ pub fn fd_add(object: Fd) -> Result<u64, Fd> {
             None => return None,
         };
         p.fds[n] = object.take();
+        p.cloexec &= !(1u64 << n);
         Some(n as u64)
     }).flatten();
     added.ok_or_else(|| object.take().unwrap())
@@ -1847,7 +1925,29 @@ pub fn fd_add(object: Fd) -> Result<u64, Fd> {
 
 /// Closes descriptor `fd`; None if it wasn't open.
 pub fn fd_take(fd: u64) -> Option<Fd> {
-    with_current(|p| p.fds.get_mut(fd as usize).and_then(Option::take)).flatten()
+    with_current(|p| {
+        if fd < 64 {
+            p.cloexec &= !(1u64 << fd);
+        }
+        p.fds.get_mut(fd as usize).and_then(Option::take)
+    }).flatten()
+}
+
+/// Marks the calling program's descriptor `fd` close-on-exec, or not.
+/// False if it isn't open.
+pub fn fd_set_cloexec(fd: u64, on: bool) -> bool {
+    with_current(|p| {
+        if p.fds.get(fd as usize).is_none_or(Option::is_none) {
+            return false;
+        }
+        if on { p.cloexec |= 1 << fd } else { p.cloexec &= !(1 << fd) }
+        true
+    }).unwrap_or(false)
+}
+
+/// Whether descriptor `fd` is close-on-exec; None if it isn't open.
+pub fn fd_cloexec(fd: u64) -> Option<bool> {
+    with_current(|p| p.fds.get(fd as usize).cloned().flatten().map(|_| p.cloexec & (1 << fd) != 0)).flatten()
 }
 
 /// Makes descriptor `to` refer to `object`, giving back what it was.
@@ -1862,6 +1962,7 @@ pub fn fd_set(to: u64, object: Fd) -> Result<Option<Fd>, Fd> {
         if p.fds.len() <= to {
             p.fds.resize(to + 1, None);
         }
+        p.cloexec &= !(1u64 << to);
         core::mem::replace(&mut p.fds[to], object.take())
     });
     old.ok_or_else(|| object.take().unwrap())

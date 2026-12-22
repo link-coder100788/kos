@@ -1144,7 +1144,10 @@ int main(int argc, char** argv) {
 /// never reach the child); the kernel writing into a shared page (read()
 /// into a buffer) copies it too; descriptors are shared (a pipe); signal
 /// handlers carry over; fork + exec; forking from a threaded program;
-/// and many forks in a row.
+/// and many forks in a row. Then execve: the program keeps its pid and
+/// descriptors, but not close-on-exec ones; it gets the environment
+/// given; a failed exec leaves the caller as it was; exec from a program
+/// with threads.
 fn test_fork() {
     const SOURCE: &str = "/fork.c";
     const PROGRAM: &str = "/fork.elf";
@@ -1179,7 +1182,30 @@ static void* spin(void* arg) {
     return NULL;
 }
 
-int main(void) {
+#include <fcntl.h>
+
+// Run by exec: checks what it was given, and exits 0 if all is well.
+static int exec_checks(int argc, char** argv) {
+    if (argc < 5) return 2;
+    if (getpid() != atoi(argv[2])) return 3;
+    int keep = atoi(argv[3]), gone = atoi(argv[4]);
+    if (fcntl(keep, F_GETFD) != 0) return 4;
+    errno = 0;
+    if (fcntl(gone, F_GETFD) != -1 || errno != EBADF) return 5;
+    const char* v = getenv("FORK_TEST");
+    if (!v || strcmp(v, "yes") != 0) return 6;
+    if (write(keep, "exec'd", 6) != 6) return 7;
+    return 0;
+}
+
+static void* sleeper(void* arg) {
+    (void)arg;
+    while (1) sleep(1);
+    return NULL;
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && strcmp(argv[1], "exec") == 0) return exec_checks(argc, argv);
     pid_t me = getpid();
     // The basics, and globals copied on write.
     pid_t pid = fork();
@@ -1304,6 +1330,42 @@ int main(void) {
     while ((pid = wait(&st)) > 0) seen |= 1 << WEXITSTATUS(st);
     CHECK(errno == ECHILD && seen == (1 << 20) - 1);
     CHECK(heap[4096] == 'P');
+
+    // execve, with and without other threads in the child.
+    for (int threaded = 0; threaded < 2; threaded++) {
+        int keep[2], gone[2];
+        CHECK(pipe(keep) == 0 && pipe2(gone, O_CLOEXEC) == 0);
+        CHECK(fcntl(gone[1], F_GETFD) == FD_CLOEXEC && fcntl(keep[1], F_GETFD) == 0);
+        pid = fork();
+        if (pid == 0) {
+            if (threaded) {
+                pthread_t th;
+                if (pthread_create(&th, NULL, sleeper, NULL) != 0) _exit(90);
+            }
+            // A failed exec changes nothing.
+            errno = 0;
+            if (execl("/no/such/program", "x", (char*)NULL) != -1 || errno != ENOENT) _exit(91);
+            char spid[16], skeep[16], sgone[16];
+            snprintf(spid, sizeof spid, "%d", (int)getpid());
+            snprintf(skeep, sizeof skeep, "%d", keep[1]);
+            snprintf(sgone, sizeof sgone, "%d", gone[1]);
+            char* args[] = {"fork", "exec", spid, skeep, sgone, NULL};
+            char* env[] = {"FORK_TEST=yes", NULL};
+            execve("/fork.elf", args, env);
+            _exit(92);
+        }
+        close(keep[1]);
+        close(gone[1]);
+        char said[16] = {0};
+        CHECK(read(keep[0], said, sizeof said - 1) == 6 && strcmp(said, "exec'd") == 0);
+        int code = status_of(pid);
+        if (code != 0) printf("exec (threaded %d) exited %d\n", threaded, code);
+        CHECK(code == 0);
+        // The close-on-exec end was closed by the exec, the other at exit.
+        CHECK(read(gone[0], said, 1) == 0 && read(keep[0], said, 1) == 0);
+        close(keep[0]);
+        close(gone[0]);
+    }
 
     printf("%d failed\n", failures);
     return failures != 0;
@@ -1975,10 +2037,10 @@ int main(void) {
 }
 
 /// A clang-built program with `__thread` variables (/programs/threads_demo):
-/// exec hands the console over: a program started with `run` that execs
-/// another (as /bin/iex does beam.smp) gives it the keyboard, or its reads
-/// of the console would be at the end of input at once. A program it
-/// posix_spawns doesn't get it.
+/// exec keeps the console: a program started with `run` that execs
+/// another (as /bin/iex does beam.smp) becomes it, still in the
+/// foreground with the keyboard, and no other program is started. A
+/// program it posix_spawns doesn't get the keyboard.
 fn test_exec_hands_over_the_console() {
     const SOURCE: &str = "/exec-console.c";
     const PROGRAM: &str = "/exec-console.elf";
@@ -2009,16 +2071,25 @@ int main(int argc, char** argv) {
     for (args, wanted) in [("exec", Console::Foreground), ("spawn", Console::Output)] {
         let stdio = [crate::fd::null(), crate::fd::null(), crate::fd::null()];
         let id = loader::spawn(PROGRAM, args, Console::Foreground, Some(stdio)).expect("starting the program");
-        let mut child = None;
+        // The exec'd program is the same one; a spawned one is new.
+        let mut found = None;
         for _ in 0..300 {
-            child = process::list().into_iter().find(|p| p.task > id);
-            if child.is_some() {
+            sleep_ms(10);
+            let list = process::list();
+            found = if args == "exec" {
+                list.into_iter().find(|p| p.task == id && p.memory > 0 && process::argv_of(id).is_some_and(|a| a.ends_with(b"child\0")))
+            } else {
+                list.into_iter().find(|p| p.task > id)
+            };
+            if found.is_some() {
                 break;
             }
-            sleep_ms(10);
         }
-        let child = child.unwrap_or_else(|| panic!("{}: no child started", args));
-        assert_eq!(child.console, wanted, "{}", args);
+        let found = found.unwrap_or_else(|| panic!("{}: no program running 'child'", args));
+        assert_eq!(found.console, wanted, "{}", args);
+        if args == "exec" {
+            assert!(process::list().iter().all(|p| p.task <= id), "exec started another program");
+        }
         assert_eq!(status_within(id, 10_000), 7, "{}", args);
     }
     remove_file(SOURCE);
