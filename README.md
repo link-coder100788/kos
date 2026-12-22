@@ -76,7 +76,7 @@ Options are passed as make variables:
 
 ### On a Raspberry Pi 5
 
-KOS also runs on a real Raspberry Pi 5 (any model with 2 GB of RAM or more). For now that means the serial console, the desktop on HDMI, and KOS's disk on the SD card. There's no USB keyboard or mouse yet, and no network, sound or GPU drawing.
+KOS also runs on a real Raspberry Pi 5 (any model with 2 GB of RAM or more). For now that means the serial console, the desktop on HDMI, KOS's disk on the SD card, and USB keyboards and mice plugged straight into the Pi's USB ports (not through a hub). There's no network, sound or GPU drawing yet.
 
 ```sh
 make sdcard     # build/kos-sd.img: a whole SD card (boot files + a fresh KOS disk)
@@ -133,7 +133,7 @@ KOS boots into a desktop (1024x768 unless the settings say otherwise) with a Ter
 - **Settings** changes KOS's global settings (see below).
 - `open picture.png` in the shell opens a PNG, JPEG or BMP image in a window. Images bigger than the window scroll with the wheel, arrow keys, Page Up/Down and Home/End, or by dragging.
 
-The mouse and keyboard are virtio-input devices. The mouse is an absolute tablet, so the pointer just follows your cursor over the QEMU window.
+The mouse and keyboard are virtio-input devices. The mouse is an absolute tablet, so the pointer just follows your cursor over the QEMU window. `USB=1` adds a USB controller (xHCI) with a USB keyboard and mouse too, driven by the same USB driver as on the Pi; that mouse is relative, so QEMU grabs the pointer when you click in the window (Ctrl+Alt+G lets go).
 
 ### Settings
 

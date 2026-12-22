@@ -142,6 +142,7 @@ fn wake_secondary_cores() {
 #[initcall(level = InitLevel::middle, priority = 5)]
 fn input_devices() {
     crate::drivers::virtio::input::init();
+    crate::drivers::usb::init();
 }
 
 #[initcall(level = InitLevel::middle, priority = 5)]

@@ -733,7 +733,7 @@ const TOPICS: &[(&[&str], &[&str])] = &[
     (&["disk", "file", "folder", "fat", "storage", "save"], &["filesys", "drivers::virtio::blk"]),
     (&["mem", "ram", "heap"], &["mm"]),
     (&["screen", "display", "graphic", "gpu", "window", "desktop"], &["drivers::virtio::gpu", "drivers::display", "drivers::ramfb", "ui"]),
-    (&["mouse", "keyboard", "input", "typing"], &["drivers::input", "drivers::virtio::input"]),
+    (&["mouse", "keyboard", "input", "typing", "usb"], &["drivers::input", "drivers::virtio::input", "drivers::usb"]),
     (&["program", "app", "process", "elf", "erlang", "elixir", "iex", "beam", "lua", "tcc", "ssh", "pipe"],
         &["loader", "process", "syscall", "fd", "arch::exceptions"]),
     (&["random", "rand"], &["rand"]),
@@ -780,6 +780,9 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("drivers::sdhci", "", "The SD card or eMMC didn't start properly, so KOS may have no disk."),
     ("drivers::mailbox", "no answer", "The Pi's firmware didn't answer, so the screen or clock settings it handles may be missing."),
     ("drivers::mailbox", "answered", "The Pi's firmware refused a request. If it was for the screen, check the HDMI cable is in HDMI0."),
+    ("drivers::usb", "hubs aren't supported", "A USB hub is plugged in; KOS can't use devices behind hubs yet, so plug the keyboard and mouse straight into the computer."),
+    ("drivers::usb", "can't reach memory", "The USB controller can't reach KOS's memory, so no USB keyboard or mouse will work. That's a bug in KOS's USB driver for this machine."),
+    ("drivers::usb", "", "A USB device didn't set up properly; unplugging it and plugging it back in tries again."),
     ("drivers::rng200", "", "The Pi's hardware random number generator gave nothing, so KOS uses a weaker source."),
 ];
 

@@ -398,6 +398,16 @@ fn test_read_line_from_a_pipe() {
     assert_eq!(status_within(start_with(&code, [r, crate::fd::null(), crate::fd::null()]), 2000), 0xff, "-1 at the end of the input");
 }
 
+/// make test gives QEMU an xHCI controller with a USB keyboard and mouse:
+/// both get set up.
+fn test_usb_keyboard_and_mouse_attach() {
+    let deadline = crate::arch::timer::deadline_after_ms(5000);
+    while crate::drivers::usb::input_devices() < 2 && !crate::arch::timer::passed(deadline) {
+        crate::scheduler::wait::sleep_ms(50);
+    }
+    assert_eq!(crate::drivers::usb::input_devices(), 2);
+}
+
 fn test_kernel_tasks_cant_be_killed() {
     let shell = scheduler::tasks().iter().find(|t| t.name == "shell").map(|t| t.id).unwrap();
     assert!(process::kill(shell).is_err());
@@ -2622,6 +2632,7 @@ pub fn run() {
         &test_programs_run_in_parallel,
         &test_wakeups_reach_program_cores_quickly,
         &test_kernel_tasks_cant_be_killed,
+        &test_usb_keyboard_and_mouse_attach,
         &test_private_folders_and_system_files,
         &test_programs_act_as_who_started_them,
         &test_programs_have_their_own_folder,

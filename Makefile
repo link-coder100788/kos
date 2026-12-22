@@ -88,6 +88,9 @@ AUDIO    ?= $(if $(filter Darwin,$(shell uname -s)),coreaudio,pa)
 # separated by spaces: FWD="tcp::8080-:80" lets this computer's browser
 # reach a server on KOS's port 80 at localhost:8080.
 FWD      ?=
+# USB=1 adds a USB controller with a keyboard and mouse on it (make test
+# always does, to test the USB driver).
+USB      ?=
 # make test listens on TEST_PORT inside KOS and reaches it from KOS
 # itself through this computer's TEST_HOST_PORT (see test/net.rs).
 TEST_PORT      := 7321
@@ -129,6 +132,7 @@ QEMU = $(QEMU_BIN) \
 	-netdev user,id=net0$(foreach f,$(FWD),$(comma)hostfwd=$(f)) -device virtio-net-device,netdev=net0 \
 	-audiodev $(AUDIO),id=snd0 -device virtio-sound-device,audiodev=snd0,streams=1 \
 	-device virtio-rng-device \
+	$(if $(USB),-device qemu-xhci$(comma)id=xhci -device usb-kbd$(comma)bus=xhci.0 -device usb-mouse$(comma)bus=xhci.0) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
@@ -186,6 +190,7 @@ lldb:
 # The kernel powers off after the last test, printing "test result: ok"
 # or "test result: FAILED"; anything else (a hang you quit) also fails.
 # Sound goes to build/test.wav instead of the speakers.
+test: USB := 1
 test: FWD += tcp:127.0.0.1:$(TEST_HOST_PORT)-:$(TEST_PORT)
 test: | $(DISK)
 	$(MAKE) kos FEATURES="$(FEATURES) test"

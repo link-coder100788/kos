@@ -1,6 +1,8 @@
 //! Keyboard and mouse events, independent of which device produced them.
 //! Input drivers push into `EVENTS` from IRQ context; the UI task drains it.
 
+use core::sync::atomic::{AtomicU64, Ordering};
+use crate::std::lock::irq_mutex::IrqMutex;
 use crate::std::sync::spsc::SpscQueue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,17 +48,36 @@ pub enum InputEvent {
     Scroll(i32),
 }
 
-/// Producers: input IRQ handlers (all on core 0, never nested, so a single
-/// logical producer). Consumer: the UI task.
+/// Producers: input IRQ handlers and the USB task, kept to one at a time
+/// by PUSHING. Consumer: the UI task.
 pub static EVENTS: SpscQueue<InputEvent, 256> = SpscQueue::new();
+static PUSHING: IrqMutex<()> = IrqMutex::new(());
+/// Where the pointer was last moved to (x << 32 | y), so a relative mouse
+/// carries on from where any other pointing device left it.
+static POINTER: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// Queues an event and wakes the UI. Drops the event if the UI has fallen
 /// 256 events behind.
 pub fn push(event: InputEvent) {
     crate::stats::inc(&crate::stats::INPUT_EVENTS);
     log::trace!("{:?}", event);
-    let _ = EVENTS.push(event);
+    if let InputEvent::MouseMove { x, y } = event {
+        POINTER.store((x as u64) << 32 | y as u64, Ordering::Relaxed);
+    }
+    {
+        let _one_at_a_time = PUSHING.lock();
+        let _ = EVENTS.push(event);
+    }
     crate::ui::task::wake_ui();
+}
+
+/// Where the pointer is: where it was last moved to, else the middle of
+/// the screen.
+pub fn pointer() -> (usize, usize) {
+    match POINTER.load(Ordering::Relaxed) {
+        u64::MAX => (crate::drivers::display::width() / 2, crate::drivers::display::height() / 2),
+        p => ((p >> 32) as usize, p as u32 as usize),
+    }
 }
 
 /// Linux input key codes (include/uapi/linux/input-event-codes.h) for the

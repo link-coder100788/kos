@@ -13,6 +13,7 @@ pub mod ramfb;
 pub mod rng200;
 pub mod rtc;
 pub mod uart;
+pub mod usb;
 pub mod virtio;
 #[cfg(feature = "pi5")]
 pub mod sdhci;
