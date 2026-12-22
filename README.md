@@ -5,8 +5,13 @@ A hobby operating system for 64-bit ARM (AArch64), written in Rust and run on QE
 It boots on five cores into a graphical desktop with overlapping windows, a real keyboard and mouse, a terminal, networking with HTTPS and a web browser that renders HTML and images, a FAT file system on a virtual disk, one-voice sound (tones, tunes and WAV files, TempleOS style), C programs, a compiler for its own little language, K, that runs inside the kernel, and K-AI, a built-in assistant powered by a small neural network trained for KOS.
 
 ![Desktop](images/desktop.png)
+KOS' Desktop
 
 ![Desktop with programs](images/programs.png)
+Demo of the pre-installed programs
+
+![Compiling with tcc](images/compile.png)
+Compiling c programs with ported tcc
 
 ## Quick start
 

@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 fn main() {
     let hash = Command::new("git")
@@ -32,6 +32,24 @@ fn main() {
         .expect("failed to get rustc version");
     let rustc = String::from_utf8(rustc.stdout).unwrap();
     println!("cargo:rustc-env=RUSTC_VERSION={}", rustc);
+
+    let lines = Command::new("tokei")
+        .args(["-e", "tools", "-e", "ports", "-o", "json"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()
+        .and_then(|mut child| {
+            Command::new("jq")
+                .args([".Total.code + .Total.comments + .Total.blanks"])
+                .stdin(child.stdout.take()?)
+                .output()
+                .ok()
+        })
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "unknown".into());
+    println!("cargo:rustc-env=SOURCE_LINES={}", lines);
 
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     println!("cargo:rerun-if-changed=linker.ld");

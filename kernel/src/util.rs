@@ -20,6 +20,7 @@ env_const!(BUILD_VERSION);
 env_const!(BUILD_PROFILE);
 env_const!(BUILD_TARGET);
 env_const!(RUSTC_VERSION);
+env_const!(SOURCE_LINES);
 
 pub trait Toggle {
     fn toggle(&mut self);

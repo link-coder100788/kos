@@ -49,6 +49,7 @@ impl App for About {
             format!("Profile              {}", util::BUILD_PROFILE),
             format!("Target               {}", util::BUILD_TARGET),
             format!("Rustc                {}", util::RUSTC_VERSION),
+            format!("Source               {} lines", util::SOURCE_LINES),
             format!(""),
             format!("Made with <3 by Noah Pegna"),
         ];
