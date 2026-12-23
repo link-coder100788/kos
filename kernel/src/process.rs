@@ -1279,6 +1279,7 @@ pub fn mmap_fault(va: usize) -> bool {
 
 pub const SIGINT: u32 = 2;
 pub const SIGKILL: u32 = 9;
+pub const SIGTERM: u32 = 15;
 pub const SIGCHLD: u32 = 17;
 pub const SIGCONT: u32 = 18;
 pub const SIGSTOP: u32 = 19;
@@ -2141,6 +2142,21 @@ pub fn user_range_ok(ptr: usize, len: usize) -> bool {
     // A buffer on the stack, below where the program has touched yet.
     mapped() || (ptr >= STACK_LIMIT && end <= STACK_TOP && grow_stack(ptr) && mapped())
         || (ptr >= MMAP_BASE && end <= MMAP_LIMIT && fault_in_maps(ptr, len) && mapped())
+}
+
+/// Sends SIGTERM and then SIGKILL
+/// to all processes
+pub fn shutdown_programs() {
+    use crate::scheduler::{current_pid, wait::sleep_ms};
+    let me = current_pid();
+    log::debug!("shutting down {} programs", list().len());
+    for p in list() {
+        if p.task != me { let _ = signal(p.task, SIGTERM); }
+    }
+    sleep_ms(2500);
+    for p in list() {
+        if p.task != me { let _ = signal(p.task, SIGKILL); }
+    }
 }
 
 #[cfg(feature = "test")]

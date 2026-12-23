@@ -16,6 +16,7 @@ pub mod sound;
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 use crate::{id_println, println};
+use crate::arch::psci::power_off;
 
 /// Tests that have passed so far.
 static PASSED: AtomicUsize = AtomicUsize::new(0);
@@ -61,12 +62,6 @@ pub fn run_all(tests: &[&dyn Test]) {
     for test in tests {
         test.run();
     }
-}
-
-/// Turns the (virtual) machine off: PSCI SYSTEM_OFF. QEMU exits.
-pub fn power_off() -> ! {
-    unsafe { core::arch::asm!("hvc #0", in("x0") 0x8400_0008u64, options(nomem, nostack)) };
-    loop { core::hint::spin_loop(); }
 }
 
 /// The last thing `make test` prints when everything passed.

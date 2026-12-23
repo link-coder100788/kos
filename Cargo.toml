@@ -9,7 +9,7 @@ members = [
     "bootloader",
     "tools/mkdisk",
     "tools/kos-cc",
-    "tools/kos-wavtomml", "games/voxel",
+    "tools/kos-wavtomml", "games/voxel", "tools/kos-backtracer",
 ]
 
 # rust_h264 with a fix for a no_std memory leak (see its src/once.rs).

@@ -381,7 +381,7 @@ A program has file descriptors, as on Unix (`kernel/src/fd.rs`): 0, 1 and 2 are 
 
 #### Syscalls
 
-Under the library, a program talks to the kernel with `svc #n`, where `n` picks the syscall. Arguments go in `x0`-`x4`, and syscalls with several jobs (4-7, 12, 13, 15-18) take a sub-command in `x16`. The result comes back in `x0`: `-1` (`u64::MAX`) means it failed, and sub-command 5 of syscall 13 (`last_error()`) says why. Pointers are checked against the program's own memory, and a bad one fails instead of crashing anything. Strings passed with a length aren't NUL-terminated; the others are. The kernel side is `kernel/src/syscall.rs`.
+Under the library, a program talks to the kernel with `svc #n`, where `n` picks the syscall. Arguments go in `x0`-`x4`, and syscalls with several jobs (4-7, 12, 13, 15-19) take a sub-command in `x16`. The result comes back in `x0`: `-1` (`u64::MAX`) means it failed, and sub-command 5 of syscall 13 (`last_error()`) says why. Pointers are checked against the program's own memory, and a bad one fails instead of crashing anything. Strings passed with a length aren't NUL-terminated; the others are. The kernel side is `kernel/src/syscall.rs`.
 
 | `svc` | `x16` | Arguments → result | libc |
 |---|---|---|---|
@@ -532,6 +532,8 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 2 | context, commands, len, frame (or 0) → 0; with a frame, the finished picture is copied into it | `kgl_swap`, `glFlush` |
 | | 3 | context \| program << 32, request, len, log, max → 0, or 1 with the compiler's messages in log | `kgl_hlsl_program` |
 | | 4 | context → 0 | `kgl_close` |
+| 19 system | 0 | → never returns (PSCI SYSTEM_OFF: QEMU exits, the Pi 5 halts) | (the `poweroff` command) |
+| | 1 | → never returns (PSCI SYSTEM_RESET) | |
 
 Calls that copy something out (a file, a listing, a response) return its full length, even when the buffer was smaller, so passing a buffer of 0 bytes asks how big it is. The libc functions do that for you: ask the size, allocate, then copy.
 

@@ -3,6 +3,9 @@
 
 const PSCI_0_2_FN64_CPU_ON: u32 = 0xC4000003;
 
+const PSCI_0_2_FN_SYSTEM_OFF: u32 = 0x84000008;
+const PSCI_0_2_FN_SYSTEM_RESET: u32 = 0x84000009;
+
 /// Starts core `core` at physical address `entry_point`.
 #[inline]
 pub unsafe fn psci_cpu_on(core: u64, entry_point: u64, context_id: u64) -> i64 {
@@ -40,4 +43,22 @@ pub fn get_core_id() -> u64 {
     let mpidr: u64;
     unsafe { core::arch::asm!("mrs {}, mpidr_el1", out(reg) mpidr, options(nomem, nostack)) };
     (mpidr & 0xFF) | ((mpidr >> 8) & 0xFF)
+}
+
+unsafe fn psci_call_noreturn(function: u32) {
+    #[cfg(not(feature = "pi5"))]
+    core::arch::asm!("hvc #0", in("x0") function as u64, options(nomem, nostack));
+    #[cfg(feature = "pi5")]
+    core::arch::asm!("smc #0", in("x0") function as u64, options(nomem, nostack));
+}
+
+/// Turns the (virtual) machine off: PSCI SYSTEM_OFF. QEMU exits.
+pub fn power_off() -> ! {
+    unsafe { psci_call_noreturn(PSCI_0_2_FN_SYSTEM_OFF); }
+    loop { unsafe { core::arch::asm!("wfi", options(nomem, nostack)) }; }
+}
+
+pub fn reboot() -> ! {
+    unsafe { psci_call_noreturn(PSCI_0_2_FN_SYSTEM_RESET); }
+    loop { unsafe { core::arch::asm!("wfi", options(nomem, nostack)) }; }
 }

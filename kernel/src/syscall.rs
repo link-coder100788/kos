@@ -1924,6 +1924,35 @@ pub fn syscall_gpu(frame: &mut SyscallContext) {
     frame[0] = result.unwrap_or_else(|why| fail(&why));
 }
 
+mod system {
+    use kos_derive::const_unique;
+
+    pub const POWEROFF: u64 = 0;
+    pub const REBOOT: u64 = 1;
+
+    const_unique!(POWEROFF, REBOOT);
+}
+
+#[syscall(19)]
+pub fn syscall_system(frame: &mut SyscallContext) {
+    use crate::arch::psci::{power_off, reboot};
+    use crate::scheduler::current_uid;
+    use crate::users::ROOT;
+    use crate::process::shutdown_programs;
+    if current_uid() != ROOT {
+        frame[0] = fail("only root can do that");
+        return;
+    }
+    match frame[16] {
+        system::POWEROFF => { shutdown_programs(); power_off(); }
+        system::REBOOT => { shutdown_programs(); reboot(); }
+        _ => {
+            log::warn!("system syscall, unknown sub-command {}", frame[16]);
+            frame[0] = fail("unknown sub-command")
+        }
+    }
+}
+
 fn find_syscall(num: u64) -> Option<&'static SyscallEntry> {
     unsafe {
         let mut ptr = core::ptr::addr_of!(__syscalls_start);
@@ -1960,7 +1989,7 @@ pub fn dispatch_syscall(num: u64, frame: &mut SyscallContext) -> bool {
     }
     let name = entry.name.trim_start_matches("syscall_");
     // Syscalls 4-7, 12-13 and 15-18 take a sub-command in x16.
-    if (4..=7).contains(&num) || (12..=13).contains(&num) || (15..=18).contains(&num) {
+    if (4..=7).contains(&num) || (12..=13).contains(&num) || (15..=19).contains(&num) {
         log::trace!("{} (svc {}) sub={} x0={:#x} x1={:#x} x2={:#x} x3={:#x}", name, num, frame[16], frame[0], frame[1], frame[2], frame[3]);
     } else {
         log::trace!("{} (svc {}) x0={:#x} x1={:#x} x2={:#x} x3={:#x}", name, num, frame[0], frame[1], frame[2], frame[3]);
