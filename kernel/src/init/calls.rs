@@ -219,4 +219,6 @@ fn scheduler() {
     scheduler::spawn_with_stack("tls", crate::net::tls_task, 256 * 1024);
     scheduler::spawn("ui", ui::task::ui_task);
     crate::timers::init();
+    #[cfg(feature = "pi5")]
+    scheduler::spawn("clock governor", crate::drivers::mailbox::clock_governor_task);
 }

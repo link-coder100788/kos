@@ -117,6 +117,14 @@ How KOS gets the hardware going:
 
 `make pi` and `make kos` share `build/kernel.bin`, so each rebuilds it after the other.
 
+#### Power
+
+`power` at the console shows the SoC temperature, the CPU clock and its range, and whether the firmware is throttling (under-voltage, clock capped, too hot), now and since boot. It asks the firmware through the mailbox (`power_status` in `drivers/mailbox.rs`).
+
+A "clock governor" kernel task sets the CPU clock every 100 ms from the `power.cpu` setting. `ondemand` (the default) goes to full speed as soon as any core is more than 70% busy, and steps down a quarter of the range at a time once all of them are under 30%. `performance` stays at the fastest clock and `powersave` at the slowest. The firmware sets the voltage to match. The four cores share one clock, so the busiest core decides.
+
+Idle cores also stop ticking (see "How it works"), which saves the most power.
+
 ## Using KOS
 
 ### The desktop
@@ -150,6 +158,8 @@ KOS has one set of settings for the whole computer, not one per user, and anyone
 | `sound.volume` | 0 to 100 (%), for everything KOS plays |
 | `system.hostname` | The computer's name, in the console prompt and `uname` |
 | `browser.home` | A URL the Browser opens with (empty: its own start page) |
+| `net.dns` | `dhcp`, or up to 4 IPv4 DNS servers |
+| `power.cpu` | Raspberry Pi only: `ondemand`, `performance` or `powersave` (see Power) |
 
 They're kept in `/.kos/settings` as `name = value` lines. Root can edit the file and then run `settings reload`. Adding a setting means adding an entry to `ALL` in `kernel/src/settings.rs` and reading it with `settings::get` wherever it applies.
 
@@ -819,7 +829,7 @@ kos:/k> k run out.kbin
 
 - **Boot:** QEMU runs `bootloader.bin` from flash. It copies the kernel (embedded in it) to `0x4020_0000` and starts it. A small assembly stub (`kernel/src/arch/boot.s`) turns on the MMU and jumps into the kernel at its high address, then the boot steps registered with `#[initcall]` run in order and core 0 starts the scheduler. The other cores are started via PSCI.
 - **Memory:** the kernel runs in the higher half (`0xFFFF_FF80_0000_0000` + physical) through TTBR1, with separate permissions for code, read-only data and writable data. The low half (TTBR0) is the running program's own address space (see Programs below). The kernel heap (a free-list allocator that merges freed blocks) and the page frames share all the RAM above the kernel, with no fixed split: the heap starts at 32 MiB and grows upward into free memory when it runs out (and shrinks back when the end of it is free again), while page frames, for page tables and programs, are handed out from the top of RAM down. So the Browser can use most of the 512 MiB, or programs can.
-- **Tasks:** each core that runs tasks has its own preemptive round-robin scheduler, with 10 ms time slices: core 0 runs the kernel's tasks (shell, filesystem, network, UI), and cores 3 and 4 run programs, each new one going to whichever has fewer. (Core 1 runs `std::thread` work and core 2 async work, outside any scheduler.) Tasks block on wait queues until an interrupt or another task wakes them, and waking a task on another core sends that core an interrupt (a GIC SGI) so it switches right away. A core sleeps (`wfi`) when nothing is ready. Every switch saves the full register state, including floating-point/SIMD registers.
+- **Tasks:** each core that runs tasks has its own preemptive round-robin scheduler, with 10 ms time slices: core 0 runs the kernel's tasks (shell, filesystem, network, UI), and cores 3 and 4 run programs, each new one going to whichever has fewer. (Core 1 runs `std::thread` work and core 2 async work, outside any scheduler.) Tasks block on wait queues until an interrupt or another task wakes them, and waking a task on another core sends that core an interrupt (a GIC SGI) so it switches right away. A core sleeps (`wfi`) when nothing is ready, and it's "tickless" while it does: instead of an interrupt every 10 ms, its timer is set for the earliest deadline among its sleeping tasks (at most 1 s away), so an idle core really stays asleep. CPU accounting counts elapsed time in ticks, so idle stretches still add up. (On the Pi, core 0 keeps ticking, because its tick polls the serial port for input.) Every switch saves the full register state, including floating-point/SIMD registers.
 - **Drivers:** interrupts come through a GICv2. The PL011 UART, virtio-blk and virtio-net raise interrupts; virtio-input provides the keyboard and tablet; the screen is a framebuffer shown through virtio-gpu (2D), or QEMU's ramfb if there's no GPU (`make run-gui DISPLAY_DEV=ramfb`); KOS's own QEMU adds kos-gl, which draws programs' OpenGL with the Mac's GPU (see [3D on the GPU](#3d-on-the-gpu)); the PL031 real-time clock gives the date and time (in UTC, with the host's time zone passed in at boot); random numbers come from ChaCha20, seeded by the CPU's `RNDR` or, on CPUs without it (Apple's, under `hvf`), by virtio-rng.
 - **Network:** a network task owns the virtio-net device and the smoltcp TCP/IP stack. It configures itself over DHCP and handles DNS lookups, HTTP requests and pings for the rest of the kernel, and TCP connections (outgoing, and incoming through listeners) and UDP sockets for programs, each as a small state machine so they don't block each other. HTTPS runs TLS 1.3 (`embedded-tls`) in a separate `tls` task, keyed by the kernel's random number generator (ChaCha20, seeded and reseeded from the CPU's hardware one, `RNDR`, or from virtio-rng on a CPU without it), with the network task carrying its encrypted bytes.
 - **Browser:** pages are rendered by [lighthouse](kernel/crates/lighthouse), a small HTML/CSS engine ported to `no_std`: parse, style, lay out (with word wrapping), then paint into a display list. The Browser keeps only that list and draws just the part in view. It draws images and form fields itself, as boxes lighthouse leaves room for.

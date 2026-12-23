@@ -17,6 +17,11 @@ fn set_cntv_tval(v: u64) {
     unsafe { asm!("msr cntv_tval_el0, {0}", in(reg) v); }
 }
 
+/// The counter value at which this core's next timer interrupt comes.
+fn set_cntv_cval(v: u64) {
+    unsafe { asm!("msr cntv_cval_el0, {0}", in(reg) v); }
+}
+
 fn enable_cntv() {
     unsafe { asm!("msr cntv_ctl_el0, {0}", in(reg) 1u64); }
 }
@@ -31,8 +36,25 @@ pub fn init() {
 /// Starts this core's tick. Every core has its own timer; IRQs stay masked
 /// until the core's scheduler starts.
 pub fn init_this_core() {
-    set_cntv_tval(read_cntfrq() / TICK_HZ);
+    arm_tick();
     enable_cntv();
+}
+
+/// Counter ticks in one scheduler tick (10 ms).
+pub fn tick_period() -> u64 {
+    read_cntfrq() / TICK_HZ
+}
+
+/// This core's next timer interrupt in one scheduler tick.
+pub fn arm_tick() {
+    set_cntv_tval(tick_period());
+}
+
+/// This core's next timer interrupt when the counter reaches `deadline`
+/// (at once if it has). For an idle core, which has no time slices to
+/// end and can sleep until the next thing it has to do.
+pub fn arm_at(deadline: u64) {
+    set_cntv_cval(deadline);
 }
 
 fn read_cntvct() -> u64 {
@@ -115,11 +137,18 @@ pub fn delay_ms_async(ms: u64) -> Delay {
 }
 
 pub static TICKS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// Timer interrupts per core: how often each really woke (an idle core
+/// sleeps through ticks; see `scheduler`).
+pub static CORE_TICKS: [core::sync::atomic::AtomicU64; crate::mm::layout::CORES] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; crate::mm::layout::CORES];
 
 pub fn on_tick() {
     TICKS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if let Some(count) = CORE_TICKS.get(crate::arch::psci::get_core_id() as usize) {
+        count.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     crate::scheduler::account_tick();
-    set_cntv_tval(read_cntfrq() / TICK_HZ);
+    arm_tick();
     #[cfg(feature = "pi5")]
     if crate::arch::psci::get_core_id() == 0 {
         crate::drivers::uart::poll_rx();

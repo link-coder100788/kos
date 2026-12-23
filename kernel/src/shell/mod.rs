@@ -54,6 +54,7 @@ enum UartCommand<'a> {
     Play(&'a str),
     Settings(&'a str),
     Uptime,
+    Power,
     Backtrace,
     Panic,
     Strace(&'a str),
@@ -132,6 +133,7 @@ impl<'a> UartCommand<'a> {
             "time" => Some(UartCommand::Time),
             "beep" => Some(UartCommand::Beep),
             "uptime" => Some(UartCommand::Uptime),
+            "power" => Some(UartCommand::Power),
             "backtrace" => Some(UartCommand::Backtrace),
             _ => Some(UartCommand::ShellCommand(fs::ShellCommand::parse(s).unwrap_or(fs::ShellCommand::Help))),
         }
@@ -351,6 +353,12 @@ impl<'a> UartCommand<'a> {
             UartCommand::Uptime => {
                 let up = crate::timer::uptime_ms() / 1000;
                 println!("{:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60)
+            }
+            UartCommand::Power => {
+                #[cfg(feature = "pi5")]
+                crate::drivers::mailbox::print_power();
+                #[cfg(not(feature = "pi5"))]
+                println!("power: only on the Raspberry Pi (QEMU has no firmware to ask)");
             }
             UartCommand::Backtrace => {
                 let fp: usize; unsafe { core::arch::asm!("mov {}, x29", out(reg) fp) };

@@ -116,6 +116,11 @@ pub const ALL: &[Setting] = &[
         kind: Kind::Text { max: 200, check: check_url },
     },
     Setting {
+        key: "power.cpu", label: "CPU speed", default: "ondemand",
+        help: "Raspberry Pi only: ondemand speeds the CPU up when busy and slows it when idle; performance always fast, powersave always slow",
+        kind: Kind::Choice(&["ondemand", "performance", "powersave"]),
+    },
+    Setting {
         key: "net.dns", label: "DNS server list", default: "dhcp",
         help: "dhcp uses the network's own; or up to 4 IPv4 addresses, like 1.1.1.1 8.8.8.8",
         kind: Kind::Text { max: 64, check: check_dns },

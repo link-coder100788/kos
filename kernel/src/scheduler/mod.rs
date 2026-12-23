@@ -15,6 +15,13 @@
 //! `wfi`. Waking a task on another core also sends that core an interrupt
 //! (`gic::kick`), so it doesn't wait for its next tick.
 //!
+//! An idle core is "tickless": with no time slices to end, its timer is
+//! set for the earliest deadline among its sleeping tasks (at most
+//! `IDLE_SLEEP_MAX_MS` away) instead of every 10 ms, so it sleeps in `wfi`
+//! until there's something to do. That's most of what keeps a Pi cool,
+//! and QEMU's host CPU quiet. CPU accounting goes by elapsed time, in
+//! ticks, so idle stretches without interrupts still count.
+//!
 //! Each core's state lives behind its own `IrqMutex`, and nothing ever
 //! holds two of them at once. Task ids are unique across cores.
 //!
@@ -151,6 +158,13 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// in total.
 static IDLE_TICKS: [AtomicU64; MAX_CORES] = [const { AtomicU64::new(0) }; MAX_CORES];
 static ALL_TICKS: [AtomicU64; MAX_CORES] = [const { AtomicU64::new(0) }; MAX_CORES];
+/// Per core: the counter value CPU accounting has counted up to (0 before
+/// the first tick).
+static ACCOUNTED_TO: [AtomicU64; MAX_CORES] = [const { AtomicU64::new(0) }; MAX_CORES];
+
+/// The longest an idle core sleeps without a timer interrupt, even with
+/// nothing to wake for: a heartbeat, in case something forgets to kick.
+const IDLE_SLEEP_MAX_MS: u64 = 1000;
 
 // ---- for debuggers -------------------------------------------------------------
 // lldb can't easily walk Rust's Vecs and Strings, so the scheduler also keeps
@@ -250,7 +264,16 @@ impl Scheduler {
     /// current one again), or to idle if none is Ready.
     fn switch_to_next(&mut self, start_after: Option<usize>) -> *mut TrapFrame {
         let before = if self.on_idle { 0 } else { self.tasks.get(self.current).map_or(0, |t| t.id) };
+        let was_idle = self.on_idle;
         let frame = self.pick_next(start_after);
+        if self.on_idle {
+            timer::arm_at(self.idle_wake_time());
+        } else if was_idle {
+            // Back from a tickless sleep (woken by an interrupt, not the
+            // timer): count the sleep as idle, and slice time again.
+            self.account_idle_sleep();
+            timer::arm_tick();
+        }
         let ttbr0 = match self.current_task().ttbr0 {
             0 => crate::arch::mmu::kernel_ttbr0(),
             t => t,
@@ -267,6 +290,56 @@ impl Scheduler {
             log::trace!("switch {} -> {} '{}'", before, after, name);
         }
         frame
+    }
+
+    /// When this core, about to idle, next needs its timer: the earliest
+    /// sleeping task's deadline, or the heartbeat.
+    fn idle_wake_time(&self) -> u64 {
+        let now = timer::now();
+        // On the Pi, core 0's tick also polls the serial port for input
+        // (it has no RX interrupt wired up), so it keeps ticking.
+        let max_ms = if cfg!(feature = "pi5") && this_core() == 0 { 10 } else { IDLE_SLEEP_MAX_MS };
+        let heartbeat = now + timer::frequency() * max_ms / 1000;
+        self.tasks.iter()
+            .filter_map(|t| match t.state { State::Blocked { deadline } => deadline, _ => None })
+            .fold(heartbeat, u64::min)
+    }
+
+    /// Adds the scheduler ticks since accounting last ran to the current
+    /// task, or to idle. Timer interrupts
+    /// usually come one tick apart, but an idle core may sleep through
+    /// many, and those count too.
+    fn account(&mut self, core: usize) {
+        let (now, period) = (timer::now(), timer::tick_period());
+        let last = ACCOUNTED_TO[core].load(Ordering::Relaxed);
+        let ticks = if last == 0 { 1 } else { now.saturating_sub(last) / period };
+        ACCOUNTED_TO[core].store(if last == 0 { now } else { last + ticks * period }, Ordering::Relaxed);
+        self.add_ticks(core, ticks);
+    }
+
+    fn add_ticks(&mut self, core: usize, ticks: u64) {
+        ALL_TICKS[core].fetch_add(ticks, Ordering::Relaxed);
+        if self.on_idle {
+            IDLE_TICKS[core].fetch_add(ticks, Ordering::Relaxed);
+        } else {
+            self.current_task().ticks += ticks;
+        }
+    }
+
+    /// Counts a tickless sleep that ended between ticks as idle, rounded
+    /// to whole ticks, so the task now running starts with a clean slate.
+    /// Called with `on_idle` already false, so it adds to idle directly.
+    fn account_idle_sleep(&mut self) {
+        let core = this_core();
+        let (now, period) = (timer::now(), timer::tick_period());
+        let last = ACCOUNTED_TO[core].load(Ordering::Relaxed);
+        if last == 0 {
+            return;
+        }
+        let ticks = (now.saturating_sub(last) + period / 2) / period;
+        ALL_TICKS[core].fetch_add(ticks, Ordering::Relaxed);
+        IDLE_TICKS[core].fetch_add(ticks, Ordering::Relaxed);
+        ACCOUNTED_TO[core].store(now, Ordering::Relaxed);
     }
 
     fn pick_next(&mut self, start_after: Option<usize>) -> *mut TrapFrame {
@@ -631,18 +704,23 @@ pub fn account_tick() {
         return;
     }
     let core = this_core();
-    ALL_TICKS[core].fetch_add(1, Ordering::Relaxed);
-    let mut sched = here().lock();
-    if sched.on_idle {
-        IDLE_TICKS[core].fetch_add(1, Ordering::Relaxed);
-    } else {
-        sched.current_task().ticks += 1;
+    here().lock().account(core);
+}
+
+/// Ticks `core` has slept through so far in a tickless idle stretch that
+/// accounting hasn't caught up with yet (0 if it's busy).
+fn idle_ticks_pending(core: usize) -> u64 {
+    if !is_running(core) || !SCHEDULERS[core].lock().on_idle {
+        return 0;
     }
+    let last = ACCOUNTED_TO[core].load(Ordering::Relaxed);
+    if last == 0 { 0 } else { timer::now().saturating_sub(last) / timer::tick_period() }
 }
 
 /// Share of `core`'s time spent idle since boot, in percent.
 pub fn idle_percent_of(core: usize) -> u64 {
-    IDLE_TICKS[core].load(Ordering::Relaxed) * 100 / ALL_TICKS[core].load(Ordering::Relaxed).max(1)
+    let pending = idle_ticks_pending(core);
+    (IDLE_TICKS[core].load(Ordering::Relaxed) + pending) * 100 / (ALL_TICKS[core].load(Ordering::Relaxed) + pending).max(1)
 }
 
 /// Share of core 0's time spent idle since boot, in percent.
@@ -677,14 +755,19 @@ pub struct TaskInfo {
 
 /// Timer ticks on `core` since boot, running anything or idle.
 pub fn all_ticks(core: usize) -> u64 {
-    ALL_TICKS[core].load(Ordering::Relaxed)
+    ALL_TICKS[core].load(Ordering::Relaxed) + idle_ticks_pending(core)
+}
+
+/// Timer ticks on `core` since boot spent idle.
+pub fn idle_ticks(core: usize) -> u64 {
+    IDLE_TICKS[core].load(Ordering::Relaxed) + idle_ticks_pending(core)
 }
 
 /// Every task, core by core, each core's in the order they were started.
 pub fn tasks() -> Vec<TaskInfo> {
     let mut all = Vec::new();
     for core in 0..MAX_CORES {
-        let total = ALL_TICKS[core].load(Ordering::Relaxed).max(1);
+        let total = all_ticks(core).max(1);
         let sched = SCHEDULERS[core].lock();
         all.extend(sched.tasks.iter().enumerate().map(|(i, t)| {
             let running = is_running(core) && !sched.on_idle && i == sched.current;

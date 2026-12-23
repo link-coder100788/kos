@@ -318,6 +318,22 @@ fn test_programs_run_in_parallel() {
     }
 }
 
+fn test_idle_cores_stop_ticking() {
+    // With no programs, the program cores are idle: they should sleep
+    // through their ticks (tickless idle), yet still count the time as
+    // idle. 500 ms is 50 ticks.
+    use crate::arch::timer::CORE_TICKS;
+    let cores = program_cores();
+    let before: Vec<_> = cores.iter().map(|&c| (CORE_TICKS[c].load(Ordering::Relaxed), scheduler::idle_ticks(c))).collect();
+    sleep_ms(500);
+    for (&c, &(irqs, idle)) in cores.iter().zip(&before) {
+        let woke = CORE_TICKS[c].load(Ordering::Relaxed) - irqs;
+        assert!(woke <= 5, "idle core {} took {} timer interrupts in 500 ms", c, woke);
+        let counted = scheduler::idle_ticks(c) - idle;
+        assert!(counted >= 40, "idle core {} counted only {} of 50 ticks as idle", c, counted);
+    }
+}
+
 fn test_wakeups_reach_program_cores_quickly() {
     // sleep_ms(10) five times, then exit: each sleep is woken by its own
     // core's timer, but the exit is noticed through a kick from that core
@@ -2631,6 +2647,7 @@ pub fn run() {
         &test_programs_run_on_program_cores,
         &test_programs_run_in_parallel,
         &test_wakeups_reach_program_cores_quickly,
+        &test_idle_cores_stop_ticking,
         &test_kernel_tasks_cant_be_killed,
         &test_usb_keyboard_and_mouse_attach,
         &test_private_folders_and_system_files,

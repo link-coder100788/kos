@@ -1,5 +1,6 @@
 //! The Raspberry Pi's firmware mailbox: messages to the VideoCore, which
-//! runs the Pi's firmware. KOS uses it for the screen (`Framebuffer`).
+//! runs the Pi's firmware. KOS uses it for the screen (`Framebuffer`),
+//! and for the temperature and CPU clock (`power_status`, `set_arm_clock`).
 //!
 //! A message is a list of "tags" in memory the VideoCore can read; the
 //! address goes in the mailbox and the firmware writes its answers into
@@ -42,6 +43,19 @@ const GET_PITCH: u32 = 0x0004_0008;
 const GET_PHYSICAL_SIZE: u32 = 0x0004_0003;
 const GET_DEPTH: u32 = 0x0004_0005;
 const GET_PIXEL_ORDER: u32 = 0x0004_0006;
+
+const GET_TEMPERATURE: u32 = 0x0003_0006;
+const GET_CLOCK_RATE: u32 = 0x0003_0002;
+const GET_MAX_CLOCK_RATE: u32 = 0x0003_0004;
+const GET_MIN_CLOCK_RATE: u32 = 0x0003_0007;
+const GET_THROTTLED: u32 = 0x0003_0046;
+const SET_CLOCK_RATE: u32 = 0x0003_8002;
+/// The clock ids those take: 3 is the CPU cores' (all four share it).
+const ARM_CLOCK: u32 = 3;
+/// A tag's third word in the answer: bit 31 set if the firmware handled
+/// it. A tag it doesn't know is skipped without failing the message, which
+/// would leave our request in the value slots.
+const TAG_ANSWERED: u32 = 0x8000_0000;
 
 /// What gets added to a physical address for the VideoCore, once known
 /// (`u32::MAX` until then).
@@ -139,6 +153,147 @@ pub fn log_board() {
         _ => "an unknown board",
     };
     log::info!("mailbox: board revision {:#x}: {}, {} MiB RAM", revision, model, 256u32 << (revision >> 20 & 7));
+}
+
+/// What the firmware says about temperature and the CPU clock, for the
+/// `power` command and the clock governor. Each is None if the firmware
+/// didn't answer that tag.
+pub struct PowerStatus {
+    /// SoC temperature in thousandths of a degree C.
+    pub millicelsius: Option<u32>,
+    /// The CPU clock now, and the slowest and fastest it may run, in Hz.
+    pub arm_hz: Option<u32>,
+    pub arm_min_hz: Option<u32>,
+    pub arm_max_hz: Option<u32>,
+    /// `vcgencmd get_throttled`'s bits: 0 under-voltage, 1 clock capped,
+    /// 2 throttled, 3 soft temperature limit; 16-19 the same, at any time
+    /// since boot.
+    pub throttled: Option<u32>,
+}
+
+/// Asks the firmware for everything in `PowerStatus`, in one message.
+/// Don't call it from an interrupt: `call` can wait for the firmware.
+pub fn power_status() -> Option<PowerStatus> {
+    #[rustfmt::skip]
+    let mut m = [
+        GET_TEMPERATURE,    8, 0, 0, 0,          // 0..5: sensor 0, temperature at [4]
+        GET_CLOCK_RATE,     8, 0, ARM_CLOCK, 0,  // 5..10: Hz at [9]
+        GET_MIN_CLOCK_RATE, 8, 0, ARM_CLOCK, 0,  // 10..15: Hz at [14]
+        GET_MAX_CLOCK_RATE, 8, 0, ARM_CLOCK, 0,  // 15..20: Hz at [19]
+        GET_THROTTLED,      4, 0, 0,             // 20..24: flags at [23]
+    ];
+    if !call(&mut m) {
+        return None;
+    }
+    let answer = |code: usize, value: usize| (m[code] & TAG_ANSWERED != 0).then_some(m[value]);
+    Some(PowerStatus {
+        millicelsius: answer(2, 4),
+        arm_hz: answer(7, 9),
+        arm_min_hz: answer(12, 14),
+        arm_max_hz: answer(17, 19),
+        throttled: answer(22, 23),
+    })
+}
+
+/// Asks the firmware to run the CPU cores at `hz` (it sets the voltage to
+/// match). Returns the rate it actually set, which may be rounded or
+/// clamped. The generic timer runs from its own fixed clock, so time
+/// keeping doesn't notice.
+pub fn set_arm_clock(hz: u32) -> Option<u32> {
+    // Clock, rate, and "skip turbo" (0: let the firmware set the voltage).
+    let mut m = [SET_CLOCK_RATE, 12, 0, ARM_CLOCK, hz, 0];
+    if !call(&mut m) || m[2] & TAG_ANSWERED == 0 {
+        return None;
+    }
+    Some(m[4])
+}
+
+/// How often the governor looks at how busy the cores are.
+const GOVERNOR_MS: u64 = 100;
+/// Busier than this (percent) on any core: full speed at once.
+const GOVERNOR_UP: u64 = 70;
+/// Less busy than this on every core: a step slower.
+const GOVERNOR_DOWN: u64 = 30;
+
+/// The CPU clock governor, a kernel task on the Pi: every `GOVERNOR_MS`
+/// it sets the CPU clock from the `power.cpu` setting. "ondemand" goes to
+/// full speed as soon as any core is busy and steps back down, a quarter
+/// of the range at a time, once they're all mostly idle; "performance"
+/// and "powersave" pin it at the fastest or slowest the firmware allows.
+/// The four cores share one clock, so the busiest core decides. Only cores
+/// with a scheduler are measured: the thread and async cores keep no
+/// accounts.
+pub extern "C" fn clock_governor_task() -> ! {
+    use crate::scheduler::{self, wait::sleep_ms};
+    let limits = power_status().and_then(|s| Some((s.arm_min_hz?, s.arm_max_hz?, s.arm_hz?)));
+    let Some((min, max, mut now)) = limits else {
+        log::warn!("power: the firmware won't say the CPU clock's range; no clock governor");
+        loop { sleep_ms(60_000) }
+    };
+    log::info!("power: CPU clock {} MHz, range {}-{} MHz", now / 1_000_000, min / 1_000_000, max / 1_000_000);
+    let step = ((max - min) / 4).max(1);
+    let mut last: alloc::vec::Vec<(usize, u64, u64)> = alloc::vec::Vec::new();
+    let mut mode = alloc::string::String::new();
+    let mut generation = u32::MAX;
+    loop {
+        sleep_ms(GOVERNOR_MS);
+        if crate::settings::generation() != generation {
+            generation = crate::settings::generation();
+            mode = crate::settings::get("power.cpu");
+        }
+        // Busy percent over the last interval, on the busiest core.
+        let counts: alloc::vec::Vec<_> = scheduler::scheduler_cores().into_iter()
+            .map(|c| (c, scheduler::all_ticks(c), scheduler::idle_ticks(c)))
+            .collect();
+        let busy = counts.iter().filter_map(|&(c, all, idle)| {
+            let &(_, all0, idle0) = last.iter().find(|l| l.0 == c)?;
+            let ticks = all.saturating_sub(all0);
+            (ticks > 0).then(|| (ticks - idle.saturating_sub(idle0).min(ticks)) * 100 / ticks)
+        }).max().unwrap_or(0);
+        last = counts;
+        let target = match mode.as_str() {
+            "performance" => max,
+            "powersave" => min,
+            _ if busy >= GOVERNOR_UP => max,
+            _ if busy < GOVERNOR_DOWN => now.saturating_sub(step).max(min),
+            _ => now,
+        };
+        if target != now {
+            match set_arm_clock(target) {
+                Some(set) => {
+                    log::debug!("power: CPU {}% busy, clock {} -> {} MHz", busy, now / 1_000_000, set / 1_000_000);
+                    now = set;
+                }
+                None => log::warn!("power: the firmware refused CPU clock {} MHz", target / 1_000_000),
+            }
+        }
+    }
+}
+
+/// The `power` command: temperature, CPU clock and throttling.
+pub fn print_power() {
+    let Some(s) = power_status() else {
+        crate::println!("power: the firmware didn't answer");
+        return;
+    };
+    let unknown = || alloc::string::String::from("?");
+    let mhz = |hz: Option<u32>| hz.map_or_else(unknown, |hz| alloc::format!("{}", hz / 1_000_000));
+    match s.millicelsius {
+        Some(m) => crate::println!("temperature  {}.{} C", m / 1000, m % 1000 / 100),
+        None => crate::println!("temperature  ?"),
+    }
+    crate::println!("cpu clock    {} MHz (range {}-{} MHz), power.cpu = {}",
+        mhz(s.arm_hz), mhz(s.arm_min_hz), mhz(s.arm_max_hz), crate::settings::get("power.cpu"));
+    let Some(t) = s.throttled else {
+        crate::println!("throttled    ?");
+        return;
+    };
+    const NAMES: [&str; 4] = ["under-voltage", "clock capped", "throttled", "temperature limit"];
+    let list = |bits: u32| {
+        let names: alloc::vec::Vec<&str> = (0..4).filter(|b| bits & (1 << b) != 0).map(|b| NAMES[b]).collect();
+        if names.is_empty() { alloc::string::String::from("no") } else { names.join(", ") }
+    };
+    crate::println!("throttled    now: {}; since boot: {} ({:#x})", list(t), list(t >> 16), t);
 }
 
 /// A screen the firmware scans out.
