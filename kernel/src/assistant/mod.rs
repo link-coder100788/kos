@@ -144,7 +144,7 @@ pub fn shell(args: &str) {
         // As if you'd typed its name: it gets the console until it ends.
         tools::Outcome::Run { name, path } => {
             println!("K-AI: Starting {}.", name);
-            crate::loader::run_foreground(path, String::new());
+            crate::loader::run_foreground(path, String::new(), false);
         }
     }
 }

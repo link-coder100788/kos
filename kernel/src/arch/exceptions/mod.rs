@@ -122,6 +122,7 @@ fn panic(info: &PanicInfo) -> ! {
     crate::klog::dump_for_panic(40);
     let fp: usize; unsafe { asm!("mov {}, x29", out(reg) fp) };
     unsafe { backtrace::backtrace(fp) };
+    let dump = super::stacktrace::RegisterDump::capture_safe(); println!("{}", dump);
     if cfg!(feature = "test") { crate::test::failed(); }
     let core_id = crate::arch::psci::get_core_id();
     if core_id != 0 && cfg!(feature = "restart_secondary") { println!("Restarting core {}", core_id); crate::arch::exceptions::restart_core::restart_core(); }

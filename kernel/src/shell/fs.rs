@@ -15,6 +15,8 @@ pub enum ShellCommand {
     Write(String, String),
     /// A program and its arguments.
     Run(String, String),
+    /// Run but with strace
+    StraceRun(String, String),
     Bg(String, String),
     Open(String),
     Help,
@@ -112,6 +114,15 @@ impl ShellCommand {
                     Some(ShellCommand::Run(program_path(path), args.to_string()))
                 }
             },
+            "stracerun" => {
+                if rest.is_empty() {
+                    println!("run: missing path");
+                    None
+                } else {
+                    let (path, args) = split_command(rest);
+                    Some(ShellCommand::StraceRun(program_path(path), args.to_string()))
+                }
+            },
             "bg" => {
                 if rest.is_empty() {
                     println!("bg: missing path");
@@ -173,7 +184,8 @@ impl ShellCommand {
                     _ => { println!("write: unexpected response"); },
                 }
             },
-            ShellCommand::Run(path, args) => crate::loader::run_foreground(path.clone(), args.clone()),
+            ShellCommand::Run(path, args) => crate::loader::run_foreground(path.clone(), args.clone(), false),
+            ShellCommand::StraceRun(path, args) => crate::loader::run_foreground(path.clone(), args.clone(), true),
             ShellCommand::Bg(path, args) => {
                 crate::loader::run_background(path.clone(), args.clone());
                 println!("bg: started {}", path);

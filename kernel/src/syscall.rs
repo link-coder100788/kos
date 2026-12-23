@@ -1,3 +1,4 @@
+use crate::scheduler::TaskId;
 use crate::scheduler::{Request, task::TrapFrame};
 use crate::{drivers::uart::Uart, filesys::fs_ipc::{FsRequest, fs_call}, mm::allocator::ALLOCATOR, println, scheduler, sections::{__syscalls_end, __syscalls_start}, loader::caller_cwd, ui::window::{WindowElementDesc, WindowId}};
 use crate::process::Console;
@@ -1973,6 +1974,17 @@ pub fn syscall_name(num: u64) -> &'static str {
     find_syscall(num).map_or("unknown", |e| e.name.trim_start_matches("syscall_"))
 }
 
+#[inline(always)]
+fn strace_enter(id: TaskId, num: u64, frame: &SyscallContext) {
+    let name = syscall_name(num);
+    println!("strace (id {}, num {}): {} .. {} {} {} {}", id, num, name, frame[0], frame[1], frame[2], frame[3]);
+}
+
+#[inline(always)]
+fn strace_exit(id: TaskId, num: u64, frame: &SyscallContext) {
+    println!("strace (id {}, num {}) = {} {}", id, num, frame[0], frame[1]);
+}
+
 pub fn dispatch_syscall(num: u64, frame: &mut SyscallContext) -> bool {
     let Some(entry) = find_syscall(num) else {
         log::warn!("unknown syscall {} from elr {:#x}", num, frame.elr);
@@ -1987,6 +1999,8 @@ pub fn dispatch_syscall(num: u64, frame: &mut SyscallContext) -> bool {
         (entry.handler)(frame);
         return true;
     }
+    let id = scheduler::current_pid();
+    let traced = id != 0 && crate::process::is_straced(id);
     let name = entry.name.trim_start_matches("syscall_");
     // Syscalls 4-7, 12-13 and 15-18 take a sub-command in x16.
     if (4..=7).contains(&num) || (12..=13).contains(&num) || (15..=19).contains(&num) {
@@ -1994,7 +2008,9 @@ pub fn dispatch_syscall(num: u64, frame: &mut SyscallContext) -> bool {
     } else {
         log::trace!("{} (svc {}) x0={:#x} x1={:#x} x2={:#x} x3={:#x}", name, num, frame[0], frame[1], frame[2], frame[3]);
     }
+    if traced { strace_enter(id, num, &frame); }
     (entry.handler)(frame);
+    if traced { strace_exit(id, num, &frame); }
     log::trace!("{} -> x0={:#x}", name, frame[0]);
     true
 }

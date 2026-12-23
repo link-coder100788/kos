@@ -521,6 +521,8 @@ struct Process {
     fds: Vec<Option<Fd>>,
     /// Which of them exec closes (bit n = descriptor n: FD_CLOEXEC).
     cloexec: u64,
+    /// Wether or not to trace syscalls, default false
+    straced: bool,
 }
 
 /// One thread of a program: a scheduler task in its address space.
@@ -780,6 +782,65 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Resu
             status: None,
             fds,
             cloexec: 0,
+            straced: false,
+        });
+        Ok(task)
+    })
+    // If it failed, `memory` (still Some) is dropped here, outside the lock.
+}
+
+/// Starts a loaded program at `entry`; its image ends at `image_end`, and
+/// its heap starts after that. Fails if 255 programs are already running.
+/// sets strace:true on the started program
+pub fn start_straced(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Result<TaskId, &'static str> {
+    let heap_start = (image_end + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+    let NewProcess { name, args, argv, env, parent, tls, cwd, console, uid, daemon, memory, stdio } = new;
+    let fds = stdio.into_iter().map(Some).collect();
+    let mut memory = Some(memory);
+    // It's added to the table before the lock is released, so even if it
+    // runs at once on a program core and exits, `exited` finds it.
+    crate::arch::irq::without_irqs(|| {
+        let mut table = TABLE.lock();
+        let asid = table.take_asid().ok_or("too many programs are running")?;
+        let mut memory = memory.take().unwrap();
+        memory.asid = asid;
+        let ttbr0 = mmu::ttbr0_value(&memory.space, asid);
+        let task = scheduler::spawn_user(&name, entry, STACK_TOP, EXIT_STUB, ttbr0, uid, tp as u64);
+        let pid = table.next_pid;
+        table.next_pid += 1;
+        table.processes.push(Process {
+            pid,
+            name,
+            args,
+            argv,
+            env,
+            parent,
+            tls,
+            cwd,
+            task,
+            uid,
+            real_uid: uid,
+            daemon,
+            exited: false,
+            console,
+            asid,
+            memory,
+            heap: UserHeap::new(heap_start, heap_start),
+            heap_end: heap_start,
+            maps: BTreeMap::new(),
+            sig_pending: 0,
+            sig_handled: 0,
+            sig_ignored: 0,
+            sig_entry: 0,
+            sig_counted: false,
+            threads: alloc::vec![Thread::new(task, 0)],
+            windows: Vec::new(),
+            http: None,
+            last_error: String::new(),
+            status: None,
+            fds,
+            cloexec: 0,
+            straced: true,
         });
         Ok(task)
     })
@@ -1032,6 +1093,7 @@ pub fn fork(frame: &crate::scheduler::task::TrapFrame) -> Result<TaskId, &'stati
             status: None,
             fds: p.fds.clone(),
             cloexec: p.cloexec,
+            straced: false,
         };
         let child_pid = table.next_pid;
         table.next_pid += 1;
@@ -1867,6 +1929,15 @@ pub fn alloc_size(ptr: usize) -> Option<usize> {
 /// Whether task `id` is a program that hasn't ended.
 pub fn is_running(id: TaskId) -> bool {
     TABLE.lock().processes.iter().any(|p| p.task == id && !p.exited)
+}
+
+pub fn is_straced(id: TaskId) -> bool {
+    TABLE.lock().processes.iter().any(|p| p.task == id && !p.exited && p.straced)
+}
+
+pub fn toggle_straced(id: TaskId) {
+    log::debug!("toggled process {}'s strace", id);
+    TABLE.lock().processes.iter_mut().find(|p| p.task == id && !p.exited).map(|p| p.straced = !p.straced);
 }
 
 /// Program `id`'s exit status, once it has ended and been reaped: None

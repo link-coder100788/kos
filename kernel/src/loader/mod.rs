@@ -62,17 +62,18 @@ struct Job {
     /// Its argv and environment blocks, if given (see `spawn_v`).
     argv: Option<Vec<u8>>,
     env: Option<Vec<u8>>,
+    straced: bool,
 }
 
 static JOBS: IrqMutex<VecDeque<Job>> = IrqMutex::new(VecDeque::new());
 /// A `run` job hasn't been started (or failed to start) yet.
 static FOREGROUND_PENDING: AtomicBool = AtomicBool::new(false);
 
-fn queue(path: String, args: String, console: Console) {
+fn queue(path: String, args: String, console: Console, straced: bool) {
     let mut starter = Starter::caller();
     // Root's background programs are servers that outlive a session.
     starter.daemon = console == Console::Detached && starter.uid == crate::users::ROOT;
-    JOBS.lock().push_back(Job { path, args, console, stdio: None, starter, argv: None, env: None });
+    JOBS.lock().push_back(Job { path, args, console, stdio: None, starter, argv: None, env: None, straced });
     // The loader task waits on the same queue as programs exiting.
     process::EXITED.wake_all();
 }
@@ -80,22 +81,22 @@ fn queue(path: String, args: String, console: Console) {
 /// Starts a program whose output goes to the Terminal, without waiting
 /// for it (the Programs window).
 pub fn run(path: String) {
-    queue(path, String::new(), Console::Output);
+    queue(path, String::new(), Console::Output, false);
 }
 
 /// Starts a program detached from the console (`bg`), with `args` as its
 /// command-line arguments.
 pub fn run_background(path: String, args: String) {
-    queue(path, args, Console::Detached);
+    queue(path, args, Console::Detached, false);
 }
 
 /// Runs a program in the foreground (`run`, or a command from `/bin`): it
 /// gets the console, and this returns once it has exited, or Ctrl+C has
 /// ended it.
-pub fn run_foreground(path: String, args: String) {
+pub fn run_foreground(path: String, args: String, straced: bool) {
     process::take_interrupted();
     FOREGROUND_PENDING.store(true, Ordering::SeqCst);
-    queue(path, args, Console::Foreground);
+    queue(path, args, Console::Foreground, straced);
     process::EXITED.wait_until(|| !FOREGROUND_PENDING.load(Ordering::SeqCst) && !process::foreground_running());
     crate::tty::reset();
     if process::take_interrupted() {
@@ -179,13 +180,14 @@ fn beams_job(job: &Job) -> Job {
         starter: job.starter.clone(),
         argv,
         env: job.env.clone(),
+        straced: false,
     }
 }
 
 /// Loads and starts one job, or says why it couldn't.
 fn start(job: &Job) -> Result<TaskId, String> {
     let loaded = load_job(job)?;
-    let id = process::start(loaded.new, loaded.entry, loaded.image_end, loaded.tp)?;
+    let id = if job.straced { process::start_straced(loaded.new, loaded.entry, loaded.image_end, loaded.tp)? } else { process::start(loaded.new, loaded.entry, loaded.image_end, loaded.tp)? };
     log::debug!("{}: task {}, image {:#x}..{:#x}, {}", job.path, id, USER_BASE, loaded.image_end, job.console.name());
     Ok(id)
 }
@@ -225,7 +227,7 @@ fn load_job(job: &Job) -> Result<Loaded, String> {
 pub fn exec(path: &str, argv: &[u8], env: Option<&[u8]>, frame: &mut crate::scheduler::task::TrapFrame) -> Result<(), String> {
     let console = process::console().ok_or("not a program")?;
     let argv = if argv.is_empty() { None } else { Some(Vec::from(argv)) };
-    let job = Job { path: String::from(path), args: String::new(), console, stdio: None, starter: Starter::caller(), argv, env: env.map(Vec::from) };
+    let job = Job { path: String::from(path), args: String::new(), console, stdio: None, starter: Starter::caller(), argv, env: env.map(Vec::from), straced: false };
     let loaded = load_job(&job)?;
     process::exec(loaded.new, loaded.entry, loaded.image_end, loaded.tp, frame)?;
     log::debug!("exec {}: image {:#x}..{:#x}", path, USER_BASE, loaded.image_end);
@@ -237,14 +239,14 @@ pub fn exec(path: &str, argv: &[u8], env: Option<&[u8]>, frame: &mut crate::sche
 /// stderr; without it, it gets what `console` says. It runs as the
 /// caller, in its folder, and is a daemon if the caller is.
 pub fn spawn(path: &str, args: &str, console: Console, stdio: Option<[Fd; 3]>) -> Result<TaskId, String> {
-    start(&Job { path: String::from(path), args: String::from(args), console, stdio, starter: Starter::caller(), argv: None, env: None })
+    start(&Job { path: String::from(path), args: String::from(args), console, stdio, starter: Starter::caller(), argv: None, env: None, straced: false })
 }
 
 /// `spawn`, given argv (NUL-ended strings, argv[0] first: the program
 /// sees that as its name) and an environment block (None: the caller's).
 pub fn spawn_v(path: &str, argv: &[u8], env: Option<&[u8]>, console: Console, stdio: Option<[Fd; 3]>) -> Result<TaskId, String> {
     let argv = if argv.is_empty() { None } else { Some(Vec::from(argv)) };
-    start(&Job { path: String::from(path), args: String::new(), console, stdio, starter: Starter::caller(), argv, env: env.map(Vec::from) })
+    start(&Job { path: String::from(path), args: String::new(), console, stdio, starter: Starter::caller(), argv, env: env.map(Vec::from), straced: false })
 }
 
 /// Somewhere to load a program: the ELF and K loaders write through this.

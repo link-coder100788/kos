@@ -65,25 +65,25 @@ impl KShellCommand {
             }
             KShellCommand::Run(p) => {
                 println!("Running: {}", p);
-                crate::loader::run_foreground(p.clone(), String::new());
+                crate::loader::run_foreground(p.clone(), String::new(), false);
             }
             KShellCommand::Ast(p) => {
-                
+
             }
             KShellCommand::Tokenize(p) => {
-                
+
             }
             KShellCommand::Modules(p) => {
-                
+
             }
             KShellCommand::Semantic(p) => {
-                
+
             }
             KShellCommand::IR(p) => {
-                
+
             }
             KShellCommand::Disassemble(p) => {
-                
+
             }
         }
     }

@@ -19,7 +19,7 @@ use crate::arch::stacktrace::RegisterDump;
 use crate::arch::timer::Instant;
 use crate::drivers::uart::Uart;
 use crate::mm::allocator::ALLOCATOR;
-use crate::println;
+use crate::{println, process};
 use crate::std::thread;
 use crate::users::{self, Uid, ROOT};
 use crate::util;
@@ -54,6 +54,9 @@ enum UartCommand<'a> {
     Play(&'a str),
     Settings(&'a str),
     Uptime,
+    Backtrace,
+    Panic,
+    Strace(&'a str),
 }
 
 impl<'a> UartCommand<'a> {
@@ -97,6 +100,13 @@ impl<'a> UartCommand<'a> {
         if let Some(arg) = s.strip_prefix("mmu") {
             return Some(UartCommand::Mmu(arg.trim()));
         }
+        if let Some(arg) = s.strip_prefix("stracectl") {
+            return Some(UartCommand::Strace(arg.trim()));
+        }
+        if let Some(confirmation) = s.strip_prefix("panic") {
+            if confirmation.trim() == "i am really stupid" { return Some(UartCommand::Panic); }
+            println!("You must affirm in order to forcefully trigger a kernel panic");
+        }
         if s == "k" || s.starts_with("k ") {
             return match crate::shell::kc::KShellCommand::parse(s[1..].trim()) {
                 Some(command) => Some(UartCommand::KShellCommand(command)),
@@ -122,6 +132,7 @@ impl<'a> UartCommand<'a> {
             "time" => Some(UartCommand::Time),
             "beep" => Some(UartCommand::Beep),
             "uptime" => Some(UartCommand::Uptime),
+            "backtrace" => Some(UartCommand::Backtrace),
             _ => Some(UartCommand::ShellCommand(fs::ShellCommand::parse(s).unwrap_or(fs::ShellCommand::Help))),
         }
     }
@@ -131,7 +142,7 @@ impl<'a> UartCommand<'a> {
         matches!(self, UartCommand::HeapRemain | UartCommand::LastAllocs | UartCommand::OverflowHeap(_)
             | UartCommand::TestThreadTask | UartCommand::TestAsyncTask | UartCommand::DumpRegs | UartCommand::AllDump
             | UartCommand::TestCoreRestart | UartCommand::HeapTest | UartCommand::Log(_) | UartCommand::Dmesg(_)
-            | UartCommand::Mmu(_) | UartCommand::Load(_))
+            | UartCommand::Mmu(_) | UartCommand::Load(_) | UartCommand::Backtrace | UartCommand::Panic | UartCommand::Strace(_))
     }
 
     fn execute(&self) {
@@ -340,6 +351,21 @@ impl<'a> UartCommand<'a> {
             UartCommand::Uptime => {
                 let up = crate::timer::uptime_ms() / 1000;
                 println!("{:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60)
+            }
+            UartCommand::Backtrace => {
+                let fp: usize; unsafe { core::arch::asm!("mov {}, x29", out(reg) fp) };
+                unsafe { crate::arch::exceptions::backtrace::backtrace(fp); }
+            }
+            UartCommand::Panic => {
+                log::warn!("this is very stupid");
+                panic!();
+            }
+            UartCommand::Strace(arg) => {
+                let id = match arg.parse::<u64>() {
+                    Ok(id) => id,
+                    Err(_) => return,
+                };
+                process::toggle_straced(id);
             }
         }
     }
