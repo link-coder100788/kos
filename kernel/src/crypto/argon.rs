@@ -6,6 +6,20 @@
 use alloc::string::{String, ToString};
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 
+/// The hasher for new passwords: OWASP's parameters, or, in the browser
+/// demo (feature `web`), cheap ones (256 KiB, 1 pass), since there the
+/// usual cost takes minutes and the disk doesn't outlive the page.
+/// Verifying always uses the parameters stored in the hash.
+fn hasher() -> Argon2<'static> {
+    #[cfg(feature = "web")]
+    {
+        let params = argon2::Params::new(256, 1, 1, None).expect("valid Argon2 parameters");
+        Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+    }
+    #[cfg(not(feature = "web"))]
+    Argon2::default()
+}
+
 const SALT_LEN: usize = 16;
 
 /// Hashes `password` with a fresh random salt, using OWASP's Argon2id
@@ -17,7 +31,7 @@ pub fn hash(password: &[u8]) -> Result<String, &'static str> {
     }
     let mut salt = [0u8; SALT_LEN];
     crate::rand::fill(&mut salt);
-    Ok(Argon2::default()
+    Ok(hasher()
         .hash_password_with_salt(password, &salt)
         .expect("the default parameters and a 16-byte salt are valid")
         .to_string())

@@ -136,7 +136,7 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu user libc otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
 
 all: kos
 
@@ -248,6 +248,43 @@ $(HLSLC): $(HLSLC_BUILD)/build.ninja FORCE
 	ninja -C $(HLSLC_BUILD) kos-hlslc
 	@mkdir -p $(QEMU_BUILD)
 	cp $(HLSLC_BUILD)/kos-hlslc $@
+
+# ---- KOS in a web browser ---------------------------------------------------
+# `make qemu-web` builds tools/qemu as WebAssembly (tools/web/build-qemu.sh:
+# Emscripten, its libraries, then QEMU with the wasm64 TCG backend and the
+# canvas display, -display web), into build/qemu-web. It's a long build;
+# its log is build/qemu-web/build.log. `make web` puts the demo page
+# together in build/web: QEMU, kos.bin and a disk without OTP (64 MiB).
+# `make web-serve` serves it on http://127.0.0.1:8080/ with the headers
+# QEMU's threads need.
+QEMU_WEB      := $(BUILD)/qemu-web/qemu
+WEB_DIR       := $(BUILD)/web
+QEMU_WEB_JOBS ?= 6
+# The demo disk's accounts, made by tools/web/provision.py: guest/guest,
+# and root with this password.
+WEB_ROOT_PASSWORD ?= kos
+
+qemu-web:
+	@mkdir -p $(BUILD)/qemu-web
+	@echo "make qemu-web: log in $(BUILD)/qemu-web/build.log"
+	JOBS=$(QEMU_WEB_JOBS) taskpolicy -c utility nice -n 10 tools/web/build-qemu.sh > $(BUILD)/qemu-web/build.log 2>&1 \
+		|| { tail -30 $(BUILD)/qemu-web/build.log; exit 1; }
+
+# The kernel is built with the `web` feature (cheap password hashing:
+# Argon2id's usual cost takes minutes in WebAssembly), so afterwards
+# build/kos.bin is the web kernel: run `make kos` before `make run`.
+web:
+	@test -e $(QEMU_WEB)/qemu-system-aarch64.wasm || { echo "make web: run make qemu-web first"; exit 1; }
+	$(MAKE) kos FEATURES="$(FEATURES) web"
+	@mkdir -p $(WEB_DIR)
+	$(MAKE) disk DISK=$(WEB_DIR)/disk.img OTP_DISK=
+	python3 tools/web/provision.py $(QEMU_BIN) $(KOS_BIN) $(WEB_DIR)/disk.img $(WEB_ROOT_PASSWORD) guest guest
+	cp $(KOS_BIN) $(WEB_DIR)/kos.bin
+	cp $(QEMU_WEB)/qemu-system-aarch64.js $(QEMU_WEB)/qemu-system-aarch64.wasm $(WEB_DIR)/
+	cp tools/web/index.html tools/web/kos-web.js tools/web/sw.js $(WEB_DIR)/
+
+web-serve: web
+	python3 tools/web/serve.py $(WEB_DIR) 8080
 
 # The kernel is a binary crate, so its docs include private items; only
 # its own crates are documented, not the dependencies.

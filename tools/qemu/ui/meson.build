@@ -71,6 +71,10 @@ if host_os == 'linux'
   system_ss.add(files('input-linux.c', 'udmabuf.c'))
 endif
 system_ss.add(when: cocoa, if_true: files('cocoa.m'))
+# KOS patch: -display web, for Emscripten builds.
+if host_os == 'emscripten'
+  system_ss.add(files('web.c'), pixman)
+endif
 
 vnc_ss = ss.source_set()
 vnc_ss.add(files(

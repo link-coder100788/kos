@@ -74,6 +74,19 @@ Options are passed as make variables:
 | `AUDIO`    | `coreaudio` / `pa` | QEMU audio backend for the sound device: your speakers on macOS / Linux. `AUDIO=none` for silence, `AUDIO="wav,path=out.wav"` to record. `make test` always records to `build/test.wav`. |
 | `FWD`      | (empty)           | Ports on your computer passed through to KOS, as QEMU `hostfwd` rules separated by spaces: `FWD="tcp::8080-:80"` makes your computer's `localhost:8080` reach KOS's port 80. |
 
+### In a web browser
+
+KOS also runs in a browser tab, on QEMU compiled to WebAssembly:
+
+```sh
+make qemu-web    # once: Emscripten, its libraries and QEMU for the web (long; log in build/qemu-web/build.log)
+make web-serve   # puts build/web together and serves it on http://127.0.0.1:8080/
+```
+
+`tools/web/build-qemu.sh` builds the same QEMU as `make qemu` (`tools/qemu`), for Emscripten, natively on the Mac without Docker. It adds two things to that tree: the wasm64 TCG backend, a JIT that turns guest code into WebAssembly (Kohei Tokunaga's patch series, not yet in upstream QEMU), and `-display web` (`ui/web.c`), which shows the guest's screen in a `<canvas>` and takes the page's mouse and keyboard.
+
+`make web` builds the kernel with the `web` feature (cheap password hashing, since Argon2id's usual cost takes minutes in WebAssembly), makes a 64 MiB disk without OTP, and creates its accounts ahead of time (`tools/web/provision.py`: `guest`/`guest`, and root with `WEB_ROOT_PASSWORD`, default `kos`). Afterwards `build/kos.bin` is the web kernel, so run `make kos` before `make run`. The page (`tools/web/index.html`, `kos-web.js`) downloads about 100 MB, boots in around 15 seconds, and is much slower than QEMU on the Mac. There's no network (`-nic none`: QEMU's user-mode network hangs its startup in WebAssembly), no sound and no kos-gl. QEMU's threads need the page to be cross-origin isolated: `serve.py` sends the headers, and on hosts that can't, `sw.js` (a service worker) adds them.
+
 ### On a Raspberry Pi 5
 
 KOS also runs on a real Raspberry Pi 5 (any model with 2 GB of RAM or more). For now that means the serial console, the desktop on HDMI, KOS's disk on the SD card, and USB keyboards and mice plugged straight into the Pi's USB ports (not through a hub). There's no network, sound or GPU drawing yet.

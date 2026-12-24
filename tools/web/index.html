@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOS in your browser</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #14161b;
+    --panel: #1d2027;
+    --line: #2c3039;
+    --text: #e6e8ec;
+    --muted: #9aa1ad;
+    --accent: #7aa2f7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  header p { margin: 0; color: var(--muted); }
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    gap: 16px;
+    padding: 16px 20px;
+    align-items: start;
+  }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  .screen-wrap {
+    position: relative;
+    background: #000;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    aspect-ratio: 4 / 3;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    cursor: none;           /* KOS draws its own pointer */
+    outline: none;
+    image-rendering: pixelated;
+  }
+  canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: rgba(10, 11, 14, 0.82);
+    text-align: center;
+    padding: 24px;
+  }
+  #overlay[hidden] { display: none; }
+  #status { font-size: 15px; }
+  progress { width: min(320px, 70%); accent-color: var(--accent); }
+  button {
+    font: inherit;
+    color: var(--text);
+    background: #2a3550;
+    border: 1px solid #3a4a70;
+    border-radius: 6px;
+    padding: 7px 16px;
+    cursor: pointer;
+  }
+  button:hover { background: #33416a; }
+  aside {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  aside h2 {
+    margin: 0;
+    padding: 10px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+  #serial {
+    margin: 0;
+    padding: 10px 12px;
+    height: 520px;
+    overflow: auto;
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap;
+    word-break: break-all;
+    outline: none;
+  }
+  #serial:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+  .hint { padding: 8px 12px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+  footer { padding: 0 20px 20px; color: var(--muted); font-size: 12px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>KOS</h1>
+  <p>a hobby aarch64 operating system, running on QEMU compiled to WebAssembly</p>
+</header>
+<main>
+  <div class="screen-wrap">
+    <canvas id="screen" width="1024" height="768" tabindex="0" aria-label="KOS screen"></canvas>
+    <div id="overlay">
+      <div id="status">Ready</div>
+      <progress id="progress" hidden></progress>
+      <button id="start">Boot KOS</button>
+    </div>
+  </div>
+  <aside>
+    <h2>Serial console</h2>
+    <pre id="serial" tabindex="0" aria-label="Serial console"></pre>
+    <div class="hint">Log in as <code>guest</code>, password <code>guest</code> (root's password is <code>kos</code>). Click the screen to type into KOS's desktop, or click here to type into the kernel shell.</div>
+  </aside>
+</main>
+<footer>
+  Everything runs in this tab: an emulated ARM computer, with no server behind it. Changes to the disk are lost when you reload.
+  No network or sound in the browser.
+</footer>
+<script type="module" src="kos-web.js"></script>
+</body>
+</html>
