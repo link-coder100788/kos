@@ -1,0 +1,95 @@
+# Builds the browser demo (make web) and publishes it on GitHub Pages.
+# GitHub Pages can't send the headers QEMU's threads need; sw.js adds them.
+#
+# The WebAssembly QEMU (make qemu-web) is the long part, so its two output
+# files are cached, keyed on tools/qemu's git tree and the scripts that
+# build it: it is only rebuilt when one of those changes.
+#
+# One-time setup: Settings > Pages > Source: GitHub Actions.
+name: Web demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Only what each job needs: the build reads the repo; the deploy job may
+# publish to Pages (id-token proves to Pages that this workflow sent it).
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      # qemu: a native QEMU for provision.py, which boots KOS once to make
+      # the demo's accounts. The rest build the WebAssembly QEMU's
+      # libraries (build-qemu.sh) and KOS's C programs.
+      - name: Install tools
+        run: brew install qemu ninja cmake lld meson pkg-config autoconf automake libtool
+
+      # rustup reads rust-toolchain.toml on first use.
+      - name: Install cargo-binutils
+        run: cargo install cargo-binutils
+
+      - name: Cache key for the WebAssembly QEMU
+        id: qemu-key
+        run: |
+          echo "key=qemu-web-$(git rev-parse HEAD:tools/qemu)-${{ hashFiles('tools/web/build-qemu.sh', 'tools/qemu/configs/meson/emscripten.txt') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the WebAssembly QEMU
+        id: qemu-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/qemu-web/qemu/qemu-system-aarch64.js
+            build/qemu-web/qemu/qemu-system-aarch64.wasm
+          key: ${{ steps.qemu-key.outputs.key }}
+
+      - name: Build the WebAssembly QEMU
+        if: steps.qemu-cache.outputs.cache-hit != 'true'
+        run: make qemu-web QEMU_WEB_JOBS=4
+
+      # Saved straight away, so a later failure doesn't throw the build away.
+      - name: Save the WebAssembly QEMU
+        if: steps.qemu-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/qemu-web/qemu/qemu-system-aarch64.js
+            build/qemu-web/qemu/qemu-system-aarch64.wasm
+          key: ${{ steps.qemu-key.outputs.key }}
+
+      # Uses Homebrew's QEMU for provisioning (KOS's own QEMU isn't built).
+      - name: Build the demo
+        run: make web
+
+      - name: Show what gets published
+        run: ls -la build/web
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
