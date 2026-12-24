@@ -610,7 +610,11 @@ $(USER_CC) -ffreestanding -g -O2 -w -include userspace/v/include/kos_v.h -I user
 endef
 
 # A command's sources (its file, or its folder's files), and its language.
-CMD_SRCS_OF   = $(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/$(1).$(e) userspace/cmd/$(1)/*.$(e)))
+# Sources come from directory listings (real names), not by asking for
+# each <name>.<ext>: macOS ignores case, so asking for poweroff.S would
+# also find poweroff.s and list the file twice.
+CMD_SRCS_OF   = $(filter $(foreach e,$(CMD_EXTS),userspace/cmd/$(1).$(e)),$(wildcard userspace/cmd/*.*)) \
+	$(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/$(1)/*.$(e)))
 CMD_LANG_OF   = $(sort $(foreach f,$(call CMD_SRCS_OF,$(1)),$(CMD_LANG_$(suffix $(f)))))
 CMD_NAMES    := $(sort $(basename $(notdir $(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/*.$(e))))) \
 	$(notdir $(patsubst %/,%,$(wildcard userspace/cmd/*/))))
