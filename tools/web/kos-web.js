@@ -10,7 +10,9 @@
 import createQemu from './qemu-system-aarch64.js';
 
 const params = new URLSearchParams(location.search);
-const SMP = params.get('smp') || '5';
+// One vCPU by default: in WebAssembly more vCPUs cost more in
+// coordination than they give, and 1 ran about 2-3x faster than 5.
+const SMP = params.get('smp') || '1';
 
 // WebShared, as 32-bit words.
 const W_GENERATION = 1, W_WIDTH = 2, W_HEIGHT = 3, W_RGBA = 4;
