@@ -650,8 +650,11 @@ endef
 # Sources come from directory listings (real names), not by asking for
 # each <name>.<ext>: macOS ignores case, so asking for poweroff.S would
 # also find poweroff.s and list the file twice.
-CMD_SRCS_OF   = $(filter $(foreach e,$(CMD_EXTS),userspace/cmd/$(1).$(e)),$(wildcard userspace/cmd/*.*)) \
-	$(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/$(1)/*.$(e)))
+# Stripped: make 3.81 (macOS's) lists files for userspace/cmd/*/ too, so
+# names like audio.c come up and must find no sources, and two empty
+# halves joined by a space would still count as something.
+CMD_SRCS_OF   = $(strip $(filter $(foreach e,$(CMD_EXTS),userspace/cmd/$(1).$(e)),$(wildcard userspace/cmd/*.*)) \
+	$(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/$(1)/*.$(e))))
 CMD_LANG_OF   = $(sort $(foreach f,$(call CMD_SRCS_OF,$(1)),$(CMD_LANG_$(suffix $(f)))))
 CMD_NAMES    := $(sort $(basename $(notdir $(wildcard $(foreach e,$(CMD_EXTS),userspace/cmd/*.$(e))))) \
 	$(notdir $(patsubst %/,%,$(wildcard userspace/cmd/*/))))
