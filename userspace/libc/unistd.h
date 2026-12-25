@@ -106,8 +106,9 @@ unsigned int alarm(unsigned int s);
 // The user this program acts as (sys.h has it too): root is 0, everyone
 // else 1000 and up.
 uid_t getuid(void);
-// KOS has no groups, sessions or process groups: these say each program is
-// its own (getpgrp() is getpid()), and the set calls change nothing.
+// KOS has no user groups (getgid is getuid). Process groups and sessions
+// are real: a program starts in its starter's (the shell and desktop give
+// each program new ones), and a pty's Ctrl+C signals its foreground group.
 uid_t geteuid(void);
 gid_t getgid(void);
 gid_t getegid(void);
@@ -117,6 +118,7 @@ pid_t getpgid(pid_t pid);
 int setpgid(pid_t pid, pid_t pgid);
 pid_t getsid(pid_t pid);
 pid_t setsid(void);
+int setpgrp(void);
 int setuid(uid_t uid);     // sys.h's set_uid: only programs root started
 int seteuid(uid_t uid);
 int setgid(gid_t gid);

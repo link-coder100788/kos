@@ -36,19 +36,27 @@ pub struct Termios {
 const NCCS: usize = 32;
 
 // c_cc indexes.
-const VINTR: usize = 0;
-const VTIME: usize = 5;
-const VMIN: usize = 6;
+pub const VINTR: usize = 0;
+pub const VQUIT: usize = 1;
+pub const VERASE: usize = 2;
+pub const VKILL: usize = 3;
+pub const VEOF: usize = 4;
+pub const VTIME: usize = 5;
+pub const VMIN: usize = 6;
+pub const VEOL: usize = 11;
+pub const VWERASE: usize = 14;
+pub const VLNEXT: usize = 15;
 
 // c_iflag.
 pub const INLCR: u32 = 0o100;
 pub const IGNCR: u32 = 0o200;
 pub const ICRNL: u32 = 0o400;
+pub const ISTRIP: u32 = 0o40;
 const IXON: u32 = 0o2000;
-const IUTF8: u32 = 0o40000;
+pub const IUTF8: u32 = 0o40000;
 // c_oflag.
-const OPOST: u32 = 0o1;
-const ONLCR: u32 = 0o4;
+pub const OPOST: u32 = 0o1;
+pub const ONLCR: u32 = 0o4;
 // c_cflag.
 const CS8: u32 = 0o60;
 const CREAD: u32 = 0o200;
@@ -56,9 +64,13 @@ const CREAD: u32 = 0o200;
 pub const ISIG: u32 = 0o1;
 pub const ICANON: u32 = 0o2;
 pub const ECHO: u32 = 0o10;
-const ECHOE: u32 = 0o20;
-const ECHOK: u32 = 0o40;
-const IEXTEN: u32 = 0o100000;
+pub const ECHOE: u32 = 0o20;
+pub const ECHOK: u32 = 0o40;
+pub const ECHONL: u32 = 0o100;
+pub const NOFLSH: u32 = 0o200;
+pub const ECHOCTL: u32 = 0o1000;
+pub const ECHOKE: u32 = 0o4000;
+pub const IEXTEN: u32 = 0o100000;
 const B38400: u32 = 0o17;
 
 /// A line at a time, with echo and Ctrl+C: what the shell gives programs.

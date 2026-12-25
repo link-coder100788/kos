@@ -26,6 +26,8 @@
 //!   listener, a connection or a bound UDP socket. Reading and writing a
 //!   connection are recv and send.
 //!
+//! - `PtyMaster` / `PtySlave`: a pseudo-terminal's ends (`pty`).
+//!
 //! `ready` says what a descriptor could do now without waiting, for poll;
 //! `POLL_WAKE` is woken whenever that may have changed.
 //!
@@ -68,6 +70,9 @@ pub enum Object {
     /// A Unix-domain socket: reads come from `rx`, writes go to `tx`.
     Unix { rx: Arc<Pipe>, tx: Arc<Pipe> },
     Socket(IrqMutex<Socket>),
+    /// A pseudo-terminal's two ends (see `pty`).
+    PtyMaster(Arc<crate::pty::Pty>),
+    PtySlave(Arc<crate::pty::Pty>),
 }
 
 /// What a socket descriptor is, so far.
@@ -372,6 +377,8 @@ impl Object {
             }
             Object::PipeRead(pipe) | Object::Unix { rx: pipe, .. } => pipe_read(pipe, buf, wait, None),
             Object::PipeWrite(_) => Err(String::from("that's a pipe's write end")),
+            Object::PtyMaster(pty) => pty.master_read(buf, wait),
+            Object::PtySlave(pty) => pty.slave_read(buf, wait),
             Object::Socket(sock) => {
                 let conn = match &*sock.lock() {
                     Socket::Conn(c) => Some(c.clone()),
@@ -427,6 +434,8 @@ impl Object {
             }
             Object::PipeWrite(pipe) | Object::Unix { tx: pipe, .. } => pipe_write(pipe, data, wait, None),
             Object::PipeRead(_) => Err(String::from("that's a pipe's read end")),
+            Object::PtyMaster(pty) => Ok(Some(pty.master_write(data))),
+            Object::PtySlave(pty) => pty.slave_write(data, wait),
             Object::Socket(sock) => {
                 let target = match &*sock.lock() {
                     Socket::Conn(c) => Ok(c.clone()),
@@ -501,6 +510,8 @@ impl Object {
             Object::PipeRead(pipe) => read_ready(pipe),
             Object::PipeWrite(pipe) => write_ready(pipe),
             Object::Unix { rx, tx } => read_ready(rx) | write_ready(tx),
+            Object::PtyMaster(pty) => pty.master_ready(),
+            Object::PtySlave(pty) => pty.slave_ready(),
             Object::Socket(sock) => match &*sock.lock() {
                 Socket::Tcp { .. } => POLLOUT | POLLHUP,
                 Socket::Listener(l) => if crate::net::listen_ready(l) { POLLIN } else { 0 },
@@ -563,7 +574,7 @@ impl Object {
     pub fn stat(&self) -> (u32, u64, Uid) {
         use crate::syscall::{STAT_CONSOLE, STAT_FILE, STAT_NULL, STAT_PIPE};
         match self {
-            Object::Console => (STAT_CONSOLE, 0, scheduler::current_uid()),
+            Object::Console | Object::PtyMaster(_) | Object::PtySlave(_) => (STAT_CONSOLE, 0, scheduler::current_uid()),
             Object::Null => (STAT_NULL, 0, scheduler::current_uid()),
             Object::File(file) => {
                 let f = file.lock();
@@ -576,6 +587,19 @@ impl Object {
 
     pub fn is_console(&self) -> bool {
         matches!(self, Object::Console)
+    }
+
+    /// The pseudo-terminal it's an end of, if it is one.
+    pub fn pty(&self) -> Option<&Arc<crate::pty::Pty>> {
+        match self {
+            Object::PtyMaster(pty) | Object::PtySlave(pty) => Some(pty),
+            _ => None,
+        }
+    }
+
+    /// Whether it's a terminal: the console or a pty (isatty).
+    pub fn is_terminal(&self) -> bool {
+        self.is_console() || self.pty().is_some()
     }
 
     /// Writes a changed file back to the disk now.
@@ -625,6 +649,8 @@ impl Drop for Object {
                 Socket::Udp { sock: Some(u), .. } => crate::net::sock_close(u),
                 _ => {}
             },
+            Object::PtyMaster(pty) => pty.master_closed(),
+            Object::PtySlave(pty) => pty.slave_closed(),
             Object::Console | Object::Null => {}
         }
     }

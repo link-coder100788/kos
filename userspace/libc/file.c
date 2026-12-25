@@ -58,6 +58,9 @@ int __kos_failed(void) {
     else if (strstr(why, "bad buffer")) errno = EFAULT;
     else if (strstr(why, "only files can seek")) errno = ESPIPE;
     else if (strstr(why, "nothing reads from that pipe")) errno = EPIPE;
+    else if (strstr(why, "not a terminal") || strstr(why, "not a pseudo-terminal")) errno = ENOTTY;
+    else if (strstr(why, "not permitted")) errno = EPERM;
+    else if (strstr(why, "hung up")) errno = EIO;
     else errno = EIO;
     return -1;
 }

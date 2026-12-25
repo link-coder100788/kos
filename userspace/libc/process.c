@@ -514,7 +514,8 @@ pid_t waitpid(pid_t pid, int* status, int options) {
         if ((options & WNOHANG) && proc_running(pid)) return 0;
         return reap(pid, status);
     }
-    // Any child (KOS has no process groups, so 0 and < -1 mean the same).
+    // Any child (0 and < -1 should mean a child in a process group, but
+    // every child counts here).
     while (1) {
         int any;
         pid_t done = ended_child(&any);

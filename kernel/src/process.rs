@@ -473,6 +473,11 @@ struct Process {
     env: Vec<u8>,
     /// The program that started it, or 0 if the shell or desktop did.
     parent: TaskId,
+    /// Its process group and session (the ids of their leaders), as on
+    /// Unix: a terminal's Ctrl+C signals its foreground group, and hanging
+    /// it up signals its session.
+    pgid: TaskId,
+    sid: TaskId,
     /// Its TLS image (PT_TLS), which every new thread's TLS block copies.
     tls: crate::loader::elf::TlsImage,
     /// Its current folder: where its relative paths start.
@@ -600,6 +605,9 @@ pub struct NewProcess {
     argv: Vec<u8>,
     env: Vec<u8>,
     parent: TaskId,
+    /// Its process group and session: 0 for its own (see `Process`).
+    pgid: TaskId,
+    sid: TaskId,
     tls: crate::loader::elf::TlsImage,
     /// Its current folder to start with.
     cwd: String,
@@ -627,7 +635,7 @@ impl NewProcess {
         let stdio = if console == Console::Detached { [fd::null(), fd::null(), fd::null()] } else { [fd::console(), fd::console(), fd::console()] };
         let mut argv = Vec::from(name.as_bytes());
         argv.push(0);
-        Some(Self { name: String::from(name), args: String::new(), argv, env: Vec::new(), parent: 0, tls: Default::default(), cwd: String::from("/"), console, uid, daemon: false, memory, stdio })
+        Some(Self { name: String::from(name), args: String::new(), argv, env: Vec::new(), parent: 0, pgid: 0, sid: 0, tls: Default::default(), cwd: String::from("/"), console, uid, daemon: false, memory, stdio })
     }
 
     /// Makes the calling task its parent if that's a program, and gives it
@@ -642,6 +650,11 @@ impl NewProcess {
             Some(env) => {
                 self.parent = me;
                 self.env = env;
+                // It joins its starter's group and session.
+                if let Some((_, pgid, sid)) = ids(me) {
+                    self.pgid = pgid;
+                    self.sid = sid;
+                }
             }
             None => self.env = default_env(self.uid),
         }
@@ -735,8 +748,12 @@ impl crate::loader::ProgramMemory for NewProcess {
 /// Starts a loaded program at `entry`; its image ends at `image_end`, and
 /// its heap starts after that. Fails if 255 programs are already running.
 pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Result<TaskId, &'static str> {
+    start_with(new, entry, image_end, tp, false)
+}
+
+fn start_with(new: NewProcess, entry: usize, image_end: usize, tp: usize, straced: bool) -> Result<TaskId, &'static str> {
     let heap_start = (image_end + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
-    let NewProcess { name, args, argv, env, parent, tls, cwd, console, uid, daemon, memory, stdio } = new;
+    let NewProcess { name, args, argv, env, parent, pgid, sid, tls, cwd, console, uid, daemon, memory, stdio } = new;
     let fds = stdio.into_iter().map(Some).collect();
     let mut memory = Some(memory);
     // It's added to the table before the lock is released, so even if it
@@ -757,6 +774,10 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Resu
             argv,
             env,
             parent,
+            // A program the shell or desktop starts leads a group and a
+            // session of its own.
+            pgid: if pgid == 0 { task } else { pgid },
+            sid: if sid == 0 { task } else { sid },
             tls,
             cwd,
             task,
@@ -782,69 +803,16 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Resu
             status: None,
             fds,
             cloexec: 0,
-            straced: false,
+            straced,
         });
         Ok(task)
     })
     // If it failed, `memory` (still Some) is dropped here, outside the lock.
 }
 
-/// Starts a loaded program at `entry`; its image ends at `image_end`, and
-/// its heap starts after that. Fails if 255 programs are already running.
-/// sets strace:true on the started program
+/// `start`, with its syscalls traced from the first one (`strace`).
 pub fn start_straced(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Result<TaskId, &'static str> {
-    let heap_start = (image_end + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
-    let NewProcess { name, args, argv, env, parent, tls, cwd, console, uid, daemon, memory, stdio } = new;
-    let fds = stdio.into_iter().map(Some).collect();
-    let mut memory = Some(memory);
-    // It's added to the table before the lock is released, so even if it
-    // runs at once on a program core and exits, `exited` finds it.
-    crate::arch::irq::without_irqs(|| {
-        let mut table = TABLE.lock();
-        let asid = table.take_asid().ok_or("too many programs are running")?;
-        let mut memory = memory.take().unwrap();
-        memory.asid = asid;
-        let ttbr0 = mmu::ttbr0_value(&memory.space, asid);
-        let task = scheduler::spawn_user(&name, entry, STACK_TOP, EXIT_STUB, ttbr0, uid, tp as u64);
-        let pid = table.next_pid;
-        table.next_pid += 1;
-        table.processes.push(Process {
-            pid,
-            name,
-            args,
-            argv,
-            env,
-            parent,
-            tls,
-            cwd,
-            task,
-            uid,
-            real_uid: uid,
-            daemon,
-            exited: false,
-            console,
-            asid,
-            memory,
-            heap: UserHeap::new(heap_start, heap_start),
-            heap_end: heap_start,
-            maps: BTreeMap::new(),
-            sig_pending: 0,
-            sig_handled: 0,
-            sig_ignored: 0,
-            sig_entry: 0,
-            sig_counted: false,
-            threads: alloc::vec![Thread::new(task, 0)],
-            windows: Vec::new(),
-            http: None,
-            last_error: String::new(),
-            status: None,
-            fds,
-            cloexec: 0,
-            straced: true,
-        });
-        Ok(task)
-    })
-    // If it failed, `memory` (still Some) is dropped here, outside the lock.
+    start_with(new, entry, image_end, tp, true)
 }
 
 /// Called by the scheduler when task `id` ends, mid-switch with IRQs
@@ -1068,6 +1036,8 @@ pub fn fork(frame: &crate::scheduler::task::TrapFrame) -> Result<TaskId, &'stati
             argv: p.argv.clone(),
             env: p.env.clone(),
             parent: pid,
+            pgid: p.pgid,
+            sid: p.sid,
             tls: p.tls,
             cwd: p.cwd.clone(),
             task,
@@ -1339,7 +1309,9 @@ pub fn mmap_fault(va: usize) -> bool {
 // signal and x1 = the context, which calls the handler and then
 // SIGNAL_RETURN with the context to go back to where it was.
 
+pub const SIGHUP: u32 = 1;
 pub const SIGINT: u32 = 2;
+pub const SIGQUIT: u32 = 3;
 pub const SIGKILL: u32 = 9;
 pub const SIGTERM: u32 = 15;
 pub const SIGCHLD: u32 = 17;
@@ -2083,6 +2055,99 @@ pub fn owns_window(id: WindowId, kind: WindowKind) -> bool {
 /// Forgets a window the calling program closed itself.
 pub fn remove_window(id: WindowId) {
     with_current(|p| p.windows.retain(|&(w, _)| w != id));
+}
+
+// ---- process groups and sessions ----------------------------------------------
+// As on Unix: a program starts in its starter's group and session (the
+// shell and desktop start each program in new ones of its own). Groups
+// and sessions are named by their first program's id.
+
+/// Program `id`'s (id, process group, session), if it's running.
+pub fn ids(id: TaskId) -> Option<(TaskId, TaskId, TaskId)> {
+    TABLE.lock().processes.iter().find(|p| p.task == id && !p.exited).map(|p| (p.task, p.pgid, p.sid))
+}
+
+/// The calling program's (id, process group, session).
+pub fn my_ids() -> Option<(TaskId, TaskId, TaskId)> {
+    ids(scheduler::current_pid())
+}
+
+/// setpgid: moves program `id` (0: the caller), which must be the caller
+/// or one of its children, into group `pgid` (0: a new one named after
+/// it), which must be in the caller's session.
+pub fn set_pgid(id: TaskId, pgid: TaskId) -> Result<(), &'static str> {
+    let me = scheduler::current_pid();
+    let mut table = TABLE.lock();
+    let Some(my_sid) = table.processes.iter().find(|p| p.task == me && !p.exited).map(|p| p.sid) else { return Err("not a program") };
+    let id = if id == 0 { me } else { id };
+    let pgid = if pgid == 0 { id } else { pgid };
+    let group_exists = table.processes.iter().any(|p| p.pgid == pgid && p.sid == my_sid && !p.exited);
+    let Some(target) = table.processes.iter_mut().find(|p| p.task == id && !p.exited) else { return Err("no such program") };
+    if id != me && target.parent != me {
+        return Err("no such program among the caller's children");
+    }
+    if target.sid != my_sid {
+        return Err("not permitted: that program is in another session");
+    }
+    if target.sid == id {
+        return Err("not permitted: a session's leader can't change its group");
+    }
+    if pgid != id && !group_exists {
+        return Err("not permitted: no such process group in the session");
+    }
+    target.pgid = pgid;
+    Ok(())
+}
+
+/// setsid: makes the caller the leader of a new session and a new group,
+/// without a controlling terminal. Not for a group's leader.
+pub fn set_sid() -> Result<TaskId, &'static str> {
+    let me = scheduler::current_pid();
+    let mut table = TABLE.lock();
+    if table.processes.iter().any(|p| p.pgid == me && p.task != me && !p.exited)
+        || table.processes.iter().any(|p| p.task == me && p.pgid == me) {
+        return Err("not permitted: the caller already leads a process group");
+    }
+    let p = table.processes.iter_mut().find(|p| p.task == me && !p.exited).ok_or("not a program")?;
+    p.pgid = me;
+    p.sid = me;
+    Ok(me)
+}
+
+/// Sends `sig` to every program in group `pgid`. As the caller (`checked`),
+/// only to the ones it may signal; fails if there were none.
+pub fn signal_group(pgid: TaskId, sig: u32, checked: bool) -> Result<(), &'static str> {
+    let caller = scheduler::current_uid();
+    let members: Vec<(TaskId, Uid)> = TABLE.lock().processes.iter().filter(|p| p.pgid == pgid && !p.exited).map(|p| (p.task, p.uid)).collect();
+    if members.is_empty() {
+        return Err("no such program in that process group");
+    }
+    let allowed: Vec<TaskId> = members.iter().filter(|&&(_, uid)| !checked || caller == crate::users::ROOT || caller == uid).map(|&(id, _)| id).collect();
+    if allowed.is_empty() {
+        return Err("that process group belongs to another user");
+    }
+    for id in allowed {
+        let _ = signal(id, sig);
+    }
+    Ok(())
+}
+
+/// Whether any program is still in session `sid`.
+pub fn session_alive(sid: TaskId) -> bool {
+    TABLE.lock().processes.iter().any(|p| p.sid == sid && !p.exited)
+}
+
+/// Whether group `pgid` has a program in session `sid`.
+pub fn group_in_session(pgid: TaskId, sid: TaskId) -> bool {
+    TABLE.lock().processes.iter().any(|p| p.pgid == pgid && p.sid == sid && !p.exited)
+}
+
+/// Sends `sig` to every program in session `sid` (a terminal hung up).
+pub fn signal_session(sid: TaskId, sig: u32) {
+    let members: Vec<TaskId> = TABLE.lock().processes.iter().filter(|p| p.sid == sid && !p.exited).map(|p| p.task).collect();
+    for id in members {
+        let _ = signal(id, sig);
+    }
 }
 
 /// Ctrl+C: kills the programs started with `run` (several, for a

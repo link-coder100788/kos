@@ -180,6 +180,8 @@ They're kept in `/.kos/settings` as `name = value` lines. Root can edit the file
 
 The shell runs on the serial console and in the Terminal window at the same time; type in either. Ctrl+C ends the program started with `run`, or at the prompt throws away the line you're typing; Ctrl+D on an empty line ends a program's typed input. A program can change that with termios (`tcsetattr`): turn off echo for a password, or read raw, getting each key as it's typed (arrow keys as VT100 escape sequences) and Ctrl+C as a byte if it turns off `ISIG`. The shell puts the console back to normal when the program ends. The Terminal window follows the ANSI escape codes such programs draw with (cursor movement, erasing, inserting and deleting characters; colours are ignored), so `erl` and `iex` have line editing and history in both places. `keys` shows what each key sends.
 
+Programs also get terminals of their own: a pseudo-terminal (`kernel/src/pty.rs`, `openpty`/`forkpty` in the libc) is a pair of descriptors, where what's written to the master is typed into the slave, through the same line discipline as the console's (echo, erase, `^W`, `^U`, `^D`, `^V`, and termios to change it), and what the slave writes comes out of the master. Processes have groups and sessions as on Unix: a program joins its starter's (the shell and desktop start each in new ones), a session leader takes a pty as its controlling terminal (`login_tty`), and `^C` / `^\` there send SIGINT / SIGQUIT to its foreground group. Closing the master hangs up: everything in the session gets SIGHUP. sshd gives each session one.
+
 Programs from `/bin` (by name, by path or after `run`) can be joined and sent to files: `ls /bin | grep sh`, `grep KOS notes.txt | wc > count.txt`, `cat < notes.txt`, `>>` to add to a file, `2> file` for errors and `2>&1` to send them with the output. The shell's own commands below can't be in a pipeline, and a line starting with one of them is left alone, so `play O4 C > D` still plays.
 
 | Command | What it does |
@@ -507,6 +509,11 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 29 | → how many cores run programs | `sysconf(_SC_NPROCESSORS_ONLN)` |
 | | 30 | → the child's id, and 0 in the child (copy-on-write) | `fork`, `vfork` |
 | | 31 | path, `struct kos_spawn*` (its `fds` ignored) → only returns if it failed; the caller becomes that program, keeping its id and descriptors | `execve` and the exec family |
+| | 34 | id (0: the caller), pgid (0: its own id) → 0; the caller or a child of it, into a group in the caller's session | `setpgid`, `setpgrp` |
+| | 35 | id (0: the caller) → its process group | `getpgid`, `getpgrp` |
+| | 36 | → the new session's id; the caller leads a new session and group (not if it leads a group already) | `setsid` |
+| | 37 | id (0: the caller) → its session | `getsid` |
+| | 38 | pgid (0: the caller's), signal → 0; to every program in the group | `kill(-pgid)`, `killpg` |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
@@ -523,7 +530,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 5 | fd, to → to | `fd_dup2` |
 | | 6 | fd → a new fd for the same thing | `fd_dup` |
 | | 7 | `int fds[2]` → 0 (`fds[0]` reads what `fds[1]` writes) | `fd_pipe` |
-| | 8 | fd → 1 if it's the console, else 0 | `fd_isatty` |
+| | 8 | fd → 1 if it's a terminal (the console or a pty), else 0 | `fd_isatty`, `isatty` |
 | | 9 | fd, `kos_stat_t*` → 0; its kind (file, console, nothing, pipe, socket), size and who opened it | `fd_stat`, `fstat` |
 | | 10 | 1 (TCP) or 2 (UDP) → a socket fd | `socket` |
 | | 11 | fd, port → 0 | `bind` |
@@ -536,14 +543,16 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 18 | `struct pollfd*`, n, timeout ms (-1 for ever) → how many are ready; -2 a signal came | `poll`, `select` |
 | | 19 | fd, how → 0 | `shutdown` |
 | | 20 | fd, length → 0 | `ftruncate` |
-| | 21 | fd (the console), `struct termios*` → 0 | `tcgetattr` |
-| | 22 | fd (the console), `const struct termios*`, flush → 0; flush 1 drops typed input first | `tcsetattr` |
-| | 23 | fd (the console) → 0; drops typed input not yet read | `tcflush` |
+| | 21 | fd (a terminal), `struct termios*` → 0 | `tcgetattr` |
+| | 22 | fd (a terminal), `const struct termios*`, flush → 0; flush 1 drops typed input first | `tcsetattr` |
+| | 23 | fd (a terminal) → 0; drops typed input not yet read | `tcflush` |
 | | 24 | fd, on → 0; whether exec closes it | `fcntl(F_SETFD)`, `O_CLOEXEC` |
 | | 25 | fd → 1 if exec closes it, else 0 | `fcntl(F_GETFD)` |
 | | 26 | `int[2]` → 0; two connected Unix-domain stream sockets | `socketpair` |
 | | 27 | fd, data, len, `const int* fds`, nfds \| dont_wait << 32 → bytes sent; the descriptors go with them | `sendmsg` (SCM_RIGHTS) |
 | | 28 | fd, buf, max, `int fds[max_fds + 1]`, max_fds \| dont_wait << 32 → bytes read; descriptors sent with them, then -1 (-2: some didn't fit) | `recvmsg` (SCM_RIGHTS) |
+| | 29 | `int fds[2]` → 0; a new pseudo-terminal: `fds[0]` its master, `fds[1]` its slave | `openpty`, `forkpty` |
+| | 30 | fd, op, arg → see `TTY_*` in syscall.rs: 0/1 get/set the size (`u16[4]`; setting sends SIGWINCH), 2/3 get/set the foreground process group, 4 make it the caller's controlling terminal, 5 a pty's number | `ioctl(TIOCGWINSZ/TIOCSWINSZ/TIOCSCTTY)`, `tcgetpgrp`, `tcsetpgrp`, `ttyname` |
 | 16 sound | 0 | hz → 0 (a steady tone until the next sound; 0 is silence) | `snd` |
 | | 1 | → 0, once the beep is over | `beep` |
 | | 2 | notes, len → 0 once the tune is over, or -1 for bad notes | `play` |
@@ -777,7 +786,7 @@ A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd
 
 `ssh [-p port] user@host [command]` logs in to another computer with a password (OpenSSH servers work out of the box: curve25519-sha256, ssh-ed25519 host keys, aes256-gcm@openssh.com), or runs one command there. The Terminal is line-based, so it is too: each line typed goes to the remote shell and the output comes back with escape codes stripped, so full-screen programs like vim don't work; `~.` on its own disconnects. Host keys are remembered in `/.kos/ssh/known_hosts`, and a changed one is refused. X25519 and Ed25519 are in the libc's `crypto.c`, alongside the kernel's hashes and ciphers.
 
-`sshd` (`userspace/cmd/sshd.c`) is the other end: an SSH server, so you can log in to KOS. Start it as root (`su`, then `bg sshd [-p port]`); it serves on port 22 or the one given, and keeps running when you log out of KOS. You log in with a KOS account's name and password (three wrong ones disconnect you), and the session acts as that user, starting in their home folder; sshd goes back to being root after (programs root starts may change who they act as: `set_uid`). The Ed25519 host key is made the first time, in `/.kos/ssh/sshd_host_key`, and its fingerprint goes in `/.kos/ssh/sshd.log`, where sshd notes connections and logins (a `bg` program's output is thrown away); only root can read `/.kos/ssh`. A session gets sshd's own shell, with line editing and history on a terminal. It has a few commands of its own (`cd`, `pwd`, `touch`, `get <url>`, `ping`, `date`, `whoami`, ...; `help` lists them), and everything else, such as `ls`, `cat`, `grep`, `wc` and `head`, runs from `/bin`: its output comes back over SSH, what you type goes to its input, and Ctrl+C ends it. Programs join with `|` (`ls /bin | grep sh | wc`), read a file with `<`, and `>` / `>>` send output into files; `;` separates commands. Programs still running when a client disconnects are ended. `ssh host command` runs one command and returns its exit status. One session at a time: anyone else connecting waits until it ends (a client gets 60 seconds to log in). Under QEMU, forward a port to it, e.g. `make run-gui FWD="tcp::2222-:22"` and `ssh -p 2222 me@localhost`.
+`sshd` (`userspace/cmd/sshd.c`) is the other end: an SSH server, so you can log in to KOS. Start it as root (`su`, then `bg sshd [-p port]`); it serves on port 22 or the one given, and keeps running when you log out of KOS. You log in with a KOS account's name and password (three wrong ones disconnect you), and the session acts as that user, while sshd itself stays root (programs root starts may change who they act as: `set_uid`). The Ed25519 host key is made the first time, in `/.kos/ssh/sshd_host_key`, and its fingerprint goes in `/.kos/ssh/sshd.log`, where sshd notes connections and logins (a `bg` program's output is thrown away); only root can read `/.kos/ssh`. A session runs `/bin/sh` (dash) as that user, in their home folder, with `user@kos:folder$` as its prompt. When the client asks for a terminal (as `ssh host` does), the shell gets a pseudo-terminal of its own, so line editing, Ctrl+C (which interrupts the foreground program, not the shell), and programs that read the keyboard raw, like `vi`, work as on the console, at the client's window size. `ssh host command` runs `sh -c command` with its stdin, stdout and stderr on pipes, so `cat file | ssh host 'wc'` works and errors come back as stderr; the exit status comes back too. When a client disconnects, everything its session left running gets SIGHUP. Each connection gets its own copy of sshd (`fork`), so several people can be logged in at once (a client gets 60 seconds to log in). Under QEMU, forward a port to it, e.g. `make run-gui FWD="tcp::2222-:22"` and `ssh -p 2222 me@localhost`.
 
 `ksh` (`userspace/cmd/ksh.c`) is a second shell, a C program in its own Shell window: type `ksh` in the Terminal. It has its own builtins (`ls`, `cd`, `cat`, `echo`, `alias`, `jobs`, ...), chains commands with `;`, `&&`, `||` and `&`, and has variables (`$X`, `$?`), quotes, `*` globs, history, Tab completion and scripts (`source file`; `/.kshrc` runs at the start). Programs it runs print in the Shell window and get the lines typed there as input (Ctrl+D ends it, Ctrl+C the program), and it has pipes and redirection: `ls /bin | grep sh`, `grep KOS notes.txt | wc`, `wc < notes.txt`, `uname -a > out.txt`, `>> log.txt`, `2> errors.txt`, `2>&1`. `$?` is the last command's exit status, and `&&` / `||` go by it. `help` in it lists everything.
 

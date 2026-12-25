@@ -428,8 +428,18 @@ mod fds {
     pub const SOCKETPAIR: u64 = 26;  // (int[2]) -> 0; two connected Unix-domain stream sockets
     pub const SENDMSG: u64 = 27;     // (fd, data, len, const int* fds, nfds | dont_wait << 32) -> bytes sent; the fds go with them (SCM_RIGHTS)
     pub const RECVMSG: u64 = 28;     // (fd, buf, max, int fds[max_fds + 1], max_fds | dont_wait << 32) -> bytes read; fds sent with them are added and written to fds, then -1 (or -2 if some didn't fit and were closed)
+    pub const OPENPTY: u64 = 29;     // (int[2]) -> 0; a new pseudo-terminal: [0] its master, [1] its slave (see pty)
+    pub const TTY_CTL: u64 = 30;     // (fd, op, arg) -> see TTY_*; a terminal's (the console's or a pty's) other settings
 
-    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH, SET_CLOEXEC, GET_CLOEXEC, SOCKETPAIR, SENDMSG, RECVMSG);
+    // TTY_CTL's ops.
+    pub const TTY_GET_SIZE: u64 = 0;    // (u16 out[4]) -> 0; rows, columns, x and y pixels
+    pub const TTY_SET_SIZE: u64 = 1;    // (const u16[4]) -> 0; the foreground group gets SIGWINCH if it changed
+    pub const TTY_GET_FG: u64 = 2;      // -> the foreground process group (tcgetpgrp)
+    pub const TTY_SET_FG: u64 = 3;      // (pgid) -> 0 (tcsetpgrp)
+    pub const TTY_MAKE_CTTY: u64 = 4;   // -> 0; the calling session leader's controlling terminal from now on (TIOCSCTTY)
+    pub const TTY_NUMBER: u64 = 5;      // -> a pty's number (/dev/pts/N); fails for the console
+
+    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH, SET_CLOEXEC, GET_CLOEXEC, SOCKETPAIR, SENDMSG, RECVMSG, OPENPTY, TTY_CTL);
 }
 
 /// An IPv4 address as a number (a << 24 | b << 16 | c << 8 | d), as text.
@@ -628,32 +638,102 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
                 }
             }
         }
-        fds::ISATTY => Ok(fd_get(frame[0]).is_some_and(|f| f.is_console()) as u64),
+        fds::ISATTY => Ok(fd_get(frame[0]).is_some_and(|f| f.is_terminal()) as u64),
         fds::TCGETATTR | fds::TCSETATTR | fds::TCFLUSH => get(frame[0]).and_then(|f| {
-            if !f.is_console() {
+            if !f.is_terminal() {
                 return Err("not a terminal".to_string());
             }
+            let pty = f.pty();
             let size = core::mem::size_of::<crate::tty::Termios>();
             match syscall_num {
                 fds::TCGETATTR => {
                     if !user_ok(frame, frame[1], size, 4) || !frame.is_user() {
                         return Err("bad buffer".to_string());
                     }
-                    unsafe { (frame[1] as *mut crate::tty::Termios).write(crate::tty::get()) };
+                    let t = pty.map_or_else(crate::tty::get, |p| p.termios());
+                    unsafe { (frame[1] as *mut crate::tty::Termios).write(t) };
                 }
                 fds::TCSETATTR => {
                     if !user_ok(frame, frame[1], size, 4) || !frame.is_user() {
                         return Err("bad buffer".to_string());
                     }
                     let t = unsafe { (frame[1] as *const crate::tty::Termios).read() };
-                    if frame[2] != 0 {
-                        crate::fd::flush_console_input();
+                    match pty {
+                        Some(p) => p.set_termios(&t, frame[2] != 0),
+                        None => {
+                            if frame[2] != 0 {
+                                crate::fd::flush_console_input();
+                            }
+                            crate::tty::set(&t);
+                        }
                     }
-                    crate::tty::set(&t);
                 }
-                _ => crate::fd::flush_console_input(),
+                _ => match pty {
+                    Some(p) => p.flush_input(),
+                    None => crate::fd::flush_console_input(),
+                },
             }
             Ok(0)
+        }),
+        fds::OPENPTY => {
+            if !user_ok(frame, frame[0], 8, 4) || !frame.is_user() {
+                Err("bad buffer".to_string())
+            } else {
+                let (m, sl) = crate::pty::open();
+                match fd_add(m) {
+                    Err(_) => Err("too many open files".to_string()),
+                    Ok(mfd) => match fd_add(sl) {
+                        Err(_) => { drop(fd_take(mfd)); Err("too many open files".to_string()) }
+                        Ok(sfd) => {
+                            unsafe { (frame[0] as *mut [i32; 2]).write([mfd as i32, sfd as i32]) };
+                            Ok(0)
+                        }
+                    },
+                }
+            }
+        }
+        fds::TTY_CTL => get(frame[0]).and_then(|f| {
+            if !f.is_terminal() {
+                return Err("not a terminal".to_string());
+            }
+            let pty = f.pty();
+            let (op, arg) = (frame[1], frame[2]);
+            match op {
+                fds::TTY_GET_SIZE => {
+                    if !user_ok(frame, arg, 8, 2) || !frame.is_user() {
+                        return Err("bad buffer".to_string());
+                    }
+                    let size = pty.map_or([25, 80, 0, 0], |p| p.winsize());
+                    unsafe { (arg as *mut [u16; 4]).write(size) };
+                    Ok(0)
+                }
+                fds::TTY_SET_SIZE => {
+                    if !user_ok(frame, arg, 8, 2) || !frame.is_user() {
+                        return Err("bad buffer".to_string());
+                    }
+                    let size = unsafe { (arg as *const [u16; 4]).read() };
+                    if let Some(p) = pty {
+                        p.set_winsize(size);
+                    }
+                    Ok(0)
+                }
+                // The console has no groups of its own: it's every
+                // program's, and the caller's group is in front.
+                fds::TTY_GET_FG => Ok(match pty {
+                    Some(p) => p.foreground(),
+                    None => crate::process::my_ids().map_or(0, |(_, pgid, _)| pgid),
+                }),
+                fds::TTY_SET_FG => match pty {
+                    Some(p) => p.set_foreground(arg as scheduler::TaskId).map(|()| 0).map_err(|e| e.to_string()),
+                    None => Ok(0),
+                },
+                fds::TTY_MAKE_CTTY => match pty {
+                    Some(p) => p.make_controlling().map(|()| 0).map_err(|e| e.to_string()),
+                    None => Ok(0),
+                },
+                fds::TTY_NUMBER => pty.map(|p| p.number as u64).ok_or_else(|| "not a pseudo-terminal".to_string()),
+                _ => Err("bad terminal call".to_string()),
+            }
         }),
         fds::FSTAT => get(frame[0]).map(|f| {
             let (kind, size, owner) = f.stat();
@@ -1468,10 +1548,16 @@ mod proc {
     pub const EXEC: u64 = 31;       // (path, struct kos_spawn*) -> only returns if it fails; the caller becomes that program (its fds are ignored)
     pub const TIMER_SET: u64 = 32;  // (id, sig, value ns, interval ns, u64 old[2] or 0) -> 0; arms (value 0: disarms) timer id (0: ITIMER_REAL); old = (ns left, interval)
     pub const TIMER_GET: u64 = 33;  // (id, u64 out[2]) -> 0; (ns left, interval ns), (0, 0) if not armed
+    pub const SET_PGID: u64 = 34;   // (id or 0, pgid or 0) -> 0; setpgid
+    pub const GET_PGID: u64 = 35;   // (id or 0) -> its process group
+    pub const SET_SID: u64 = 36;    // -> the new session's id; setsid
+    pub const GET_SID: u64 = 37;    // (id or 0) -> its session
+    pub const SIGNAL_GROUP: u64 = 38; // (pgid or 0, sig) -> 0; sends a signal to every program in a process group (0: the caller's)
 
     const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
         SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND, THREAD_CREATE, THREAD_EXIT, FUTEX_WAIT, FUTEX_WAKE,
-        THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK, EXEC, TIMER_SET, TIMER_GET);
+        THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK, EXEC, TIMER_SET, TIMER_GET,
+        SET_PGID, GET_PGID, SET_SID, GET_SID, SIGNAL_GROUP);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1592,6 +1678,28 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             Ok(()) => 0,
             Err(e) => fail(e),
         },
+        proc::SET_PGID => match crate::process::set_pgid(frame[0] as scheduler::TaskId, frame[1] as scheduler::TaskId) {
+            Ok(()) => 0,
+            Err(e) => fail(e),
+        },
+        proc::GET_PGID | proc::GET_SID => {
+            let id = if frame[0] == 0 { scheduler::current_pid() } else { frame[0] as scheduler::TaskId };
+            match crate::process::ids(id) {
+                Some((_, pgid, sid)) => if syscall_num == proc::GET_PGID { pgid } else { sid },
+                None => fail("no such program"),
+            }
+        }
+        proc::SET_SID => crate::process::set_sid().unwrap_or_else(|e| fail(e)),
+        proc::SIGNAL_GROUP => {
+            let pgid = match frame[0] {
+                0 => crate::process::my_ids().map_or(0, |(_, pgid, _)| pgid),
+                g => g as scheduler::TaskId,
+            };
+            match crate::process::signal_group(pgid, frame[1] as u32, true) {
+                Ok(()) => 0,
+                Err(e) => fail(e),
+            }
+        }
         proc::SIG_SETUP => {
             crate::process::signal_setup(frame[0] as usize, frame[1] as u32, frame[2] as u32);
             0

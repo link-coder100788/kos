@@ -13,6 +13,7 @@
 #include "poll.h"
 #include "signal.h"
 #include "termios.h"
+#include "pty.h"
 #include "dlfcn.h"
 #include "sched.h"
 #include "time.h"
@@ -462,13 +463,18 @@ int kill(pid_t pid, int sig) {
         errno = EINVAL;
         return -1;
     }
-    if (pid == 0 || pid == -1) pid = getpid();
-    if (pid < 0) pid = -pid;
+    if (pid == -1) pid = getpid();
+    // 0: the caller's process group; -n: group n.
+    if (pid <= 0) return KOS_SVC(0xd, 38, -pid, sig, 0, 0, 0) == KFAIL ? __kos_failed() : 0;
     return KOS_SVC(0xd, 15, pid, sig, 0, 0, 0) == KFAIL ? __kos_failed() : 0;
 }
 
 int killpg(pid_t pgrp, int sig) {
-    return kill(pgrp, sig);
+    if (pgrp < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return kill(-pgrp, sig);
 }
 
 int raise(int sig) {
@@ -851,13 +857,19 @@ int tcsendbreak(int fd, int duration) {
     return tty_check(fd);
 }
 
+// A terminal's other settings (the kernel's TTY_CTL ops).
+static long tty_ctl(int fd, long op, long arg) {
+    if (tty_check(fd) < 0) return -1;
+    uint64_t r = KOS_SVC(0x11, 30, fd, op, arg, 0, 0);
+    return r == KFAIL ? __kos_failed() : (long)r;
+}
+
 pid_t tcgetpgrp(int fd) {
-    return tty_check(fd) < 0 ? -1 : getpid();
+    return (pid_t)tty_ctl(fd, 2, 0);
 }
 
 int tcsetpgrp(int fd, pid_t pgrp) {
-    (void)pgrp;
-    return tty_check(fd);
+    return tty_ctl(fd, 3, pgrp) < 0 ? -1 : 0;
 }
 
 void cfmakeraw(struct termios* t) {
@@ -901,16 +913,22 @@ int ioctl(int fd, unsigned long request, ...) {
     struct stat st;
     if (fstat(fd, &st) < 0) return -1;
     switch (request) {
-        case TIOCGWINSZ: {
-            if (tty_check(fd) < 0) return -1;
-            struct winsize* w = arg;
-            w->ws_row = 25;
-            w->ws_col = 80;
-            w->ws_xpixel = w->ws_ypixel = 0;
+        case TIOCGWINSZ:
+            return tty_ctl(fd, 0, (long)arg) < 0 ? -1 : 0;
+        case TIOCSWINSZ:
+            return tty_ctl(fd, 1, (long)arg) < 0 ? -1 : 0;
+        case TIOCSCTTY:
+            return tty_ctl(fd, 4, 0) < 0 ? -1 : 0;
+        case TIOCNOTTY:
+            return tty_check(fd);
+        case TIOCGPGRP: {
+            long pg = tty_ctl(fd, 2, 0);
+            if (pg < 0) return -1;
+            *(pid_t*)arg = (pid_t)pg;
             return 0;
         }
-        case TIOCSWINSZ:
-            return tty_check(fd);
+        case TIOCSPGRP:
+            return tcsetpgrp(fd, *(pid_t*)arg);
         case TCGETS:
             return tcgetattr(fd, arg);
         case TCSETS:
@@ -937,8 +955,12 @@ char* ttyname(int fd) {
 
 int ttyname_r(int fd, char* buf, size_t size) {
     if (tty_check(fd) < 0) return errno;
-    if (size < sizeof "/dev/console") return ERANGE;
-    strcpy(buf, "/dev/console");
+    char name[32];
+    uint64_t n = KOS_SVC(0x11, 30, fd, 5, 0, 0, 0);
+    if (n == KFAIL) strcpy(name, "/dev/console");
+    else snprintf(name, sizeof name, "/dev/pts/%lu", (unsigned long)n);
+    if (size <= strlen(name)) return ERANGE;
+    strcpy(buf, name);
     return 0;
 }
 
@@ -962,25 +984,79 @@ int getgroups(int size, gid_t list[]) {
     return 1;
 }
 
+// Process groups and sessions, named by their leaders' ids, as on Unix.
+static long id_call(long sub, long a, long b) {
+    uint64_t r = KOS_SVC(0xd, sub, a, b, 0, 0, 0);
+    return r == KFAIL ? __kos_failed() : (long)r;
+}
+
 pid_t getpgrp(void) {
-    return getpid();
+    return (pid_t)id_call(35, 0, 0);
 }
 
 pid_t getpgid(pid_t pid) {
-    return pid ? pid : getpid();
+    return (pid_t)id_call(35, pid, 0);
 }
 
 int setpgid(pid_t pid, pid_t pgid) {
-    (void)pid, (void)pgid;
-    return 0;
+    if (pgid < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return id_call(34, pid, pgid) < 0 ? -1 : 0;
+}
+
+int setpgrp(void) {
+    return setpgid(0, 0);
 }
 
 pid_t getsid(pid_t pid) {
-    return pid ? pid : getpid();
+    return (pid_t)id_call(37, pid, 0);
 }
 
 pid_t setsid(void) {
-    return getpid();
+    return (pid_t)id_call(36, 0, 0);
+}
+
+// ---- pseudo-terminals (pty.h) -----------------------------------------------------
+
+int openpty(int* master, int* slave, char* name, const struct termios* t, const struct winsize* w) {
+    int fds[2];
+    if (KOS_SVC(0x11, 29, fds, 0, 0, 0, 0) == KFAIL) return __kos_failed();
+    *master = fds[0];
+    *slave = fds[1];
+    if (name) ttyname_r(fds[1], name, 32);
+    if (t) tcsetattr(fds[1], TCSANOW, t);
+    if (w) ioctl(fds[1], TIOCSWINSZ, w);
+    return 0;
+}
+
+int login_tty(int fd) {
+    if (setsid() < 0 && getsid(0) != getpid()) return -1;
+    if (ioctl(fd, TIOCSCTTY, 0) < 0) return -1;
+    for (int i = 0; i < 3; i++)
+        if (dup2(fd, i) < 0) return -1;
+    if (fd > 2) close(fd);
+    return 0;
+}
+
+pid_t forkpty(int* master, char* name, const struct termios* t, const struct winsize* w) {
+    int m, s;
+    if (openpty(&m, &s, name, t, w) < 0) return -1;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(m);
+        close(s);
+        return -1;
+    }
+    if (pid == 0) {
+        close(m);
+        if (login_tty(s) < 0) _exit(1);
+        return 0;
+    }
+    close(s);
+    *master = m;
+    return pid;
 }
 
 int setuid(uid_t uid) {

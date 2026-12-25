@@ -28,6 +28,7 @@ mod mm;
 mod net;
 mod prelude;
 mod process;
+mod pty;
 mod rand;
 mod scheduler;
 mod sections;
