@@ -3,7 +3,6 @@ name = "kos-kernel"
 version = "0.1.0"
 edition = "2024"
 
-
 [dependencies]
 kos-derive = { path = "crates/kos-derive" }
 k = { path = "crates/k" }
@@ -125,6 +124,7 @@ restart_secondary = []
 pi5 = []
 # On the Pi 5, use the 3-pin debug connector's UART, not GPIO 14/15's.
 pi5-debug-uart = ["pi5"]
+stracing_enabled = []
 # The browser demo (make web): KOS runs on QEMU compiled to WebAssembly,
 # where Argon2id's usual 19 MiB costs minutes, so passwords get cheap
 # parameters. Only for a demo whose disk is thrown away on reload.

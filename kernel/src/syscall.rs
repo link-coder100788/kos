@@ -1974,13 +1974,13 @@ pub fn syscall_name(num: u64) -> &'static str {
     find_syscall(num).map_or("unknown", |e| e.name.trim_start_matches("syscall_"))
 }
 
-#[inline(always)]
+#[cold]
 fn strace_enter(id: TaskId, num: u64, frame: &SyscallContext) {
     let name = syscall_name(num);
     println!("strace (id {}, num {}): {} .. {} {} {} {}", id, num, name, frame[0], frame[1], frame[2], frame[3]);
 }
 
-#[inline(always)]
+#[cold]
 fn strace_exit(id: TaskId, num: u64, frame: &SyscallContext) {
     println!("strace (id {}, num {}) = {} {}", id, num, frame[0], frame[1]);
 }

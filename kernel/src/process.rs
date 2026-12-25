@@ -1932,6 +1932,7 @@ pub fn is_running(id: TaskId) -> bool {
 }
 
 pub fn is_straced(id: TaskId) -> bool {
+    if !cfg!(feature = "stracing_enabled") { return false; }
     TABLE.lock().processes.iter().any(|p| p.task == id && !p.exited && p.straced)
 }
 
