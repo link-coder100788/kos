@@ -155,6 +155,20 @@ pub fn log_board() {
     log::info!("mailbox: board revision {:#x}: {}, {} MiB RAM", revision, model, 256u32 << (revision >> 20 & 7));
 }
 
+const GET_BOARD_MAC_ADDRESS: u32 = 0x0001_0003;
+
+/// The board's Ethernet MAC address, as the firmware gives it to Linux.
+pub fn board_mac() -> Option<[u8; 6]> {
+    let mut words = [GET_BOARD_MAC_ADDRESS, 8, 0, 0, 0];
+    if !call(&mut words) || words[2] & TAG_ANSWERED == 0 {
+        return None;
+    }
+    let mut mac = [0u8; 6];
+    let bytes = [words[3].to_le_bytes(), words[4].to_le_bytes()].concat();
+    mac.copy_from_slice(&bytes[..6]);
+    (mac != [0; 6] && mac != [0xff; 6]).then_some(mac)
+}
+
 /// What the firmware says about temperature and the CPU clock, for the
 /// `power` command and the clock governor. Each is None if the firmware
 /// didn't answer that tag.

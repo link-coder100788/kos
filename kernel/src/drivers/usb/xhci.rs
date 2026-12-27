@@ -20,6 +20,7 @@ use core::ptr::{read_volatile, write_volatile};
 use crate::arch::timer;
 use crate::mm::frame;
 use crate::mm::layout::phys_to_virt;
+use crate::drivers::dma;
 use super::hid::{self, Hid};
 
 // ---- registers ---------------------------------------------------------------------
@@ -108,33 +109,6 @@ impl Trb {
     }
     fn slot(&self) -> u8 {
         (self.control >> 24) as u8
-    }
-}
-
-/// Cache maintenance for memory the controller reads or writes.
-mod dma {
-    const LINE: usize = 64;
-
-    fn each_line(addr: usize, len: usize, f: impl Fn(usize)) {
-        let mut a = addr & !(LINE - 1);
-        while a < addr + len {
-            f(a);
-            a += LINE;
-        }
-        unsafe { core::arch::asm!("dsb sy") };
-    }
-
-    /// Writes the CPU's cached copy of [addr, addr + len) out to RAM and
-    /// drops it, so the controller reads what the CPU wrote, and the CPU
-    /// next reads what the controller wrote.
-    pub fn clean(addr: usize, len: usize) {
-        each_line(addr, len, |a| unsafe { core::arch::asm!("dc civac, {}", in(reg) a) });
-    }
-
-    /// The same (clean + invalidate is safe both ways): before reading
-    /// what the controller wrote.
-    pub fn invalidate(addr: usize, len: usize) {
-        clean(addr, len)
     }
 }
 

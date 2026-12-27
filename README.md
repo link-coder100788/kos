@@ -89,7 +89,7 @@ make web-serve   # puts build/web together and serves it on http://127.0.0.1:808
 
 ### On a Raspberry Pi 5
 
-KOS also runs on a real Raspberry Pi 5 (any model with 2 GB of RAM or more). For now that means the serial console, the desktop on HDMI, KOS's disk on the SD card, and USB keyboards and mice plugged straight into the Pi's USB ports (not through a hub). There's no network, sound or GPU drawing yet.
+KOS also runs on a real Raspberry Pi 5 (any model with 2 GB of RAM or more). For now that means the serial console, the desktop on HDMI, KOS's disk on the SD card, USB keyboards and mice plugged straight into the Pi's USB ports (not through a hub), and wired Ethernet. There's no wifi, sound or GPU drawing yet.
 
 ```sh
 make sdcard     # build/kos-sd.img: a whole SD card (boot files + a fresh KOS disk)
@@ -127,8 +127,23 @@ How KOS gets the hardware going:
 - KOS uses RAM from 1 GiB to 2 GiB and leaves the first GiB to the firmware.
 - The screen is a framebuffer the firmware hands out through its mailbox (`drivers/mailbox.rs`).
 - The SD card is picked up where the firmware left it (`drivers/sdhci.rs`).
+- Ethernet is RP1's Cadence GEM with a Broadcom BCM54213PE PHY (`drivers/gem.rs`). It's polled every 2 ms, since RP1's interrupts only arrive through PCIe MSI-X. The MAC address comes from the firmware.
 
 `make pi` and `make kos` share `build/kernel.bin`, so each rebuilds it after the other.
+
+#### Ethernet
+
+Plug the Pi into a network with a DHCP server (any home router). `net` at the console shows the link and the address it got, and then everything in "The network" below works as under QEMU, including `ssh` into the Pi. The boot log shows how far it got:
+
+| Log line | Meaning |
+|---|---|
+| `rp1: clock eth ...` | whether the firmware left the MAC's 125 MHz RGMII clock running |
+| `eth0: GEM MID ...` | the MAC answered |
+| `eth0: PHY at MDIO address 1, id 0x600d84a2` | the PHY answered |
+| `eth0: link up, 1000 Mb/s full duplex` | the cable is plugged in and autonegotiation finished |
+| `DHCP: address ...` | frames go both ways |
+
+If the link comes up but DHCP never answers, `stats` shows whether frames are sent and received.
 
 #### Power
 
@@ -853,7 +868,7 @@ kos:/k> k run out.kbin
 - **Memory:** the kernel runs in the higher half (`0xFFFF_FF80_0000_0000` + physical) through TTBR1, with separate permissions for code, read-only data and writable data. The low half (TTBR0) is the running program's own address space (see Programs below). The kernel heap (a free-list allocator that merges freed blocks) and the page frames share all the RAM above the kernel, with no fixed split: the heap starts at 32 MiB and grows upward into free memory when it runs out (and shrinks back when the end of it is free again), while page frames, for page tables and programs, are handed out from the top of RAM down. So the Browser can use most of the 512 MiB, or programs can.
 - **Tasks:** each core that runs tasks has its own preemptive round-robin scheduler, with 10 ms time slices: core 0 runs the kernel's tasks (shell, filesystem, network, UI), and cores 3 and 4 run programs, each new one going to whichever has fewer. (Core 1 runs `std::thread` work and core 2 async work, outside any scheduler.) Tasks block on wait queues until an interrupt or another task wakes them, and waking a task on another core sends that core an interrupt (a GIC SGI) so it switches right away. A core sleeps (`wfi`) when nothing is ready, and it's "tickless" while it does: instead of an interrupt every 10 ms, its timer is set for the earliest deadline among its sleeping tasks (at most 1 s away), so an idle core really stays asleep. CPU accounting counts elapsed time in ticks, so idle stretches still add up. (On the Pi, core 0 keeps ticking, because its tick polls the serial port for input.) Every switch saves the full register state, including floating-point/SIMD registers.
 - **Drivers:** interrupts come through a GICv2. The PL011 UART, virtio-blk and virtio-net raise interrupts; virtio-input provides the keyboard and tablet; the screen is a framebuffer shown through virtio-gpu (2D), or QEMU's ramfb if there's no GPU (`make run-gui DISPLAY_DEV=ramfb`); KOS's own QEMU adds kos-gl, which draws programs' OpenGL with the Mac's GPU (see [3D on the GPU](#3d-on-the-gpu)); the PL031 real-time clock gives the date and time (in UTC, with the host's time zone passed in at boot); random numbers come from ChaCha20, seeded by the CPU's `RNDR` or, on CPUs without it (Apple's, under `hvf`), by virtio-rng.
-- **Network:** a network task owns the virtio-net device and the smoltcp TCP/IP stack. It configures itself over DHCP and handles DNS lookups, HTTP requests and pings for the rest of the kernel, and TCP connections (outgoing, and incoming through listeners) and UDP sockets for programs, each as a small state machine so they don't block each other. HTTPS runs TLS 1.3 (`embedded-tls`) in a separate `tls` task, keyed by the kernel's random number generator (ChaCha20, seeded and reseeded from the CPU's hardware one, `RNDR`, or from virtio-rng on a CPU without it), with the network task carrying its encrypted bytes.
+- **Network:** a network task owns the network device (virtio-net under QEMU, RP1's Ethernet on the Pi) and the smoltcp TCP/IP stack. It configures itself over DHCP and handles DNS lookups, HTTP requests and pings for the rest of the kernel, and TCP connections (outgoing, and incoming through listeners) and UDP sockets for programs, each as a small state machine so they don't block each other. HTTPS runs TLS 1.3 (`embedded-tls`) in a separate `tls` task, keyed by the kernel's random number generator (ChaCha20, seeded and reseeded from the CPU's hardware one, `RNDR`, or from virtio-rng on a CPU without it), with the network task carrying its encrypted bytes.
 - **Browser:** pages are rendered by [lighthouse](kernel/crates/lighthouse), a small HTML/CSS engine ported to `no_std`: parse, style, lay out (with word wrapping), then paint into a display list. The Browser keeps only that list and draws just the part in view. It draws images and form fields itself, as boxes lighthouse leaves room for.
 - **K-AI:** the `kai` crate (`kernel/crates/kai`) runs the model, a tokenizer and transformer written to match the PyTorch original exactly. `kernel/src/assistant` loads it from the disk and turns what it understood into actions.
 - **Desktop:** a compositor in the UI task draws windows into a back buffer and copies only the changed regions to the screen. Each window's contents come from an `App`. Programs talk to it through syscalls.

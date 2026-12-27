@@ -229,6 +229,9 @@ impl<'a> UartCommand<'a> {
                     return;
                 }
                 println!("mac      {:02x?}", st.mac);
+                if let Some(up) = st.link {
+                    println!("link     {}", if up { "up" } else { "down (is the cable plugged in?)" });
+                }
                 match st.address {
                     Some(a) => println!("address  {}", a),
                     None => println!("address  (waiting for DHCP)"),

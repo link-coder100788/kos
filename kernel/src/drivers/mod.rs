@@ -1,6 +1,7 @@
 //! Device drivers.
 
 pub mod display;
+pub mod dma;
 pub mod fw_cfg;
 pub mod input;
 #[cfg(feature = "pi5")]
@@ -11,6 +12,10 @@ pub mod panic_screen;
 pub mod ramfb;
 #[cfg(feature = "pi5")]
 pub mod rng200;
+#[cfg(feature = "pi5")]
+pub mod rp1;
+#[cfg(feature = "pi5")]
+pub mod gem;
 pub mod rtc;
 pub mod uart;
 pub mod usb;

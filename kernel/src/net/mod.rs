@@ -167,6 +167,8 @@ pub fn ping(host: &str) -> Pending<PingResult> {
 pub struct Status {
     pub device: bool,
     pub mac: [u8; 6],
+    /// Whether the cable is plugged in, if the device knows.
+    pub link: Option<bool>,
     pub address: Option<Ipv4Cidr>,
     pub gateway: Option<Ipv4Address>,
     pub dns: Vec<Ipv4Address>,
@@ -1562,18 +1564,52 @@ fn serve_without_device() -> ! {
     }
 }
 
-pub extern "C" fn net_task() -> ! {
-    let Some(mut device) = VirtioNet::init() else {
-        log::info!("no virtio-net device; networking disabled");
-        *STATUS.lock() = Some(Status::default());
-        serve_without_device();
-    };
-    let mac = device.mac_address();
-    NET_BASE.store(device.mmio_base(), Ordering::Release);
-    let slot = ((device.mmio_base() - crate::drivers::virtio::mmio::MMIO_BASE) / crate::drivers::virtio::mmio::MMIO_STRIDE) as u32;
-    gic::register(gic::VIRTIO_IRQ_BASE + slot, net_irq);
-    log::info!("virtio-net at slot {}, mac {:02x?}", slot, mac);
+/// What the net task needs from a network device besides smoltcp's `Device`.
+trait Nic: smoltcp::phy::Device {
+    /// How often to look for received frames, for a device without
+    /// interrupts (None: its interrupt wakes the task).
+    fn poll_interval_ms(&self) -> Option<u64> {
+        None
+    }
+    /// The link's state, when it has changed (None: no news, or a device
+    /// that doesn't know).
+    fn link_changed(&mut self) -> Option<bool> {
+        None
+    }
+}
 
+impl Nic for VirtioNet {}
+
+#[cfg(feature = "pi5")]
+impl Nic for crate::drivers::gem::Gem {
+    fn poll_interval_ms(&self) -> Option<u64> {
+        Some(2)
+    }
+    fn link_changed(&mut self) -> Option<bool> {
+        crate::drivers::gem::Gem::link_changed(self)
+    }
+}
+
+pub extern "C" fn net_task() -> ! {
+    if let Some(device) = VirtioNet::init() {
+        let mac = device.mac_address();
+        NET_BASE.store(device.mmio_base(), Ordering::Release);
+        let slot = ((device.mmio_base() - crate::drivers::virtio::mmio::MMIO_BASE) / crate::drivers::virtio::mmio::MMIO_STRIDE) as u32;
+        gic::register(gic::VIRTIO_IRQ_BASE + slot, net_irq);
+        log::info!("virtio-net at slot {}, mac {:02x?}", slot, mac);
+        run(device, mac);
+    }
+    #[cfg(feature = "pi5")]
+    if let Some(device) = crate::drivers::gem::Gem::init() {
+        let mac = device.mac_address();
+        run(device, mac);
+    }
+    log::info!("no network device; networking disabled");
+    *STATUS.lock() = Some(Status::default());
+    serve_without_device();
+}
+
+fn run<D: Nic>(mut device: D, mac: [u8; 6]) -> ! {
     let config = Config::new(EthernetAddress(mac).into());
     let iface = Interface::new(config, &mut device, smol_now());
     let mut sockets = SocketSet::new(Vec::new());
@@ -1585,6 +1621,13 @@ pub extern "C" fn net_task() -> ! {
 
     let mut ops: Vec<Op> = Vec::new();
     loop {
+        if let Some(up) = device.link_changed() {
+            status.link = Some(up);
+            // Ask for an address again straight away rather than at the
+            // DHCP socket's next retry (a new link may be a new network).
+            stack.sockets.get_mut::<dhcpv4::Socket>(stack.dhcp).reset();
+            *STATUS.lock() = Some(status.clone());
+        }
         stack.iface.poll(smol_now(), &mut device, &mut stack.sockets);
         stack.handle_dhcp(&mut status);
         stack.check_settings(&mut status);
@@ -1615,6 +1658,9 @@ pub extern "C" fn net_task() -> ! {
         let mut delay = stack.iface.poll_delay(smol_now(), &stack.sockets).map_or(1000, |d| d.total_millis());
         if !ops.is_empty() {
             delay = delay.min(50);
+        }
+        if let Some(interval) = device.poll_interval_ms() {
+            delay = delay.min(interval);
         }
         let deadline = timer::deadline_after_ms(delay.max(1));
         NET_WAIT.wait_until_deadline(Some(deadline), || {
