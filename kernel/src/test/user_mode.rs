@@ -378,7 +378,9 @@ fn test_exit_status() {
     assert_eq!(status_within(start(&[movz(0, 42, 0), EXIT]), 2000), 42);
     assert_eq!(status_within(start(&[movz(0, 0x1ff, 0), EXIT]), 2000), 0xff, "kept to 0-255");
     assert_eq!(status_within(start(&[movz(0, 7, 0), RET]), 2000), 0, "returning from _start is exit(0)");
-    assert_eq!(status_within(start(&[BRK]), 2000), process::STATUS_FAULTED);
+    // A fault ends a program without a handler as its signal does on Unix:
+    // brk is SIGTRAP, 128 + 5.
+    assert_eq!(status_within(start(&[BRK]), 2000), 128 + process::SIGTRAP as i32);
     let looping = start(&[LOOP]);
     sleep_ms(20);
     process::kill(looping).unwrap();
@@ -640,6 +642,17 @@ fn tcc_compile(source_path: &str, source: &str, program: &str) -> (i32, String) 
     remove_file(program);
     write_file(source_path, source);
     run_program(TCC, &alloc::format!("-o {} {}", program, source_path), 30_000)
+}
+
+/// Faults are signals (/programs/fault_demo): SIGSEGV with si_addr and
+/// si_code and a ucontext the handler changes to carry on, guard pages
+/// mprotect really protects and the handler opens, write and execute
+/// protection on pages in use, generated code, SIGILL and SIGTRAP, a
+/// thread's stack overflow handled on its sigaltstack, EFAULT for
+/// syscalls, and 139 for a fault without a handler.
+fn test_faults_are_signals() {
+    let (status, printed) = run_program("/programs/fault_demo.elf.b64", "", 30_000);
+    assert_eq!((status, printed.as_str()), (0, "faults ok\n"));
 }
 
 /// C++ (/programs/cxx_demo, against libc++.dylib, libc++abi.dylib and
@@ -2785,6 +2798,7 @@ pub fn run() {
         &test_tcc_builds_dynamic_programs_and_libraries,
         &test_programs_share_library_pages,
         &test_cxx_runs,
+        &test_faults_are_signals,
         &test_packages_are_installed,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,

@@ -16,9 +16,20 @@ __KOS_BEGIN_C
 // stop early with EINTR; other calls finish first (as with SA_RESTART).
 // Only one of each signal is ever pending. Timers (alarm, setitimer,
 // timer_create) send SIGALRM or their own signal. There's no stopping
-// (SIGSTOP ends the program like SIGKILL), and no
-// signals for faults: a bad address or a write to a closed pipe (EPIPE)
-// never sends SIGSEGV or SIGPIPE.
+// (SIGSTOP ends the program like SIGKILL), and a write to a closed pipe
+// fails with EPIPE without sending SIGPIPE.
+//
+// Faults are signals: a bad address or one mprotect forbids (SIGSEGV), a
+// misaligned access (SIGBUS), an undefined instruction (SIGILL) or brk
+// (SIGTRAP) runs the faulting thread's handler at once, with si_addr and
+// si_code (SEGV_MAPERR, SEGV_ACCERR...) saying what happened, and the
+// registers in the ucontext_t (ucontext.h) its SA_SIGINFO handler gets as
+// its third argument. The handler can change them (uc_mcontext.pc, say)
+// and return to carry on from there, or fix what was wrong (mprotect) and
+// return to run the instruction again. Without a handler, or if the
+// thread blocks the signal, the program ends with 128 + its number (139
+// for SIGSEGV). A handler with SA_ONSTACK runs on the thread's alternate
+// stack (sigaltstack), so it can handle the stack itself overflowing.
 
 __KOS_END_C
 #include "sys/types.h"
@@ -69,8 +80,7 @@ typedef unsigned long sigset_t;
 #define NSIG 32
 #define _NSIG NSIG
 
-// sa_flags. SA_RESTART is always so; SA_ONSTACK and SA_NOCLDSTOP change
-// nothing.
+// sa_flags. SA_RESTART is always so; SA_NOCLDSTOP changes nothing.
 #define SA_NOCLDSTOP 1
 #define SA_NOCLDWAIT 2
 #define SA_SIGINFO 4
@@ -87,6 +97,28 @@ typedef unsigned long sigset_t;
 // si_code.
 #define SI_USER 0
 #define SI_KERNEL 0x80
+// SIGSEGV's: nothing mapped there; there, but not allowed.
+#define SEGV_MAPERR 1
+#define SEGV_ACCERR 2
+// SIGBUS's: misaligned; something else.
+#define BUS_ADRALN 1
+#define BUS_ADRERR 2
+#define BUS_OBJERR 3
+// SIGILL's, SIGTRAP's, SIGFPE's.
+#define ILL_ILLOPC 1
+#define TRAP_BRKPT 1
+#define FPE_INTDIV 1
+
+// An alternate signal stack (sigaltstack).
+typedef struct {
+    void* ss_sp;
+    int ss_flags;
+    size_t ss_size;
+} stack_t;
+#define SS_ONSTACK 1
+#define SS_DISABLE 2
+#define MINSIGSTKSZ 2048
+#define SIGSTKSZ 16384
 
 union sigval {
     int sival_int;
@@ -168,6 +200,13 @@ int sigfillset(sigset_t* set);
 int sigaddset(sigset_t* set, int sig);
 int sigdelset(sigset_t* set, int sig);
 int sigismember(const sigset_t* set, int sig);
+
+// Sets (if ss isn't NULL) the calling thread's alternate signal stack,
+// where handlers set up with SA_ONSTACK run, and gets the old one (if old
+// isn't NULL: SS_ONSTACK in its flags if the thread is on it now, and
+// SS_DISABLE if there's none). ss_flags SS_DISABLE removes it. 0, or -1
+// with EPERM (it's on it), ENOMEM (smaller than MINSIGSTKSZ) or EFAULT.
+int sigaltstack(const stack_t* ss, stack_t* old);
 
 // The signal's name ("Interrupt"...).
 char* strsignal(int sig);

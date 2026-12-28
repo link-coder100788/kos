@@ -445,7 +445,7 @@ See `userspace/prog/ui_demo.c` for a program with a window.
 
 #### Exit statuses, file descriptors and pipes
 
-Every program ends with an exit status (0-255): what it passed to `exit`, or 130 if Ctrl+C ended it, 137 if it was killed and 139 if it crashed. `proc_wait(id)` returns it, once the program is gone and whatever it wrote to files is on the disk.
+Every program ends with an exit status (0-255): what it passed to `exit`, or 130 if Ctrl+C ended it, 137 if it was killed, and 128 plus the signal if it crashed without a handler for it: 139 for a bad address (SIGSEGV), 132 for an illegal instruction (SIGILL), 133 for `brk` (SIGTRAP), 135 for a misaligned one (SIGBUS). `proc_wait(id)` returns it, once the program is gone and whatever it wrote to files is on the disk.
 
 A program has its own current folder, where its relative paths start: it begins in the folder of whoever started it (the shell's, or its parent's for `spawn`), and `fs_chdir` (`chdir`) changes it, for it and the programs it starts from then on. `cd` in ksh and in an ssh session does that, so a bare `ls` lists the right folder.
 
@@ -541,9 +541,9 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 13 | path, `struct kos_spawn*` (argv, environment or null for the caller's, `fds[3]`) → task id | `posix_spawn` |
 | | 14 | → the id of the program that started this one, or 0 | `getppid` |
 | | 15 | id, signal → 0 (signal 0 only checks it's there) | `kill`, `raise` |
-| | 16 | dispatcher, handled mask, ignored mask → 0 | `sigaction`, `signal` |
+| | 16 | dispatcher, handled mask, ignored mask, `SA_ONSTACK` mask, `0x55437478` → 0; with that last, the dispatcher gets x0 = the signal, x1 = a `siginfo_t`, x2 = a `ucontext_t`, and faults are signals too (without it, x1 = the registers alone: programs built before it) | `sigaction`, `signal` |
 | | 17 | how (0 block, 1 unblock, 2 set, 3 ask), set → the blocked mask before | `sigprocmask` |
-| | 18 | context → back where the handler interrupted the program | (the libc's dispatcher) |
+| | 18 | `ucontext_t*` → back where the handler interrupted the program, or where it changed the registers to | (the libc's dispatcher) |
 | | 19 | → pending signals | `sigpending` |
 | | 20 | mask → waits for a signal with only mask blocked | `sigsuspend`, `pause` |
 | | 21 | entry, stack, arg, thread pointer, clear_tid → a new thread's id; it runs entry(arg) | `pthread_create` |
@@ -566,6 +566,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 40 | `u64[5]` → 0; replaces the TLS image new threads copy: address, `.tdata` size, size, alignment, offset from the thread pointer | `ld.so` |
 | | 41 | `u64[5]` → 0; the TLS image, as 40 takes it | `pthread_create` |
 | | 42 | buf, max → the length of the absolute path of the file the caller was loaded from | `ld.so` (`$ORIGIN`, `dladdr`) |
+| | 43 | `const stack_t*` new or 0, `stack_t*` old or 0 → 0; the calling thread's alternate signal stack | `sigaltstack` |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
@@ -604,6 +605,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 27 | fd, data, len, `const int* fds`, nfds \| dont_wait << 32 → bytes sent; the descriptors go with them | `sendmsg` (SCM_RIGHTS) |
 | | 28 | fd, buf, max, `int fds[max_fds + 1]`, max_fds \| dont_wait << 32 → bytes read; descriptors sent with them, then -1 (-2: some didn't fit) | `recvmsg` (SCM_RIGHTS) |
 | | 29 | `int fds[2]` → 0; a new pseudo-terminal: `fds[0]` its master, `fds[1]` its slave | `openpty`, `forkpty` |
+| | 31 | fd, buf, max → the length of the open file's absolute path | `fchmod` |
 | | 30 | fd, op, arg → see `TTY_*` in syscall.rs: 0/1 get/set the size (`u16[4]`; setting sends SIGWINCH), 2/3 get/set the foreground process group, 4 make it the caller's controlling terminal, 5 a pty's number | `ioctl(TIOCGWINSZ/TIOCSWINSZ/TIOCSCTTY)`, `tcgetpgrp`, `tcsetpgrp`, `ttyname` |
 | 16 sound | 0 | hz → 0 (a steady tone until the next sound; 0 is silence) | `snd` |
 | | 1 | → 0, once the beep is over | `beep` |
@@ -929,7 +931,7 @@ kos:/k> k run out.kbin
 - **Browser:** pages are rendered by [lighthouse](kernel/crates/lighthouse), a small HTML/CSS engine ported to `no_std`: parse, style, lay out (with word wrapping), then paint into a display list. The Browser keeps only that list and draws just the part in view. It draws images and form fields itself, as boxes lighthouse leaves room for.
 - **K-AI:** the `kai` crate (`kernel/crates/kai`) runs the model, a tokenizer and transformer written to match the PyTorch original exactly. `kernel/src/assistant` loads it from the disk and turns what it understood into actions.
 - **Desktop:** a compositor in the UI task draws windows into a back buffer and copies only the changed regions to the screen. Each window's contents come from an `App`. Programs talk to it through syscalls.
-- **Programs** run in user mode (EL0), each in its own address space (`kernel/src/process.rs`). Its page table is built from page frames as it needs them: its image at `0x5000_0000` (with the dynamic linker below it at `0x4000_0000`, and its libraries in its mmap area), a heap after it whose pages are mapped as it allocates and given back as it frees, and a stack far above that starts at 16 KiB and grows (up to 8 MiB) when the program touches the page below it, with unmapped space in between. So how big a program gets is only limited by free memory, and it only holds what it uses. It can't see the kernel or any other program, and the table's ASID keeps its TLB entries apart, so switching programs needs no TLB flush. Syscalls check every pointer they're handed against the program's memory. A program that touches anything else, or runs a privileged instruction, is killed, along with its windows, and the kernel carries on. Up to 255 run at once (one ASID each); `kill` (or End task) marks a program, and it's removed the next time it would run in user mode, never halfway through a syscall.
+- **Programs** run in user mode (EL0), each in its own address space (`kernel/src/process.rs`). Its page table is built from page frames as it needs them: its image at `0x5000_0000` (with the dynamic linker below it at `0x4000_0000`, and its libraries in its mmap area), a heap after it whose pages are mapped as it allocates and given back as it frees, and a stack far above that starts at 16 KiB and grows (up to 8 MiB) when the program touches the page below it, with unmapped space in between. So how big a program gets is only limited by free memory, and it only holds what it uses. It can't see the kernel or any other program, and the table's ASID keeps its TLB entries apart, so switching programs needs no TLB flush. Syscalls check every pointer they're handed against the program's memory. A program that touches anything else, or runs an undefined or privileged instruction, gets the signal for it (SIGSEGV, SIGBUS, SIGILL, SIGTRAP) on the thread that did it, with the fault's address and its registers, which its handler can change before carrying on (a JVM's null checks and guard pages work this way); without a handler it's killed, along with its windows, and the kernel carries on. Pages of its `mmap` regions are protected as `mprotect` says (no access, read-only, executable), and programs may clean and invalidate caches themselves, to run code they generated. Up to 255 run at once (one ASID each); `kill` (or End task) marks a program, and it's removed the next time it would run in user mode, never halfway through a syscall.
 
 ## Source layout
 

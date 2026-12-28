@@ -76,10 +76,14 @@ pub extern "C" fn rust_sync_handler(frame: &mut TrapFrame) -> *mut TrapFrame {
         return frame;
     }
     if scheduler::is_user_fault(frame) {
+        // A program that handles the fault's signal (SIGSEGV, SIGBUS,
+        // SIGILL, SIGTRAP, SIGFPE) carries on in its handler.
+        if crate::process::fault_signal(frame, ec, esr, far) {
+            return frame;
+        }
         log::error!("program fault: {} (ec={:#x}) at pc {:#x} (lr {:#x}), address {:#x}; killing the program", ec_name(ec), ec, frame.elr, frame.regs[30], far);
         crate::stats::inc(&crate::stats::PROGRAMS_KILLED);
         crate::sound::ui_bonk();
-        crate::process::set_exit_status(crate::process::STATUS_FAULTED);
         crate::process::exit_all_threads();
         return scheduler::exit_current(frame);
     }

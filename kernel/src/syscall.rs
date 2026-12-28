@@ -34,8 +34,17 @@ const MAX_CSTR: usize = 4096;
 // the kernel fault (or read kernel memory). Kernel tasks' pointers are
 // trusted.
 
+/// Whether the calling program's `ptr..ptr+len` (aligned to `align`) is
+/// memory the kernel may write into for it: there, and not mprotect'd
+/// read-only (a kernel write to a page the program may only read would
+/// fault in the kernel). Kernel callers' pointers are trusted.
 fn user_ok(frame: &SyscallContext, ptr: u64, len: usize, align: usize) -> bool {
-    !frame.is_user() || (ptr as usize % align == 0 && crate::process::user_range_ok(ptr as usize, len))
+    !frame.is_user() || (ptr as usize % align == 0 && crate::process::user_range_writable(ptr as usize, len))
+}
+
+/// `user_ok` for memory the kernel only reads: it may be read-only.
+fn user_readable(frame: &SyscallContext, ptr: u64, len: usize) -> bool {
+    !frame.is_user() || crate::process::user_range_ok(ptr as usize, len)
 }
 
 fn user_bytes<'a>(frame: &SyscallContext, ptr: u64, len: u64) -> Option<&'a [u8]> {
@@ -43,7 +52,7 @@ fn user_bytes<'a>(frame: &SyscallContext, ptr: u64, len: u64) -> Option<&'a [u8]
         return Some(&[]);
     }
     let len = usize::try_from(len).ok()?;
-    user_ok(frame, ptr, len, 1).then(|| unsafe { core::slice::from_raw_parts(ptr as *const u8, len) })
+    user_readable(frame, ptr, len).then(|| unsafe { core::slice::from_raw_parts(ptr as *const u8, len) })
 }
 
 fn user_bytes_mut<'a>(frame: &SyscallContext, ptr: u64, len: u64) -> Option<&'a mut [u8]> {
@@ -62,7 +71,7 @@ fn user_str<'a>(frame: &SyscallContext, ptr: u64, len: u64) -> Option<&'a str> {
 fn user_cstr<'a>(frame: &SyscallContext, ptr: u64) -> Option<&'a str> {
     let mut len = 0;
     loop {
-        if len == MAX_CSTR || !user_ok(frame, ptr.checked_add(len as u64)?, 1, 1) {
+        if len == MAX_CSTR || !user_readable(frame, ptr.checked_add(len as u64)?, 1) {
             return None;
         }
         if unsafe { *((ptr as usize + len) as *const u8) } == 0 {
@@ -1548,7 +1557,7 @@ mod proc {
     pub const SPAWN_V: u64 = 13;    // (path, struct kos_spawn*, flags) -> task id; SPAWN_IO with argv and the environment given (see SpawnV)
     pub const PARENT: u64 = 14;     // -> the id of the program that started the caller, or 0
     pub const SIGNAL: u64 = 15;     // (id, sig) -> 0; sends a signal (0: only checks it's there)
-    pub const SIG_SETUP: u64 = 16;  // (dispatcher, handled mask, ignored mask) -> 0
+    pub const SIG_SETUP: u64 = 16;  // (dispatcher, handled mask, ignored mask, on-alternate-stack mask, process::SIG_ABI_UCONTEXT) -> 0
     pub const SIG_MASK: u64 = 17;   // (how, set) -> the blocked mask before; how: 0 block, 1 unblock, 2 set, 3 ask
     pub const SIG_RETURN: u64 = 18; // (context) -> back to where the handler interrupted
     pub const SIG_PENDING: u64 = 19; // -> the pending mask
@@ -1574,12 +1583,13 @@ mod proc {
     pub const DL_INFO: u64 = 39;    // (u64 out[5]) -> 0; for the dynamic linker: the program's base, program headers, their count, entry point, and the linker's own base (all 0 if static)
     pub const TLS_SET: u64 = 40;    // (u64 in[5]) -> 0; replaces the TLS image new threads copy: address, .tdata size, whole size, alignment, offset from the thread pointer
     pub const TLS_LAYOUT: u64 = 41; // (u64 out[5]) -> 0; the TLS image as TLS_SET takes it
+    pub const SIGALTSTACK: u64 = 43; // (const stack_t* new or 0, stack_t* old or 0) -> 0; the calling thread's alternate signal stack
     pub const EXE_PATH: u64 = 42;   // (buf, max) -> the length of the absolute path of the file the caller was loaded from
 
     const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
         SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND, THREAD_CREATE, THREAD_EXIT, FUTEX_WAIT, FUTEX_WAKE,
         THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK, EXEC, TIMER_SET, TIMER_GET,
-        SET_PGID, GET_PGID, SET_SID, GET_SID, SIGNAL_GROUP, DL_INFO, TLS_SET, TLS_LAYOUT, EXE_PATH);
+        SET_PGID, GET_PGID, SET_SID, GET_SID, SIGNAL_GROUP, DL_INFO, TLS_SET, TLS_LAYOUT, EXE_PATH, SIGALTSTACK);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1723,7 +1733,7 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             }
         }
         proc::SIG_SETUP => {
-            crate::process::signal_setup(frame[0] as usize, frame[1] as u32, frame[2] as u32);
+            crate::process::signal_setup(frame[0] as usize, frame[1] as u32, frame[2] as u32, frame[3] as u32, frame[4]);
             0
         }
         proc::SIG_MASK => crate::process::signal_mask(frame[0], frame[1] as u32).map(|m| m as u64).unwrap_or_else(fail),
@@ -1809,6 +1819,30 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             let t = crate::loader::elf::TlsImage { addr: v[0] as usize, filesz: v[1] as usize, memsz: v[2] as usize, align: v[3] as usize, offset: v[4] as usize };
             match crate::process::set_tls_image(t) {
                 Ok(()) => 0,
+                Err(e) => fail(e),
+            }
+        }
+        proc::SIGALTSTACK => {
+            let size = core::mem::size_of::<crate::process::StackT>();
+            let new = if frame[0] == 0 {
+                None
+            } else if user_ok(frame, frame[0], size, 8) {
+                Some(unsafe { (frame[0] as *const crate::process::StackT).read() })
+            } else {
+                frame[0] = fail("bad stack_t");
+                return;
+            };
+            if frame[1] != 0 && !user_ok(frame, frame[1], size, 8) {
+                frame[0] = fail("bad stack_t");
+                return;
+            }
+            match crate::process::sigaltstack(new, frame.sp_el0 as usize) {
+                Ok(old) => {
+                    if frame[1] != 0 {
+                        unsafe { (frame[1] as *mut crate::process::StackT).write(old) };
+                    }
+                    0
+                }
                 Err(e) => fail(e),
             }
         }

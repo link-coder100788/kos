@@ -10,10 +10,13 @@ __KOS_BEGIN_C
 // so reserving a big range is cheap. A file mapping is a private copy of
 // the file read in at mmap (MAP_SHARED writes never reach the file).
 //
-// Protection is simpler than on Unix: an untouched page of a PROT_NONE
-// region faults (the program is ended, as for any bad address), but every
-// page that has been touched can be read and written, whatever mprotect
-// says later, and PROT_EXEC pages can run code.
+// Protection is as on Unix: a page of a PROT_NONE region can't be touched,
+// a page without PROT_WRITE can't be written, and only PROT_EXEC pages can
+// run code; mprotect changes pages already in use too. Breaking the rules
+// is a SIGSEGV with si_code SEGV_ACCERR (see signal.h: a handler can deal
+// with it), and a syscall handed such memory fails with EFAULT. PROT_EXEC
+// alone can be read as well. After writing code to run, call
+// __builtin___clear_cache on it.
 
 __KOS_END_C
 #include "sys/types.h"
@@ -54,8 +57,8 @@ __KOS_BEGIN_C
 void* mmap(void* addr, size_t len, int prot, int flags, int fd, off_t offset);
 // Unmaps addr..addr+len (page-aligned addr), freeing its memory. 0, or -1.
 int munmap(void* addr, size_t len);
-// Changes the protection of addr..addr+len (see above). 0, or -1 with
-// ENOMEM if part of it isn't mapped.
+// Changes the protection of addr..addr+len (see above), touched pages
+// included. 0, or -1 with ENOMEM if part of it isn't mapped by mmap.
 int mprotect(void* addr, size_t len, int prot);
 // MADV_DONTNEED and MADV_FREE free the pages; other advice is ignored.
 int madvise(void* addr, size_t len, int advice);

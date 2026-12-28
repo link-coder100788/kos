@@ -291,7 +291,7 @@ pub fn map_file(fd: u64, offset: usize, len: usize, addr: usize) -> Result<(), &
             p.memory.map_frame(va, pa, flags);
             // Read-only, so the first write copies it.
             if let Some(entry) = p.memory.space.page_entry(va) {
-                p.memory.space.set_page_entry(va, mmu::entry_with(entry, pa, false));
+                p.memory.space.set_page_entry(va, prot_entry(entry, prot, true));
             }
             p.memory.cow.insert(va);
         }
@@ -644,6 +644,12 @@ struct Process {
     sig_ignored: u32,
     /// Where the libc's handler dispatcher is (0: none set up).
     sig_entry: usize,
+    /// Signals whose handler runs on the thread's alternate stack (SA_ONSTACK).
+    sig_onstack: u32,
+    /// Which signal frame its libc's dispatcher takes (SIG_SETUP): 0, a
+    /// program built before 2026-12-28 (`LegacySigContext` in x1, and no
+    /// fault signals); SIG_ABI_UCONTEXT, a siginfo_t and a ucontext_t.
+    sig_abi: u64,
     /// Counted in PENDING_PROGRAMS: something is pending for it or one of
     /// its threads.
     sig_counted: bool,
@@ -679,11 +685,13 @@ struct Thread {
     sig_waiting: u32,
     /// Where to write 0 (and futex-wake) when it ends, for pthread_join.
     clear_tid: usize,
+    /// Its alternate signal stack (sigaltstack): start and size, 0 for none.
+    alt_stack: (usize, usize),
 }
 
 impl Thread {
     fn new(tid: TaskId, blocked: u32) -> Self {
-        Self { tid, sig_pending: 0, sig_blocked: blocked, sig_restore: None, sig_waiting: 0, clear_tid: 0 }
+        Self { tid, sig_pending: 0, sig_blocked: blocked, sig_restore: None, sig_waiting: 0, clear_tid: 0, alt_stack: (0, 0) }
     }
 }
 
@@ -946,6 +954,8 @@ fn start_with(new: NewProcess, entry: usize, image_end: usize, tp: usize, strace
             sig_handled: 0,
             sig_ignored: 0,
             sig_entry: 0,
+            sig_onstack: 0,
+            sig_abi: 0,
             sig_counted: false,
             threads: alloc::vec![Thread::new(task, 0)],
             windows: Vec::new(),
@@ -1145,7 +1155,14 @@ pub fn grow_stack(va: usize) -> bool {
 /// `va`, which is mapped read-only: if `fork` shared that page, gives the
 /// program its own copy and returns true, so the write can be tried again.
 pub fn cow_fault(va: usize) -> bool {
-    with_current(|p| p.memory.make_private(page_down(va))).unwrap_or(false)
+    with_current(|p| {
+        // A page of a region that may not be written (mprotect) stays
+        // read-only: the write is a fault.
+        if (MMAP_BASE..MMAP_LIMIT).contains(&va) && !map_prot(&p.maps, va).is_some_and(|prot| prot & PROT_WRITE != 0) {
+            return false;
+        }
+        p.memory.make_private(page_down(va))
+    }).unwrap_or(false)
 }
 
 // ---- fork -----------------------------------------------------------------------
@@ -1208,6 +1225,8 @@ pub fn fork(frame: &crate::scheduler::task::TrapFrame) -> Result<TaskId, &'stati
             sig_handled: p.sig_handled,
             sig_ignored: p.sig_ignored,
             sig_entry: p.sig_entry,
+            sig_onstack: p.sig_onstack,
+            sig_abi: p.sig_abi,
             sig_counted: false,
             threads: alloc::vec![Thread::new(task, blocked)],
             windows: Vec::new(),
@@ -1276,6 +1295,8 @@ pub fn exec(new: NewProcess, entry: usize, image_end: usize, tp: usize, frame: &
         p.maps.clear();
         p.sig_handled = 0;
         p.sig_entry = 0;
+        p.sig_onstack = 0;
+        p.sig_abi = 0;
         p.http = None;
         // POSIX timers go; alarm's stays (POSIX).
         crate::timers::forget(pid, true);
@@ -1321,8 +1342,18 @@ fn map_prot(maps: &BTreeMap<usize, (usize, u8)>, va: usize) -> Option<u8> {
     maps.range(..=va).next_back().map(|(&s, &(l, p))| (s, l, p)).filter(|&(s, l, _)| va < s + l).map(|(_, _, p)| p)
 }
 
+/// How a page of a region with `prot` is mapped when it's first touched.
+/// (PROT_NONE pages are never mapped that way: touching one faults.)
 fn map_flags(prot: u8) -> MapFlags {
-    if prot & PROT_EXEC != 0 { MapFlags::USER_RWX } else { MapFlags::USER_RW }
+    MapFlags { writable: prot & PROT_WRITE != 0, executable: prot & PROT_EXEC != 0, ..MapFlags::USER_RW }
+}
+
+/// A mapped page's entry for a region with `prot`: a copy-on-write page
+/// (`cow`) stays read-only until it's copied, even where writes are
+/// allowed. PROT_EXEC alone is readable too (AArch64 user pages that can
+/// run can be read).
+fn prot_entry(entry: u64, prot: u8, cow: bool) -> u64 {
+    mmu::entry_user_access(entry, prot != 0, prot & PROT_WRITE != 0 && !cow, prot & PROT_EXEC != 0)
 }
 
 /// Adds a region of `len` bytes with `prot` to the calling program: at
@@ -1394,7 +1425,21 @@ pub fn mprotect(addr: usize, len: usize, prot: u8) -> Result<(), &'static str> {
         for (s, l, old) in inside {
             p.maps.insert(s, (l, if ok { prot } else { old }));
         }
-        if ok { Ok(()) } else { Err("not all mapped") }
+        if !ok {
+            return Err("not all mapped");
+        }
+        // Pages already touched change too.
+        let pages: Vec<usize> = p.memory.pages.range(addr..end).map(|(&va, _)| va).collect();
+        for va in &pages {
+            if let Some(entry) = p.memory.space.page_entry(*va) {
+                let cow = p.memory.cow.contains(va);
+                p.memory.space.set_page_entry(*va, prot_entry(entry, prot, cow));
+            }
+        }
+        if !pages.is_empty() {
+            mmu::flush_asid(p.asid);
+        }
+        Ok(())
     }).unwrap_or(Err("not a program"))
 }
 
@@ -1460,9 +1505,14 @@ pub fn mmap_fault(va: usize) -> bool {
 // A program's libc tells the kernel where its dispatcher is and which
 // signals it handles or ignores. A handled signal is delivered just before
 // the program next returns to user mode: its registers are saved on its
-// stack (a SigContext), and it carries on in the dispatcher with x0 = the
-// signal and x1 = the context, which calls the handler and then
-// SIGNAL_RETURN with the context to go back to where it was.
+// stack (or its alternate signal stack) in a signal frame, a siginfo_t and
+// a ucontext_t, and it carries on in the dispatcher with x0 = the signal,
+// x1 = the siginfo_t and x2 = the ucontext_t, which calls the handler and
+// then SIGNAL_RETURN with the ucontext_t to go back to where it was (or
+// where the handler changed it to). A fault (a bad address, an undefined
+// instruction, brk) is a signal too (`fault_signal`), delivered at once
+// to the thread that faulted if it handles it; else the program ends, as
+// it always did.
 
 pub const SIGHUP: u32 = 1;
 pub const SIGINT: u32 = 2;
@@ -1486,21 +1536,116 @@ pub static SIGNALLED: WaitQueue = WaitQueue::new();
 /// needn't look.
 static PENDING_PROGRAMS: AtomicUsize = AtomicUsize::new(0);
 
-/// What a signal handler's stack holds: the interrupted registers.
+/// SIG_SETUP's fifth argument from a libc whose dispatcher takes a
+/// SigFrame (x1 = its siginfo_t, x2 = its ucontext_t). Programs built
+/// before it (statically linked, like Erlang's runtime or what tcc built)
+/// pass nothing there and keep getting a LegacySigContext.
+pub const SIG_ABI_UCONTEXT: u64 = 0x5543_7478; // "UCtx"
+
+/// The signal frame before SIG_ABI_UCONTEXT: the interrupted registers,
+/// with x1 pointing at it.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SigContext {
+struct LegacySigContext {
     regs: [u64; 31],
     elr: u64,
     spsr: u64,
     sp: u64,
     fpcr: u64,
     fpsr: u64,
-    /// The blocked mask to go back to.
     blocked: u64,
     _pad: u64,
     q: [u128; 32],
 }
+
+/// What the kernel tells a handler about a signal: libc's siginfo_t.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SigInfo {
+    pub signo: i32,
+    pub errno: i32,
+    /// SI_USER for one a program sent; for a fault, what kind (SEGV_MAPERR...).
+    pub code: i32,
+    pub pid: i32,
+    pub uid: u32,
+    pub status: i32,
+    /// For a fault: the address that faulted (the instruction, for SIGILL).
+    pub addr: u64,
+    pub value: u64,
+}
+
+/// libc's stack_t.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct StackT {
+    pub sp: u64,
+    pub flags: i32,
+    _pad: i32,
+    pub size: u64,
+}
+
+/// The interrupted registers, as libc's mcontext_t (Linux's field names).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MContext {
+    /// For a fault, the address (FAR); else 0.
+    pub fault_address: u64,
+    pub regs: [u64; 31],
+    pub sp: u64,
+    pub pc: u64,
+    pub pstate: u64,
+    pub fpsr: u64,
+    pub fpcr: u64,
+    _pad: u64,
+    pub vregs: [u128; 32],
+}
+
+/// libc's ucontext_t: what a handler gets as its third argument, and may
+/// change: the program carries on from these registers (and with this
+/// mask) when the handler returns (SIG_RETURN).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct UContext {
+    pub flags: u64,
+    pub link: u64,
+    pub stack: StackT,
+    /// The signals blocked before the handler (restored after it).
+    pub sigmask: u64,
+    _pad: u64,
+    pub mcontext: MContext,
+}
+
+/// What delivering a signal puts on the stack the handler runs on.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SigFrame {
+    info: SigInfo,
+    _pad: u64,
+    uc: UContext,
+}
+
+const _: () = assert!(core::mem::size_of::<SigInfo>() == 40);
+const _: () = assert!(core::mem::offset_of!(UContext, mcontext) == 64);
+const _: () = assert!(core::mem::offset_of!(MContext, vregs) == 304);
+const _: () = assert!(core::mem::offset_of!(SigFrame, uc) == 48);
+
+// si_code for faults, as on Linux.
+pub const SI_USER: i32 = 0;
+pub const SI_KERNEL: i32 = 0x80;
+pub const SEGV_MAPERR: i32 = 1;
+pub const SEGV_ACCERR: i32 = 2;
+pub const BUS_ADRALN: i32 = 1;
+pub const BUS_OBJERR: i32 = 3;
+pub const ILL_ILLOPC: i32 = 1;
+pub const TRAP_BRKPT: i32 = 1;
+pub const SIGILL: u32 = 4;
+pub const SIGTRAP: u32 = 5;
+pub const SIGBUS: u32 = 7;
+pub const SIGFPE: u32 = 8;
+pub const SIGSEGV: u32 = 11;
+/// sigaltstack's flags.
+const SS_ONSTACK: i32 = 1;
+const SS_DISABLE: i32 = 2;
 
 /// Keeps PENDING_PROGRAMS right after `p`'s or its threads' pending
 /// masks change.
@@ -1678,9 +1823,11 @@ pub fn signal_pending() -> bool {
 
 /// The calling program's libc: its dispatcher, and which signals it
 /// handles and ignores.
-pub fn signal_setup(entry: usize, handled: u32, ignored: u32) {
+pub fn signal_setup(entry: usize, handled: u32, ignored: u32, onstack: u32, abi: u64) {
     with_current(|p| {
         p.sig_entry = entry;
+        p.sig_onstack = onstack;
+        p.sig_abi = if abi == SIG_ABI_UCONTEXT { abi } else { 0 };
         p.sig_handled = handled & !SIG_UNCATCHABLE;
         p.sig_ignored = ignored & !SIG_UNCATCHABLE & !p.sig_handled;
         // What's pending and now ignored goes away.
@@ -1787,70 +1934,274 @@ pub fn deliver_signal(frame: &mut crate::scheduler::task::TrapFrame) {
     if PENDING_PROGRAMS.load(Ordering::Acquire) == 0 || !frame.is_user() {
         return;
     }
-    let size = core::mem::size_of::<SigContext>();
-    let sp = (frame.sp_el0 as usize).wrapping_sub(size) & !15;
-    // The stack may need to grow to fit it.
-    if sp >= STACK_LIMIT && sp < STACK_TOP {
-        let mapped = with_current(|p| p.memory.is_mapped(sp, size)).unwrap_or(false);
-        if !mapped && !grow_stack(sp) {
-            return;
-        }
-    } else if (MMAP_BASE..MMAP_LIMIT).contains(&sp) {
-        // A thread's stack, from mmap.
-        fault_in_maps(sp, size);
-    }
-    with_current_thread(|p, i| {
+    // Which signal, if any (taken off the pending list only once its frame
+    // is on the stack).
+    let Some(Some((sig, mine))) = with_current_thread(|p, i| {
         let blocked = p.threads[i].sig_blocked;
         let mine = p.threads[i].sig_pending & !blocked;
         let deliverable = mine | (p.sig_pending & !blocked);
         if deliverable == 0 || p.sig_entry == 0 {
-            return;
+            return None;
         }
         let sig = deliverable.trailing_zeros();
-        let ctx = SigContext {
+        Some((sig, mine & (1 << sig) != 0))
+    }) else { return };
+    let info = SigInfo { signo: sig as i32, code: SI_USER, ..Default::default() };
+    if push_signal_frame(frame, sig, &info, 0) {
+        with_current_thread(|p, i| {
+            if mine {
+                p.threads[i].sig_pending &= !(1 << sig);
+            } else {
+                p.sig_pending &= !(1 << sig);
+            }
+            update_pending(p);
+        });
+    }
+}
+
+/// Where the calling thread's handler for `sig` runs: just below `sp`, or
+/// at the top of its alternate stack if `sig` asked for it (SA_ONSTACK)
+/// and it isn't on it already. Returns where the frame goes, and the
+/// stack_t that describes the alternate stack (for uc_stack).
+fn signal_stack(sig: u32, sp: usize, size: usize) -> Option<(usize, StackT)> {
+    with_current_thread(|p, i| {
+        let (alt, alt_size) = p.threads[i].alt_stack;
+        let on_alt = alt_size != 0 && sp > alt && sp <= alt + alt_size;
+        let mut st = StackT { sp: alt as u64, flags: if alt_size == 0 { SS_DISABLE } else if on_alt { SS_ONSTACK } else { 0 }, _pad: 0, size: alt_size as u64 };
+        let top = if alt_size != 0 && !on_alt && p.sig_onstack & (1 << sig) != 0 {
+            st.flags = SS_ONSTACK;
+            alt + alt_size
+        } else {
+            sp
+        };
+        (top.wrapping_sub(size) & !15, st)
+    })
+}
+
+/// Makes sure `va..va+len` of the calling program is there to write the
+/// signal frame to (growing the stack, or mapping mmap pages).
+fn signal_frame_room(va: usize, len: usize) -> bool {
+    if va >= STACK_LIMIT && va < STACK_TOP {
+        let mapped = with_current(|p| p.memory.is_mapped(va, len)).unwrap_or(false);
+        if !mapped && !grow_stack(va) {
+            return false;
+        }
+    } else if (MMAP_BASE..MMAP_LIMIT).contains(&va) {
+        fault_in_maps(va, len);
+    }
+    user_range_writable(va, len)
+}
+
+/// Starts the calling thread's handler for `sig`: saves its registers in a
+/// signal frame (a siginfo_t, `info`, and a ucontext_t) on the handler's
+/// stack, blocks `sig`, and carries on in libc's dispatcher with x0 = sig,
+/// x1 = the siginfo_t and x2 = the ucontext_t. `fault_address` goes in the
+/// ucontext's mcontext. False if the frame can't be written (the stack
+/// overflowed, say), and nothing changed.
+fn push_signal_frame(frame: &mut crate::scheduler::task::TrapFrame, sig: u32, info: &SigInfo, fault_address: u64) -> bool {
+    if with_current(|p| p.sig_abi).unwrap_or(0) != SIG_ABI_UCONTEXT {
+        return push_legacy_frame(frame, sig);
+    }
+    let size = core::mem::size_of::<SigFrame>();
+    let Some((sp, stack)) = signal_stack(sig, frame.sp_el0 as usize, size) else { return false };
+    if !signal_frame_room(sp, size) {
+        return false;
+    }
+    with_current_thread(|p, i| {
+        if p.sig_entry == 0 {
+            return false;
+        }
+        let blocked = p.threads[i].sig_blocked;
+        let restore = p.threads[i].sig_restore.take().unwrap_or(blocked);
+        let sf = SigFrame {
+            info: *info,
+            _pad: 0,
+            uc: UContext {
+                flags: 0,
+                link: 0,
+                stack,
+                sigmask: restore as u64,
+                _pad: 0,
+                mcontext: MContext {
+                    fault_address,
+                    regs: frame.regs,
+                    sp: frame.sp_el0,
+                    pc: frame.elr,
+                    pstate: frame.spsr,
+                    fpsr: frame.fpsr,
+                    fpcr: frame.fpcr,
+                    _pad: 0,
+                    vregs: frame.q,
+                },
+            },
+        };
+        let bytes = unsafe { core::slice::from_raw_parts(&sf as *const SigFrame as *const u8, size) };
+        if !p.memory.is_mapped(sp, size) || !p.memory.write(sp, bytes) {
+            p.threads[i].sig_restore = Some(restore).filter(|&r| r != blocked);
+            return false;
+        }
+        p.threads[i].sig_blocked |= 1 << sig;
+        frame.regs[0] = sig as u64;
+        frame.regs[1] = sp as u64;
+        frame.regs[2] = (sp + core::mem::offset_of!(SigFrame, uc)) as u64;
+        frame.sp_el0 = sp as u64;
+        frame.elr = p.sig_entry as u64;
+        true
+    }).unwrap_or(false)
+}
+
+/// `push_signal_frame` for a program whose libc predates SIG_ABI_UCONTEXT:
+/// the registers alone, below its stack pointer, at x1.
+fn push_legacy_frame(frame: &mut crate::scheduler::task::TrapFrame, sig: u32) -> bool {
+    let size = core::mem::size_of::<LegacySigContext>();
+    let sp = (frame.sp_el0 as usize).wrapping_sub(size) & !15;
+    if !signal_frame_room(sp, size) {
+        return false;
+    }
+    with_current_thread(|p, i| {
+        if p.sig_entry == 0 {
+            return false;
+        }
+        let blocked = p.threads[i].sig_blocked;
+        let restore = p.threads[i].sig_restore.take().unwrap_or(blocked);
+        let ctx = LegacySigContext {
             regs: frame.regs,
             elr: frame.elr,
             spsr: frame.spsr,
             sp: frame.sp_el0,
             fpcr: frame.fpcr,
             fpsr: frame.fpsr,
-            blocked: p.threads[i].sig_restore.take().unwrap_or(blocked) as u64,
+            blocked: restore as u64,
             _pad: 0,
             q: frame.q,
         };
-        let bytes = unsafe { core::slice::from_raw_parts(&ctx as *const SigContext as *const u8, size) };
+        let bytes = unsafe { core::slice::from_raw_parts(&ctx as *const LegacySigContext as *const u8, size) };
         if !p.memory.is_mapped(sp, size) || !p.memory.write(sp, bytes) {
-            return;
+            p.threads[i].sig_restore = Some(restore).filter(|&r| r != blocked);
+            return false;
         }
-        if mine & (1 << sig) != 0 {
-            p.threads[i].sig_pending &= !(1 << sig);
-        } else {
-            p.sig_pending &= !(1 << sig);
-        }
-        update_pending(p);
         p.threads[i].sig_blocked |= 1 << sig;
         frame.regs[0] = sig as u64;
         frame.regs[1] = sp as u64;
         frame.sp_el0 = sp as u64;
         frame.elr = p.sig_entry as u64;
-    });
+        true
+    }).unwrap_or(false)
 }
 
-/// SIGNAL_RETURN: puts back the registers a handler's context (at `ctx`,
-/// in the calling program, already checked) saved. Only the condition
-/// flags of its spsr are taken, so it stays in user mode.
-pub fn signal_return(frame: &mut crate::scheduler::task::TrapFrame, ctx: usize) {
-    let c = unsafe { (ctx as *const SigContext).read() };
-    frame.regs = c.regs;
-    frame.elr = c.elr;
-    frame.spsr = (frame.spsr & !0xf000_0000) | (c.spsr & 0xf000_0000);
-    frame.sp_el0 = c.sp;
-    frame.fpcr = c.fpcr;
-    frame.fpsr = c.fpsr;
-    frame.q = c.q;
-    with_current_thread(|p, i| p.threads[i].sig_blocked = c.blocked as u32 & !SIG_UNCATCHABLE);
+/// A program faulted (exception class `ec`, syndrome `esr`, fault address
+/// `far`): if it handles the signal that fault means, and the faulting
+/// thread doesn't block it, starts the handler and returns true. Otherwise
+/// (or if the handler can't be started) false: the program is ended. The
+/// handler may fix things and return (the instruction runs again), or
+/// change uc_mcontext.pc to carry on elsewhere.
+pub fn fault_signal(frame: &mut crate::scheduler::task::TrapFrame, ec: u64, esr: u64, far: u64) -> bool {
+    let (sig, mut code, addr) = fault_kind(ec, esr, far, frame.elr);
+    // Inside a mapped region (a PROT_NONE page never touched, say), it's
+    // an access the protection forbids, as on Linux.
+    if sig == SIGSEGV && code == SEGV_MAPERR && with_current(|p| map_prot(&p.maps, far as usize).is_some()).unwrap_or(false) {
+        code = SEGV_ACCERR;
+    }
+    // (A program whose libc predates fault signals can't take them.)
+    let handled = with_current_thread(|p, i| {
+        p.sig_abi == SIG_ABI_UCONTEXT && p.sig_entry != 0 && p.sig_handled & (1 << sig) != 0 && p.threads[i].sig_blocked & (1 << sig) == 0
+    }).unwrap_or(false);
+    if !handled {
+        set_exit_status(128 + sig as i32);
+        return false;
+    }
+    let info = SigInfo { signo: sig as i32, code, addr, ..Default::default() };
+    if push_signal_frame(frame, sig, &info, far) {
+        return true;
+    }
+    set_exit_status(128 + sig as i32);
+    false
+}
+
+/// The signal, si_code and si_addr for a fault.
+fn fault_kind(ec: u64, esr: u64, far: u64, pc: u64) -> (u32, i32, u64) {
+    let fsc = esr & 0x3f;
+    match ec {
+        // Data and instruction aborts.
+        0x24 | 0x20 => match fsc {
+            0x21 => (SIGBUS, BUS_ADRALN, far),
+            0x04..=0x07 => (SIGSEGV, SEGV_MAPERR, far),
+            0x08..=0x0f => (SIGSEGV, SEGV_ACCERR, far),
+            _ => (SIGBUS, BUS_OBJERR, far),
+        },
+        // PC or SP misaligned.
+        0x22 | 0x26 => (SIGBUS, BUS_ADRALN, if ec == 0x22 { pc } else { far }),
+        // brk.
+        0x3c => (SIGTRAP, TRAP_BRKPT, pc),
+        // A trapped floating-point exception.
+        0x2c => (SIGFPE, SI_KERNEL, pc),
+        // An undefined instruction, or a system register EL0 may not use.
+        _ => (SIGILL, ILL_ILLOPC, pc),
+    }
+}
+
+/// SIG_RETURN: puts back the registers the ucontext at `uc` (in the
+/// calling program, already checked) holds, as the handler left them, and
+/// its signal mask. Only the condition flags of pstate are taken, so it
+/// stays in user mode.
+pub fn signal_return(frame: &mut crate::scheduler::task::TrapFrame, uc: usize) {
+    if with_current(|p| p.sig_abi).unwrap_or(0) != SIG_ABI_UCONTEXT {
+        let c = unsafe { (uc as *const LegacySigContext).read() };
+        frame.regs = c.regs;
+        frame.elr = c.elr;
+        frame.spsr = (frame.spsr & !0xf000_0000) | (c.spsr & 0xf000_0000);
+        frame.sp_el0 = c.sp;
+        frame.fpcr = c.fpcr;
+        frame.fpsr = c.fpsr;
+        frame.q = c.q;
+        with_current_thread(|p, i| p.threads[i].sig_blocked = c.blocked as u32 & !SIG_UNCATCHABLE);
+        apply_default_signals();
+        return;
+    }
+    let c = unsafe { (uc as *const UContext).read() };
+    let m = c.mcontext;
+    frame.regs = m.regs;
+    frame.elr = m.pc;
+    frame.spsr = (frame.spsr & !0xf000_0000) | (m.pstate & 0xf000_0000);
+    frame.sp_el0 = m.sp;
+    frame.fpcr = m.fpcr;
+    frame.fpsr = m.fpsr;
+    frame.q = m.vregs;
+    with_current_thread(|p, i| p.threads[i].sig_blocked = c.sigmask as u32 & !SIG_UNCATCHABLE);
     apply_default_signals();
 }
+
+/// sigaltstack for the calling thread: `new` (if Some) becomes its
+/// alternate signal stack (sp, size; size 0 or SS_DISABLE: none). Returns
+/// what it had, with SS_ONSTACK if `sp` (the thread's) is on it. Fails if
+/// it's on it (it can't be changed then) or the new one is too small.
+pub fn sigaltstack(new: Option<StackT>, sp: usize) -> Result<StackT, &'static str> {
+    with_current_thread(|p, i| {
+        let (alt, size) = p.threads[i].alt_stack;
+        let on = size != 0 && sp > alt && sp <= alt + size;
+        let old = StackT { sp: alt as u64, flags: if size == 0 { SS_DISABLE } else if on { SS_ONSTACK } else { 0 }, _pad: 0, size: size as u64 };
+        if let Some(n) = new {
+            if on {
+                return Err("on the alternate stack");
+            }
+            if n.flags & SS_DISABLE != 0 {
+                p.threads[i].alt_stack = (0, 0);
+            } else {
+                if (n.size as usize) < SIG_STACK_MIN {
+                    return Err("stack too small");
+                }
+                p.threads[i].alt_stack = (n.sp as usize, n.size as usize);
+            }
+        }
+        Ok(old)
+    }).ok_or("not a program")?
+}
+
+/// The smallest alternate signal stack (MINSIGSTKSZ): room for a frame.
+pub const SIG_STACK_MIN: usize = 2048;
+
+/// The most SIG_RETURN reads (either frame's registers).
+pub const SIG_CONTEXT_SIZE: usize = if core::mem::size_of::<UContext>() > core::mem::size_of::<LegacySigContext>() { core::mem::size_of::<UContext>() } else { core::mem::size_of::<LegacySigContext>() };
 
 // ---- threads ----------------------------------------------------------------------
 
@@ -1989,9 +2340,6 @@ pub fn futex_wake(addr: usize, n: u32) -> u32 {
 fn futex_forget(pid: TaskId) {
     FUTEX_WAITERS.lock().retain(|w| w.pid != pid);
 }
-
-/// How big a SigContext is, for checking the pointer SIGNAL_RETURN gets.
-pub const SIG_CONTEXT_SIZE: usize = core::mem::size_of::<SigContext>();
 
 /// The calling program's (free, total) heap bytes, counting the memory its
 /// heap could still grow into.
@@ -2452,8 +2800,29 @@ pub fn user_range_ok(ptr: usize, len: usize) -> bool {
     let Some(end) = ptr.checked_add(len) else { return false };
     let mapped = || with_current(|p| p.memory.is_mapped(ptr, len)).unwrap_or(false);
     // A buffer on the stack, below where the program has touched yet.
-    mapped() || (ptr >= STACK_LIMIT && end <= STACK_TOP && grow_stack(ptr) && mapped())
-        || (ptr >= MMAP_BASE && end <= MMAP_LIMIT && fault_in_maps(ptr, len) && mapped())
+    let there = mapped() || (ptr >= STACK_LIMIT && end <= STACK_TOP && grow_stack(ptr) && mapped())
+        || (ptr >= MMAP_BASE && end <= MMAP_LIMIT && fault_in_maps(ptr, len) && mapped());
+    // ...and the program may read it (not PROT_NONE).
+    there && user_range_has(ptr, end, |prot| prot != 0)
+}
+
+/// `user_range_ok`, for memory the kernel writes into: the program may
+/// write it too (not mprotect'd read-only). Copy-on-write pages count:
+/// the kernel's write copies them.
+pub fn user_range_writable(ptr: usize, len: usize) -> bool {
+    let len = len.max(1);
+    user_range_ok(ptr, len) && user_range_has(ptr, ptr + len, |prot| prot & PROT_WRITE != 0)
+}
+
+/// Whether every page of `start..end` in the mmap area has a protection
+/// `ok` accepts (other memory, the image, heap and stack, always does).
+fn user_range_has(start: usize, end: usize, ok: impl Fn(u8) -> bool) -> bool {
+    if end <= MMAP_BASE || start >= MMAP_LIMIT {
+        return true;
+    }
+    with_current(|p| {
+        (page_down(start.max(MMAP_BASE))..end.min(MMAP_LIMIT)).step_by(PAGE_SIZE).all(|va| map_prot(&p.maps, va).is_some_and(&ok))
+    }).unwrap_or(true)
 }
 
 /// Sends SIGTERM and then SIGKILL

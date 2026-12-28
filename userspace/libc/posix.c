@@ -3,6 +3,7 @@
 // termios.h and sys/ioctl.h, sys/resource.h, sys/times.h, dlfcn.h,
 // sched.h, and unistd.h's odds and ends.
 
+#include "ucontext.h"
 #include "sys/kos_dl.h"
 #include "link.h"
 #include "sys/mman.h"
@@ -397,13 +398,20 @@ static int sig_ok(int sig) {
     return sig > 0 && sig < NSIG;
 }
 
-// The kernel calls this, on the program's stack, to run sig's handler; ctx
-// holds the interrupted registers, which SIG_RETURN puts back.
-static void dispatch(int sig, void* ctx) {
+static void sync_kernel(void);
+
+// The kernel calls this, on the handler's stack, to run sig's handler:
+// info is what it says about the signal (for a fault, si_addr and
+// si_code), uc the interrupted registers, which SIG_RETURN puts back (as
+// the handler left them).
+static void dispatch(int sig, siginfo_t* info, ucontext_t* uc) {
     struct sigaction a = actions[sig];
     if (a.sa_flags & SA_RESETHAND) {
         actions[sig].sa_handler = SIG_DFL;
         actions[sig].sa_flags &= ~SA_SIGINFO;
+        // At once: a fault that happens again must end the program, not
+        // come back here.
+        sync_kernel();
     }
     // The kernel blocked sig; sa_mask joins it, and SA_NODEFER lifts it.
     if (a.sa_mask) KOS_SVC(0xd, 17, SIG_BLOCK, a.sa_mask, 0, 0, 0);
@@ -411,29 +419,42 @@ static void dispatch(int sig, void* ctx) {
     // The handler's errno doesn't leak into the code it interrupted.
     int saved = errno;
     if (a.sa_flags & SA_SIGINFO) {
-        siginfo_t info;
-        memset(&info, 0, sizeof info);
-        info.si_signo = sig;
-        info.si_code = SI_USER;
-        if (a.sa_sigaction) a.sa_sigaction(sig, &info, ctx);
+        if (a.sa_sigaction) a.sa_sigaction(sig, info, uc);
     } else if (a.sa_handler != SIG_DFL && a.sa_handler != SIG_IGN) {
         a.sa_handler(sig);
     }
     errno = saved;
-    KOS_SVC(0xd, 18, ctx, 0, 0, 0, 0);
+    KOS_SVC(0xd, 18, uc, 0, 0, 0, 0);
     for (;;) {}  // SIG_RETURN doesn't come back here
 }
 
-// Tells the kernel which signals have handlers and which are ignored.
+// Tells the kernel which signals have handlers, which are ignored, and
+// which handlers run on the alternate stack (SA_ONSTACK).
 static void sync_kernel(void) {
-    unsigned long handled = 0, ignored = 0;
+    unsigned long handled = 0, ignored = 0, onstack = 0;
     for (int i = 1; i < NSIG; i++) {
         int has_handler = actions[i].sa_flags & SA_SIGINFO ? actions[i].sa_sigaction != NULL
                                                            : actions[i].sa_handler != SIG_DFL && actions[i].sa_handler != SIG_IGN;
         if (has_handler) handled |= 1UL << i;
         else if (!(actions[i].sa_flags & SA_SIGINFO) && actions[i].sa_handler == SIG_IGN) ignored |= 1UL << i;
+        if (has_handler && actions[i].sa_flags & SA_ONSTACK) onstack |= 1UL << i;
     }
-    KOS_SVC(0xd, 16, dispatch, handled, ignored, 0, 0);
+    // 0x55437478: this dispatcher takes a siginfo_t and a ucontext_t (the
+    // kernel's SIG_ABI_UCONTEXT), and fault signals.
+    KOS_SVC(0xd, 16, dispatch, handled, ignored, onstack, 0x55437478);
+}
+
+int sigaltstack(const stack_t* ss, stack_t* old) {
+    if (ss && !(ss->ss_flags & SS_DISABLE) && ss->ss_size < MINSIGSTKSZ) {
+        errno = ENOMEM;
+        return -1;
+    }
+    if (KOS_SVC(0xd, 43, ss, old, 0, 0, 0) == KFAIL) {
+        const char* why = last_error();
+        errno = strstr(why, "alternate stack") ? EPERM : strstr(why, "small") ? ENOMEM : EFAULT;
+        return -1;
+    }
+    return 0;
 }
 
 int sigaction(int sig, const struct sigaction* act, struct sigaction* old) {

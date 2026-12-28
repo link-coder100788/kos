@@ -47,6 +47,9 @@ boot_enable_mmu:
     orr x0, x0, #(1 << 0)       // M: MMU on
     orr x0, x0, #(1 << 2)       // C: data cache
     orr x0, x0, #(1 << 12)      // I: instruction cache
+    orr x0, x0, #(1 << 14)      // DZE: programs may dc zva
+    orr x0, x0, #(1 << 15)      // UCT: programs may read CTR_EL0
+    orr x0, x0, #(1 << 26)      // UCI: programs may clean and invalidate caches (a JIT)
     bic x0, x0, #(1 << 1)       // A: no alignment checks
     bic x0, x0, #(1 << 19)      // WXN
     msr sctlr_el1, x0

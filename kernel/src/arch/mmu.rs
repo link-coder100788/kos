@@ -284,6 +284,28 @@ pub fn entry_with(entry: u64, pa: usize, writable: bool) -> u64 {
     if writable { entry & !AP_RO } else { entry | AP_RO }
 }
 
+/// A user page's `entry` with what the program may do with it: nothing
+/// (`user` false: only the kernel may touch it), or read, plus write and
+/// execute as given. The frame stays the same.
+pub fn entry_user_access(entry: u64, user: bool, writable: bool, executable: bool) -> u64 {
+    let mut e = entry & !(AP_EL0 | AP_RO | UXN);
+    if user {
+        e |= AP_EL0;
+    }
+    if !writable || !user {
+        e |= AP_RO;
+    }
+    if !executable || !user {
+        e |= UXN;
+    }
+    e
+}
+
+/// Whether user mode may touch a page at all.
+pub fn entry_user_accessible(entry: u64) -> bool {
+    entry & AP_EL0 != 0
+}
+
 /// The TTBR0 value for `space` tagged with `asid` (1..=255; 0 is the
 /// kernel's own low half).
 pub fn ttbr0_value(space: &AddressSpace, asid: u16) -> u64 {
@@ -372,8 +394,11 @@ pub fn enable_on_this_core() {
             ttbr0 = in(reg) ttbr0,
             ttbr1 = in(reg) ttbr1,
             // SPAN: leave PAN alone on exceptions, so syscalls can read
-            // and write the program memory they're handed.
-            set = in(reg) (1u64 << 0) | (1 << 2) | (1 << 12) | (1 << 23),   // M, C, I, SPAN
+            // and write the program memory they're handed. DZE, UCT, UCI:
+            // programs may zero cache lines (dc zva), read CTR_EL0 and
+            // clean and invalidate caches by address, which a JIT (and
+            // __builtin___clear_cache) needs to run code it wrote.
+            set = in(reg) (1u64 << 0) | (1 << 2) | (1 << 12) | (1 << 23) | (1 << 14) | (1 << 15) | (1 << 26),   // M, C, I, SPAN, DZE, UCT, UCI
             clear = in(reg) (1u64 << 1) | (1 << 19),            // A (alignment checks), WXN
             tmp = out(reg) _,
         );

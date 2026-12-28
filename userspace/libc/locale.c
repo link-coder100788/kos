@@ -169,3 +169,24 @@ int getentropy(void* buf, size_t n) {
     }
     return 0;
 }
+
+// ---- caches -------------------------------------------------------------------------
+// __builtin___clear_cache calls this: makes the instructions written to
+// start..end visible to instruction fetch (a JIT, after writing code),
+// by cleaning the data cache and invalidating the instruction cache over
+// it (the kernel lets programs do both, and read CTR_EL0 for the lines).
+#ifndef __TINYC__
+void __clear_cache(void* start, void* end) {
+    unsigned long ctr;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    unsigned long dline = 4UL << ((ctr >> 16) & 15), iline = 4UL << (ctr & 15);
+    unsigned long from = (unsigned long)start, to = (unsigned long)end;
+    // IDC/DIC: the hardware keeps the caches coherent without one or both.
+    if (!(ctr & (1UL << 28)))
+        for (unsigned long a = from & ~(dline - 1); a < to; a += dline) __asm__ volatile("dc cvau, %0" ::"r"(a) : "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
+    if (!(ctr & (1UL << 29)))
+        for (unsigned long a = from & ~(iline - 1); a < to; a += iline) __asm__ volatile("ic ivau, %0" ::"r"(a) : "memory");
+    __asm__ volatile("dsb ish\n\tisb" ::: "memory");
+}
+#endif
