@@ -564,13 +564,15 @@ $(TCC_OUT)/prog/%.elf: userspace/tcc/%.c $(TCC_LIBC_H) $(TCC_LIBS)
 
 # tcc itself, for KOS: built by the cross compiler against the libc, with
 # CONFIG_TCC_KOS for the "KOS patch" changes in tools/tinycc (no -run,
-# programs linked at USER_BASE and always static). On KOS it finds its own
-# headers and libraries in /.kos/lib/tcc ({B}) and the libc's headers in
-# /.kos/include.
+# programs linked at USER_BASE, libraries named lib<name>.dylib). On KOS it
+# finds its own headers and libraries in /.kos/lib/tcc ({B}) and the libc's
+# headers in /.kos/include. Programs it builds are dynamically linked with
+# /.kos/lib/libc.dylib (interpreter /.kos/lib/ld.so) unless -static, which
+# links {B}/libc.a; tcc -shared makes libraries.
 TCC_KOS_DEFS := -DONE_SOURCE=1 -DTCC_TARGET_ARM64=1 -DCONFIG_TCC_KOS -DCONFIG_TCC_STATIC \
 	-DCONFIG_TCC_BACKTRACE=0 -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_SEMLOCK=0 \
 	-DCONFIG_TCCDIR='"/.kos/lib/tcc"' -DCONFIG_TCC_SYSINCLUDEPATHS='"/.kos/include:{B}/include"' \
-	-DCONFIG_TCC_LIBPATHS='"{B}"' -DCONFIG_TCC_CRTPREFIX='"{B}"' -DCONFIG_TCC_ELFINTERP='"-"'
+	-DCONFIG_TCC_LIBPATHS='"/.kos/lib:{B}"' -DCONFIG_TCC_CRTPREFIX='"{B}"' -DCONFIG_TCC_ELFINTERP='"/.kos/lib/ld.so"'
 TCC_KOS    := $(TCC_OUT)/bin/tcc.elf
 
 tcc-kos: $(TCC_KOS)

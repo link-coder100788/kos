@@ -310,7 +310,7 @@ Accounts and permissions live in `/.kos/` (KOS's `/etc`, and only root can read 
 - every system command in `userspace/cmd/`, as `bin/<name>.elf.b64` (an Elixir or Gleam one as `bin/<name>.beams`);
 - every Swift program in `userspace/swift/`, as `bin/<name>.elf.b64`, with the swift.org toolchain;
 - every game in `games/`, as `games/<name>.elf`;
-- `tcc`, as `bin/tcc.elf.b64`, with the libc's headers in `/.kos/include` and its libraries in `/.kos/lib/tcc`; and
+- `tcc`, as `bin/tcc.elf.b64`, with the libc's headers in `/.kos/include` and its libraries in `/.kos/lib/tcc` (it links programs with `/.kos/lib/libc.dylib` unless `-static`); and
 - after `make otp`, Erlang (and Elixir) in `/otp`, with `bin/erl.elf` (and `elixir.elf`, `iex.elf`).
 
 `make run` / `make run-gui` create it if it's missing but never overwrite it, so files you write from inside KOS persist until the next `make disk`. To get new or changed programs onto the disk you have without losing anything, run `make update` (with KOS not running), or `pkg upgrade` inside KOS.
@@ -635,7 +635,7 @@ A dynamically linked program names its interpreter, `/.kos/lib/ld.so` (`userspac
 
 `dlfcn.h` loads more at run time: `dlopen` (by name, or by a path with a `/`), `dlsym` (with `RTLD_DEFAULT` and `RTLD_NEXT`), `dlclose`, `dlerror` and `dladdr`, plus `dl_iterate_phdr` in `link.h`. `RTLD_LOCAL` (the default) keeps a library's symbols out of the global scope; `RTLD_GLOBAL` puts them in. A library loaded by `dlopen` can't have thread-local variables, since every thread's block is already made by then (the program's own libraries can). `/programs/dl_demo` tries all of it, with two libraries in `/programs/lib` (`make test` runs it).
 
-To build a library, link `-fPIC` objects with `-Wl,-shared -Wl,-soname,lib<name>.dylib` (clang's bare-metal driver ignores a plain `-shared`), and to build a program that uses one, link with `crt1.o`, `build/libc.dylib` and `-Wl,--dynamic-linker=/.kos/lib/ld.so`: the Makefile's `DYLIB_CC`, `DYN_CC` and `USER_LIBC` do this, and `userspace/prog/lib/` and `dl_demo`'s rule are the examples. Statically linked programs still work and can't `dlopen`: those `tcc` builds on KOS, Rust commands (Rust's prebuilt core isn't position-independent), Erlang, and anything linked with `build/libc.a`.
+To build a library, link `-fPIC` objects with `-Wl,-shared -Wl,-soname,lib<name>.dylib` (clang's bare-metal driver ignores a plain `-shared`), and to build a program that uses one, link with `crt1.o`, `build/libc.dylib` and `-Wl,--dynamic-linker=/.kos/lib/ld.so`: the Makefile's `DYLIB_CC`, `DYN_CC` and `USER_LIBC` do this, and `userspace/prog/lib/` and `dl_demo`'s rule are the examples. On KOS itself, `tcc` does the same: `tcc -o prog prog.c` makes a program dynamically linked with `/.kos/lib/libc.dylib` (a few KB), `tcc -shared -o libfoo.dylib foo.c` a library, `-lfoo` links one from `/.kos/lib` (or `-L`), `-rdynamic` lets libraries the program loads call its own functions, and `-static` links `libc.a` in as before. A program needn't be named `.elf`: one without an extension runs if it's an ELF. Statically linked programs still work and can't `dlopen`: Rust commands (Rust's prebuilt core isn't position-independent), Erlang, `tcc -static`'s, and anything linked with `build/libc.a`.
 
 ### 3D on the GPU
 

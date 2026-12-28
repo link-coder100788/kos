@@ -31,7 +31,7 @@ struct kos_spawn {
 
 // ---- finding the program ------------------------------------------------------
 
-// The extensions a program's file may have: KOS only runs one that has one.
+// The extensions a program's file may have. Without one, it must be an ELF.
 // (.beams: a command written in Elixir, which the loader runs on Erlang.)
 static const char* const exts[] = {"", ".elf", ".elf.b64", ".kbin", ".beams"};
 #define N_EXTS (int)(sizeof exts / sizeof *exts)
@@ -43,6 +43,17 @@ static int has_ext(const char* path) {
         if (n >= e && !strcmp(path + n - e, exts[i])) return 1;
     }
     return 0;
+}
+
+// Whether the file starts like an ELF: a program without an extension
+// (tcc -o hello), which the loader runs too.
+static int is_elf(const char* path) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    unsigned char magic[4];
+    int ok = read(fd, magic, 4) == 4 && !memcmp(magic, "\177ELF", 4);
+    close(fd);
+    return ok;
 }
 
 // Copies into buf (size bytes) the file `path` names, with whichever
@@ -60,7 +71,7 @@ static int find_file(const char* path, char* buf, size_t size) {
         strcat(buf, exts[i]);
         if (access(buf, X_OK) == 0) {
             struct stat st;
-            if (has_ext(buf) && stat(buf, &st) == 0 && !S_ISDIR(st.st_mode)) return 0;
+            if (stat(buf, &st) == 0 && !S_ISDIR(st.st_mode) && (has_ext(buf) || is_elf(buf))) return 0;
             not_program = 1;
         } else if (errno == EACCES) {
             denied = 1;

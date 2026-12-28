@@ -889,10 +889,6 @@ LIBTCCAPI TCCState *tcc_new(void)
 #ifdef CHAR_IS_UNSIGNED
     s->char_is_unsigned = 1;
 #endif
-#ifdef CONFIG_TCC_KOS
-    /* KOS patch: KOS has no shared libraries, so always link statically. */
-    s->static_link = 1;
-#endif
 #ifdef TCC_TARGET_I386
     s->seg_size = 32;
 #endif
@@ -1305,6 +1301,9 @@ LIBTCCAPI int tcc_add_library(TCCState *s, const char *libraryname)
     static const char * const libs[] = {
 #if defined TCC_TARGET_PE
         "%s/%s.def", "%s/lib%s.def", "%s/%s.dll", "%s/lib%s.dll",
+#elif defined CONFIG_TCC_KOS
+        /* KOS patch: KOS's shared libraries are ELF, named lib<name>.dylib. */
+        "%s/lib%s.dylib",
 #elif defined TCC_TARGET_MACHO
         "%s/lib%s.dylib", "%s/lib%s.tbd",
 #elif defined TARGETOS_OpenBSD

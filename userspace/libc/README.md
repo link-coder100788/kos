@@ -10,7 +10,7 @@ The headers are the reference: every function is documented where it's declared,
 |---|---|
 | This repo | A `.c` file in `userspace/prog/` (the Programs window), `userspace/cmd/` (`/bin`) or a folder in `games/` is built against it by `make disk`. |
 | Anywhere on your computer | `cargo run --release -p kos-cc -- game.c` (see the main README), or link `build/libc.a` (`make libc`) with `-I userspace/libc`. |
-| Inside KOS | `tcc -o prog.elf prog.c`, then `run prog.elf`. |
+| Inside KOS | `tcc -o prog prog.c`, then `run prog` (dynamically linked with `/.kos/lib/libc.dylib`; `-static` links the library in, `-shared` makes a library). |
 
 `userspace/libc` is on the include path, so headers are `#include "stdio.h"` or `#include <stdio.h>`. clang's own `<stddef.h>`, `<stdarg.h>`, `<stdbool.h>`, `<float.h>` and `<stdatomic.h>` work alongside it.
 

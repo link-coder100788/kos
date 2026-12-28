@@ -642,6 +642,59 @@ fn tcc_compile(source_path: &str, source: &str, program: &str) -> (i32, String) 
     run_program(TCC, &alloc::format!("-o {} {}", program, source_path), 30_000)
 }
 
+/// /bin/tcc links programs with /.kos/lib/libc.dylib by default, builds
+/// libraries with -shared, and a program it built can dlopen one and be
+/// called back by it (-rdynamic). -static still makes a static program.
+fn test_tcc_builds_dynamic_programs_and_libraries() {
+    const PLUGIN_SOURCE: &str = "/tcc-plug.c";
+    const PLUGIN: &str = "/libtccplug.dylib";
+    const HOST_SOURCE: &str = "/tcc-host.c";
+    const HOST: &str = "/tcc-host.elf";
+    remove_file(PLUGIN);
+    write_file(PLUGIN_SOURCE, r#"
+int host_twice(int);
+static int counter = 40;
+int plug_value(void) { return ++counter; }
+int plug_call_host(int x) { return host_twice(x) + 1; }
+"#);
+    let (status, printed) = run_program(TCC, &alloc::format!("-shared -o {} {}", PLUGIN, PLUGIN_SOURCE), 30_000);
+    assert_eq!(status, 0, "tcc -shared failed: {}", printed);
+    write_file(HOST_SOURCE, r#"
+#include <stdio.h>
+#include <dlfcn.h>
+int host_twice(int x) { return 2 * x; }
+int main(void) {
+    void* h = dlopen("/libtccplug.dylib", RTLD_NOW);
+    if (!h) { printf("dlopen: %s\n", dlerror()); return 1; }
+    int (*value)(void) = dlsym(h, "plug_value");
+    int (*call)(int) = dlsym(h, "plug_call_host");
+    if (!value || !call) { printf("dlsym: %s\n", dlerror()); return 1; }
+    int a = value(), b = value();
+    printf("%d %d %d\n", a, b, call(20));
+    return dlclose(h);
+}
+"#);
+    // -rdynamic: the plugin calls host_twice.
+    let (status, printed) = run_program(TCC, &alloc::format!("-rdynamic -o {} {}", HOST, HOST_SOURCE), 30_000);
+    assert_eq!(status, 0, "tcc failed: {}", printed);
+    let image = read_file(HOST).expect("tcc made no program");
+    assert!(image.windows(15).any(|w| w == b"/.kos/lib/ld.so"), "not dynamically linked");
+    let (status, printed) = run_program(HOST, "", 10_000);
+    assert_eq!((status, printed.as_str()), (0, "41 42 41\n"));
+
+    let (status, printed) = run_program(TCC, &alloc::format!("-static -o {} {}", HOST, HOST_SOURCE), 30_000);
+    assert_eq!(status, 0, "tcc -static failed: {}", printed);
+    let image = read_file(HOST).expect("tcc made no program");
+    assert!(!image.windows(15).any(|w| w == b"/.kos/lib/ld.so"), "-static made a dynamic program");
+    // A static program can't load libraries.
+    let (status, printed) = run_program(HOST, "", 10_000);
+    assert_eq!(status, 1, "{}", printed);
+    assert!(printed.starts_with("dlopen: this program is statically linked"), "{}", printed);
+    for f in [PLUGIN_SOURCE, PLUGIN, HOST_SOURCE, HOST] {
+        remove_file(f);
+    }
+}
+
 /// /bin/tcc compiles a C program on KOS, and what it makes runs. A
 /// program that doesn't compile gives no output file, and tcc fails.
 fn test_tcc_compiles_and_runs_a_program() {
@@ -2688,6 +2741,7 @@ pub fn run() {
         &test_regex,
         &test_thread_local_storage,
         &test_dynamic_linking,
+        &test_tcc_builds_dynamic_programs_and_libraries,
         &test_packages_are_installed,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,
