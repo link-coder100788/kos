@@ -25,27 +25,27 @@ __KOS_BEGIN_C
 // 16-byte aligned.
 
 // size bytes, not zeroed, or NULL if memory ran out.
-void* malloc(size_t size);
+void* malloc(size_t size) __KOS_NOTHROW;
 // Zeroed memory for n things of `size` bytes, or NULL (also if n * size
 // overflows).
-void* calloc(size_t n, size_t size);
+void* calloc(size_t n, size_t size) __KOS_NOTHROW;
 // Resizes an allocation, moving it (and what it held) if need be, and
 // returns where it is now; NULL if memory ran out, leaving ptr as it was.
 // realloc(NULL, n) is malloc(n); realloc(p, 0) frees p and returns NULL.
 // Shrinking keeps the allocation where it is.
-void* realloc(void* ptr, size_t size);
+void* realloc(void* ptr, size_t size) __KOS_NOTHROW;
 // Gives back memory from any of these (or sys.h's alloc functions).
 // free(NULL) does nothing.
-void free(void* ptr);
+void free(void* ptr) __KOS_NOTHROW;
 // Memory whose address is a multiple of `alignment` (a power of two, at
 // least sizeof(void*)), into *out; free() gives it back. Returns 0, EINVAL
 // for a bad alignment, or ENOMEM. Up to 16 it comes from the heap; bigger
 // alignments come from mmap (whole pages, mapped as they're touched).
 // (Embedded Swift and erts allocate through this.)
-int posix_memalign(void** out, size_t alignment, size_t size);
+int posix_memalign(void** out, size_t alignment, size_t size) __KOS_NOTHROW;
 // C11's: posix_memalign, returning the memory (or NULL). Alignments below
 // sizeof(void*) are raised to it.
-void* aligned_alloc(size_t alignment, size_t size);
+void* aligned_alloc(size_t alignment, size_t size) __KOS_NOTHROW;
 
 // ---- multibyte characters (wchar.c) ---------------------------------------------
 // KOS's text is UTF-8: a character is 1 to MB_CUR_MAX bytes. Each returns
@@ -53,14 +53,14 @@ void* aligned_alloc(size_t alignment, size_t size);
 
 #define MB_CUR_MAX 4
 // The length of the character at s (at most n bytes), 0 for the NUL.
-int mblen(const char* s, size_t n);
+int mblen(const char* s, size_t n) __KOS_NOTHROW;
 // The character at s into *out, returning its length; wctomb the other way
 // (into at least MB_CUR_MAX bytes).
-int mbtowc(wchar_t* out, const char* s, size_t n);
-int wctomb(char* s, wchar_t c);
+int mbtowc(wchar_t* out, const char* s, size_t n) __KOS_NOTHROW;
+int wctomb(char* s, wchar_t c) __KOS_NOTHROW;
 // Whole strings: see wchar.h's mbsrtowcs and wcsrtombs.
-size_t mbstowcs(wchar_t* to, const char* from, size_t n);
-size_t wcstombs(char* to, const wchar_t* from, size_t n);
+size_t mbstowcs(wchar_t* to, const char* from, size_t n) __KOS_NOTHROW;
+size_t wcstombs(char* to, const wchar_t* from, size_t n) __KOS_NOTHROW;
 
 // ---- ending the program --------------------------------------------------------
 
@@ -71,37 +71,37 @@ size_t wcstombs(char* to, const wchar_t* from, size_t n);
 // registered, last first. Output isn't buffered, so there's nothing to
 // flush; the kernel closes the program's descriptors, writing its open
 // files back to the disk.
-__attribute__((noreturn)) void exit(int status);
+__attribute__((noreturn)) void exit(int status) __KOS_NOTHROW;
 // Ends it straight away, without the atexit() functions.
-__attribute__((noreturn)) void _Exit(int status);
+__attribute__((noreturn)) void _Exit(int status) __KOS_NOTHROW;
 // Ends it as if killed by SIGABRT: exit status 134, without the atexit()
 // functions or SIGABRT's handler.
-__attribute__((noreturn)) void abort(void);
+__attribute__((noreturn)) void abort(void) __KOS_NOTHROW;
 // Has exit() call f. Up to 32; returns 0, or -1 if they're used up.
-int atexit(void (*f)(void));
+int atexit(void (*f)(void)) __KOS_NOTHROW;
 // Runs a command line with /bin/sh -c (dash) and waits for it: its
 // status as waitpid gives it (WEXITSTATUS), or -1 if the shell couldn't
 // start. system(NULL) is 1 if there's a shell.
-int system(const char* command);
+int system(const char* command) __KOS_NOTHROW;
 
 // ---- numbers -------------------------------------------------------------------
 
 // |x|. (abs(INT_MIN) is INT_MIN, as two's complement makes it.)
-int abs(int x);
-long labs(long x);
-long long llabs(long long x);
+int abs(int x) __KOS_NOTHROW;
+long labs(long x) __KOS_NOTHROW;
+long long llabs(long long x) __KOS_NOTHROW;
 // The quotient and remainder of n / d (locale.c).
 typedef struct { int quot, rem; } div_t;
 typedef struct { long quot, rem; } ldiv_t;
 typedef struct { long long quot, rem; } lldiv_t;
-div_t div(int n, int d);
-ldiv_t ldiv(long n, long d);
-lldiv_t lldiv(long long n, long long d);
+div_t div(int n, int d) __KOS_NOTHROW;
+ldiv_t ldiv(long n, long d) __KOS_NOTHROW;
+lldiv_t lldiv(long long n, long long d) __KOS_NOTHROW;
 
 // quick_exit: ends the program with `status` after calling what
 // at_quick_exit registered (last first), but not atexit's (locale.c).
-__attribute__((noreturn)) void quick_exit(int status);
-int at_quick_exit(void (*f)(void));
+__attribute__((noreturn)) void quick_exit(int status) __KOS_NOTHROW;
+int at_quick_exit(void (*f)(void)) __KOS_NOTHROW;
 
 // Parse an integer at the start of s: any spaces, an optional + or -,
 // then digits in `base` (2-36; letters are digits from 10, either case).
@@ -109,34 +109,34 @@ int at_quick_exit(void (*f)(void));
 // 16 accepts a 0x too. `end`, if not NULL, is set to just past the number,
 // or to s if there wasn't one (the result is then 0). Out-of-range numbers
 // aren't detected: they wrap, and errno isn't set to ERANGE.
-long strtol(const char* s, char** end, int base);
-unsigned long strtoul(const char* s, char** end, int base);
-long long strtoll(const char* s, char** end, int base);
-unsigned long long strtoull(const char* s, char** end, int base);
+long strtol(const char* s, char** end, int base) __KOS_NOTHROW;
+unsigned long strtoul(const char* s, char** end, int base) __KOS_NOTHROW;
+long long strtoll(const char* s, char** end, int base) __KOS_NOTHROW;
+unsigned long long strtoull(const char* s, char** end, int base) __KOS_NOTHROW;
 // Parse a decimal number at the start of s: any spaces, an optional sign,
 // digits with an optional '.', and an optional exponent (e-5); or "inf",
 // "infinity" or "nan", in any case. No hex floats. `end` as for strtol.
 // The last digit or so of a long mantissa may be off: digits are added up
 // in a double as they're read.
-double strtod(const char* s, char** end);
+double strtod(const char* s, char** end) __KOS_NOTHROW;
 // strtod, then made a float / long double (so only double's precision).
-float strtof(const char* s, char** end);
-long double strtold(const char* s, char** end);
+float strtof(const char* s, char** end) __KOS_NOTHROW;
+long double strtold(const char* s, char** end) __KOS_NOTHROW;
 // The same, given a locale (every one is "C": see locale.h; locale.c).
 __KOS_END_C
 #include "__locale_t.h"
 __KOS_BEGIN_C
-long strtol_l(const char* s, char** end, int base, locale_t l);
-unsigned long strtoul_l(const char* s, char** end, int base, locale_t l);
-long long strtoll_l(const char* s, char** end, int base, locale_t l);
-unsigned long long strtoull_l(const char* s, char** end, int base, locale_t l);
-double strtod_l(const char* s, char** end, locale_t l);
-float strtof_l(const char* s, char** end, locale_t l);
-long double strtold_l(const char* s, char** end, locale_t l);
+long strtol_l(const char* s, char** end, int base, locale_t l) __KOS_NOTHROW;
+unsigned long strtoul_l(const char* s, char** end, int base, locale_t l) __KOS_NOTHROW;
+long long strtoll_l(const char* s, char** end, int base, locale_t l) __KOS_NOTHROW;
+unsigned long long strtoull_l(const char* s, char** end, int base, locale_t l) __KOS_NOTHROW;
+double strtod_l(const char* s, char** end, locale_t l) __KOS_NOTHROW;
+float strtof_l(const char* s, char** end, locale_t l) __KOS_NOTHROW;
+long double strtold_l(const char* s, char** end, locale_t l) __KOS_NOTHROW;
 // strtol(s, NULL, 10) / strtod(s, NULL): 0 if s doesn't start with one.
-int atoi(const char* s);
-long atol(const char* s);
-double atof(const char* s);
+int atoi(const char* s) __KOS_NOTHROW;
+long atol(const char* s) __KOS_NOTHROW;
+double atof(const char* s) __KOS_NOTHROW;
 
 // ---- the environment ---------------------------------------------------------------
 // Environment variables. A program starts with its starter's: the
@@ -148,20 +148,27 @@ double atof(const char* s);
 extern char** environ;
 
 // name's value (owned by the library: don't free or change it), or NULL.
-char* getenv(const char* name);
+char* getenv(const char* name) __KOS_NOTHROW;
 // Sets name to a copy of value (keeping an existing one if !overwrite).
 // 0, or -1 with errno EINVAL (bad name) or ENOMEM.
-int setenv(const char* name, const char* value, int overwrite);
+int setenv(const char* name, const char* value, int overwrite) __KOS_NOTHROW;
 // Removes name, if it's set. 0, or -1 with errno EINVAL (bad name).
-int unsetenv(const char* name);
+int unsetenv(const char* name) __KOS_NOTHROW;
 // Puts string ("name=value") itself in the environment: changing it later
 // changes the variable. 0, or -1 with errno EINVAL (no '=') or ENOMEM.
-int putenv(char* string);
+int putenv(char* string) __KOS_NOTHROW;
 
 // KOS paths have no links to resolve, so this copies `path` as it is (not
 // made absolute) into `resolved` (PATH_MAX bytes), or into fresh memory if
 // that's NULL (free() it). NULL if it doesn't fit, or memory ran out.
-char* realpath(const char* path, char* resolved);
+char* realpath(const char* path, char* resolved) __KOS_NOTHROW;
+// Makes a new file from template (its last six characters XXXXXX, which
+// are replaced) and opens it for reading and writing; returns the fd.
+int mkstemp(char* template_) __KOS_NOTHROW;
+// The system's load averages: KOS doesn't keep them, so -1.
+int getloadavg(double loads[], int n) __KOS_NOTHROW;
+// The same for a folder; returns template.
+char* mkdtemp(char* template_) __KOS_NOTHROW;
 
 // ---- sorting and searching -------------------------------------------------------
 
@@ -181,13 +188,13 @@ void* bsearch(const void* key, const void* base, size_t n, size_t size, int (*co
 // repeatable. Not for keys or passwords: use random_bytes (sys.h) or
 // arc4random_buf for those.
 #define RAND_MAX 0x7fffffff
-int rand(void);
-void srand(unsigned int seed);
+int rand(void) __KOS_NOTHROW;
+void srand(unsigned int seed) __KOS_NOTHROW;
 // A random number in lo..hi, both included (lo if hi <= lo).
-int rand_range(int lo, int hi);
+int rand_range(int lo, int hi) __KOS_NOTHROW;
 // Fills buf with len random bytes from the kernel's generator
 // (random_bytes in sys.h), good for keys. Can't fail.
-void arc4random_buf(void* buf, size_t len);
+void arc4random_buf(void* buf, size_t len) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_STDLIB_H

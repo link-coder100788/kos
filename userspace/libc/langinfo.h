@@ -17,7 +17,7 @@ typedef int nl_item;
 
 // "UTF-8" for CODESET, "." for RADIXCHAR, "" for THOUSEP, strftime formats
 // for the date ones, and "" for anything else.
-char* nl_langinfo(nl_item item);
+char* nl_langinfo(nl_item item) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_LANGINFO_H

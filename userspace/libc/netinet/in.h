@@ -44,6 +44,8 @@ struct sockaddr_in6 {
 #define IPPROTO_ICMP 1
 #define IPPROTO_TCP 6
 #define IPPROTO_UDP 17
+#define IPPROTO_ICMPV6 58
+#define IPV6_CHECKSUM 7
 #define IPPROTO_IPV6 41
 #define IPPROTO_RAW 255
 
@@ -66,6 +68,18 @@ struct sockaddr_in6 {
 #define IPV6_MULTICAST_IF 17
 #define IPV6_MULTICAST_HOPS 18
 #define IPV6_MULTICAST_LOOP 19
+#define IPV6_TCLASS 67
+// Source-specific multicast (KOS has no multicast: setsockopt fails).
+#define IP_UNBLOCK_SOURCE 37
+#define IP_BLOCK_SOURCE 38
+#define IP_ADD_SOURCE_MEMBERSHIP 39
+#define IP_DROP_SOURCE_MEMBERSHIP 40
+#define MCAST_JOIN_GROUP 42
+#define MCAST_BLOCK_SOURCE 43
+#define MCAST_UNBLOCK_SOURCE 44
+#define MCAST_LEAVE_GROUP 45
+#define MCAST_JOIN_SOURCE_GROUP 46
+#define MCAST_LEAVE_SOURCE_GROUP 47
 #define IPV6_JOIN_GROUP 20
 #define IPV6_LEAVE_GROUP 21
 #define IPV6_ADD_MEMBERSHIP IPV6_JOIN_GROUP
@@ -127,10 +141,22 @@ static inline int __kos_in6_v4(const struct in6_addr* a, int mark) {
 extern const struct in6_addr in6addr_any;
 extern const struct in6_addr in6addr_loopback;
 
-uint16_t htons(uint16_t x);
-uint16_t ntohs(uint16_t x);
-uint32_t htonl(uint32_t x);
-uint32_t ntohl(uint32_t x);
+uint16_t htons(uint16_t x) __KOS_NOTHROW;
+uint16_t ntohs(uint16_t x) __KOS_NOTHROW;
+uint32_t htonl(uint32_t x) __KOS_NOTHROW;
+uint32_t ntohl(uint32_t x) __KOS_NOTHROW;
+
+struct ip_mreq_source {
+    struct in_addr imr_multiaddr;
+    struct in_addr imr_interface;
+    struct in_addr imr_sourceaddr;
+};
+
+struct group_source_req {
+    uint32_t gsr_interface;
+    struct sockaddr_storage gsr_group;
+    struct sockaddr_storage gsr_source;
+};
 
 __KOS_END_C
 #endif //C_NETINET_IN_H

@@ -22,7 +22,7 @@ struct utsname {
 #endif
 
 // 0, or -1 for a bad buffer.
-int uname(struct utsname* buf);
+int uname(struct utsname* buf) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_UTSNAME_H

@@ -32,11 +32,16 @@ typedef struct {
     void* dli_saddr;
 } Dl_info;
 
-void* dlopen(const char* path, int flags);
-void* dlsym(void* handle, const char* name);
-int dlclose(void* handle);
-char* dlerror(void);
-int dladdr(const void* addr, Dl_info* info);
+void* dlopen(const char* path, int flags) __KOS_NOTHROW;
+void* dlsym(void* handle, const char* name) __KOS_NOTHROW;
+int dlclose(void* handle) __KOS_NOTHROW;
+char* dlerror(void) __KOS_NOTHROW;
+int dladdr(const void* addr, Dl_info* info) __KOS_NOTHROW;
+
+// dlinfo's requests: RTLD_DI_LINKMAP puts the handle's struct link_map*
+// (link.h) in *(struct link_map**)arg. 0, or -1 (dlerror says why).
+#define RTLD_DI_LINKMAP 2
+int dlinfo(void* handle, int request, void* arg) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_DLFCN_H

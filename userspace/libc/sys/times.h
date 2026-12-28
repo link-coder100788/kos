@@ -22,7 +22,7 @@ struct tms {
 };
 
 // Fills *buf and returns the ticks since KOS started.
-clock_t times(struct tms* buf);
+clock_t times(struct tms* buf) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_TIMES_H

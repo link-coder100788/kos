@@ -17,6 +17,8 @@ typedef long time_t;
 
 typedef long ssize_t;         // a size, or -1 for an error
 typedef long off_t;           // a position in a file
+typedef long loff_t;          // (Linux's name for it)
+typedef char* caddr_t;        // an address, as BSD's old interfaces take it
 typedef unsigned int mode_t;  // a file's kind and permission bits (sys/stat.h)
 typedef unsigned long dev_t;  // a device (always 0 on KOS)
 typedef unsigned long ino_t;  // a file's number (not kept by KOS)

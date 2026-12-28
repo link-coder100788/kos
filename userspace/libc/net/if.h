@@ -6,8 +6,8 @@ __KOS_BEGIN_C
 
 // Network interfaces (socket.c). KOS has one, its network card, named
 // "eth0" with index 1. The ioctls that query and configure interfaces on
-// Unix (SIOCGIFCONF and the rest) aren't there: code that checks for them
-// with #ifdef leaves them out.
+// Unix (SIOCGIFCONF and the rest) are defined, but ioctl fails with
+// ENOTTY for them: use if_nameindex.
 
 __KOS_END_C
 #include "../sys/socket.h"
@@ -23,6 +23,17 @@ __KOS_BEGIN_C
 #define IFF_POINTOPOINT 0x10
 #define IFF_RUNNING 0x40
 #define IFF_MULTICAST 0x1000
+#define IFHWADDRLEN 6
+
+// The interface ioctls (Linux's numbers; KOS's ioctl doesn't do them).
+#define SIOCGIFCONF 0x8912
+#define SIOCGIFFLAGS 0x8913
+#define SIOCGIFADDR 0x8915
+#define SIOCGIFBRDADDR 0x8919
+#define SIOCGIFNETMASK 0x891b
+#define SIOCGIFMTU 0x8921
+#define SIOCGIFHWADDR 0x8927
+#define SIOCGIFINDEX 0x8933
 
 struct ifreq {
     char ifr_name[IFNAMSIZ];
@@ -64,12 +75,12 @@ struct if_nameindex {
 // An interface's index from its name, 0 if there's none by that name;
 // the name from the index (into buf, IF_NAMESIZE bytes), NULL with ENXIO
 // if there's none.
-unsigned int if_nametoindex(const char* name);
-char* if_indextoname(unsigned int index, char* buf);
+unsigned int if_nametoindex(const char* name) __KOS_NOTHROW;
+char* if_indextoname(unsigned int index, char* buf) __KOS_NOTHROW;
 // Every interface, ending with {0, NULL}; give it back with
 // if_freenameindex. NULL with ENOMEM if memory ran out.
 struct if_nameindex* if_nameindex(void);
-void if_freenameindex(struct if_nameindex* list);
+void if_freenameindex(struct if_nameindex* list) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_NET_IF_H

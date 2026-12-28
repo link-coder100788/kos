@@ -19,8 +19,8 @@ struct iovec {
 
 // read and write over each buffer in turn; a short read or write stops
 // there. Returns the total, or -1.
-ssize_t readv(int fd, const struct iovec* iov, int n);
-ssize_t writev(int fd, const struct iovec* iov, int n);
+ssize_t readv(int fd, const struct iovec* iov, int n) __KOS_NOTHROW;
+ssize_t writev(int fd, const struct iovec* iov, int n) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_UIO_H

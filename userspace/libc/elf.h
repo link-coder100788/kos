@@ -11,6 +11,12 @@ __KOS_END_C
 #include <stdint.h>
 __KOS_BEGIN_C
 
+typedef uint32_t Elf32_Addr;
+typedef uint32_t Elf32_Off;
+typedef uint16_t Elf32_Half;
+typedef uint32_t Elf32_Word;
+typedef int32_t Elf32_Sword;
+
 typedef uint64_t Elf64_Addr;
 typedef uint64_t Elf64_Off;
 typedef uint16_t Elf64_Half;
@@ -22,16 +28,86 @@ typedef int64_t Elf64_Sxword;
 #define EI_NIDENT 16
 #define ELFMAG "\177ELF"
 #define SELFMAG 4
+#define EI_MAG0 0
+#define EI_MAG1 1
+#define EI_MAG2 2
+#define EI_MAG3 3
+#define ELFMAG0 0x7f
+#define ELFMAG1 'E'
+#define ELFMAG2 'L'
+#define ELFMAG3 'F'
 #define EI_CLASS 4
+#define ELFCLASSNONE 0
+#define ELFCLASS32 1
 #define ELFCLASS64 2
 #define EI_DATA 5
+#define ELFDATANONE 0
 #define ELFDATA2LSB 1
+#define ELFDATA2MSB 2
+#define EI_VERSION 6
+#define EV_CURRENT 1
+#define EI_OSABI 7
+
+#define SHT_NULL 0
+#define SHT_PROGBITS 1
+#define SHT_SYMTAB 2
+#define SHT_STRTAB 3
+#define SHT_RELA 4
+#define SHT_HASH 5
+#define SHT_DYNAMIC 6
+#define SHT_NOTE 7
+#define SHT_NOBITS 8
+#define SHT_REL 9
+#define SHT_DYNSYM 11
+#define SHN_UNDEF 0
 
 #define ET_NONE 0
 #define ET_REL 1
 #define ET_EXEC 2
 #define ET_DYN 3
 #define EM_AARCH64 183
+// The other machine numbers (e_machine).
+#define EM_NONE 0
+#define EM_M32 1
+#define EM_SPARC 2
+#define EM_386 3
+#define EM_68K 4
+#define EM_88K 5
+#define EM_486 6
+#define EM_860 7
+#define EM_MIPS 8
+#define EM_S370 9
+#define EM_MIPS_RS3_LE 10
+#define EM_PARISC 15
+#define EM_SPARC32PLUS 18
+#define EM_PPC 20
+#define EM_PPC64 21
+#define EM_S390 22
+#define EM_ARM 40
+#define EM_SH 42
+#define EM_SPARCV9 43
+#define EM_IA_64 50
+#define EM_X86_64 62
+#define EM_RISCV 243
+#define EM_LOONGARCH 258
+#define EM_ALPHA 0x9026
+
+typedef struct {
+    unsigned char e_ident[EI_NIDENT];
+    Elf32_Half e_type;
+    Elf32_Half e_machine;
+    Elf32_Word e_version;
+    Elf32_Addr e_entry;
+    Elf32_Off e_phoff;
+    Elf32_Off e_shoff;
+    Elf32_Word e_flags;
+    Elf32_Half e_ehsize;
+    Elf32_Half e_phentsize;
+    Elf32_Half e_phnum;
+    Elf32_Half e_shentsize;
+    Elf32_Half e_shnum;
+    Elf32_Half e_shstrndx;
+} Elf32_Ehdr;
 
 typedef struct {
     unsigned char e_ident[EI_NIDENT];
@@ -99,6 +175,7 @@ typedef struct {
 } Elf64_Sym;
 
 #define ELF64_ST_BIND(i) ((i) >> 4)
+#define ELF64_ST_INFO(b, t) (((b) << 4) + ((t) & 0xf))
 #define ELF64_ST_TYPE(i) ((i) & 0xf)
 #define STB_LOCAL 0
 #define STB_GLOBAL 1

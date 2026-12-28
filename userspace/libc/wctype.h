@@ -16,44 +16,44 @@ __KOS_BEGIN_C
 typedef unsigned long wctype_t;
 typedef const int* wctrans_t;
 
-int iswalnum(wint_t c);
-int iswalpha(wint_t c);
-int iswblank(wint_t c);
-int iswcntrl(wint_t c);
-int iswdigit(wint_t c);
-int iswgraph(wint_t c);
-int iswlower(wint_t c);
-int iswprint(wint_t c);
-int iswpunct(wint_t c);
-int iswspace(wint_t c);
-int iswupper(wint_t c);
-int iswxdigit(wint_t c);
-wint_t towlower(wint_t c);
-wint_t towupper(wint_t c);
+int iswalnum(wint_t c) __KOS_NOTHROW;
+int iswalpha(wint_t c) __KOS_NOTHROW;
+int iswblank(wint_t c) __KOS_NOTHROW;
+int iswcntrl(wint_t c) __KOS_NOTHROW;
+int iswdigit(wint_t c) __KOS_NOTHROW;
+int iswgraph(wint_t c) __KOS_NOTHROW;
+int iswlower(wint_t c) __KOS_NOTHROW;
+int iswprint(wint_t c) __KOS_NOTHROW;
+int iswpunct(wint_t c) __KOS_NOTHROW;
+int iswspace(wint_t c) __KOS_NOTHROW;
+int iswupper(wint_t c) __KOS_NOTHROW;
+int iswxdigit(wint_t c) __KOS_NOTHROW;
+wint_t towlower(wint_t c) __KOS_NOTHROW;
+wint_t towupper(wint_t c) __KOS_NOTHROW;
 // A class by name ("alpha", "digit"...; 0 if there's none), and whether c
 // is in it.
-wctype_t wctype(const char* name);
-int iswctype(wint_t c, wctype_t type);
-wctrans_t wctrans(const char* name);
-wint_t towctrans(wint_t c, wctrans_t t);
+wctype_t wctype(const char* name) __KOS_NOTHROW;
+int iswctype(wint_t c, wctype_t type) __KOS_NOTHROW;
+wctrans_t wctrans(const char* name) __KOS_NOTHROW;
+wint_t towctrans(wint_t c, wctrans_t t) __KOS_NOTHROW;
 
 // The same, given a locale (every one is "C": see locale.h; wide.c).
 #include "__locale_t.h"
-int iswalnum_l(wint_t c, locale_t l);
-int iswalpha_l(wint_t c, locale_t l);
-int iswblank_l(wint_t c, locale_t l);
-int iswcntrl_l(wint_t c, locale_t l);
-int iswdigit_l(wint_t c, locale_t l);
-int iswgraph_l(wint_t c, locale_t l);
-int iswlower_l(wint_t c, locale_t l);
-int iswprint_l(wint_t c, locale_t l);
-int iswpunct_l(wint_t c, locale_t l);
-int iswspace_l(wint_t c, locale_t l);
-int iswupper_l(wint_t c, locale_t l);
-int iswxdigit_l(wint_t c, locale_t l);
-wint_t towlower_l(wint_t c, locale_t l);
-wint_t towupper_l(wint_t c, locale_t l);
-int iswctype_l(wint_t c, wctype_t type, locale_t l);
+int iswalnum_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswalpha_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswblank_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswcntrl_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswdigit_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswgraph_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswlower_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswprint_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswpunct_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswspace_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswupper_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswxdigit_l(wint_t c, locale_t l) __KOS_NOTHROW;
+wint_t towlower_l(wint_t c, locale_t l) __KOS_NOTHROW;
+wint_t towupper_l(wint_t c, locale_t l) __KOS_NOTHROW;
+int iswctype_l(wint_t c, wctype_t type, locale_t l) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_WCTYPE_H

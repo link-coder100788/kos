@@ -54,12 +54,12 @@ struct rusage {
     long ru_inblock, ru_oublock, ru_msgsnd, ru_msgrcv, ru_nsignals, ru_nvcsw, ru_nivcsw;
 };
 
-int getrlimit(int resource, struct rlimit* limit);
-int setrlimit(int resource, const struct rlimit* limit);
-int getrusage(int who, struct rusage* usage);
+int getrlimit(int resource, struct rlimit* limit) __KOS_NOTHROW;
+int setrlimit(int resource, const struct rlimit* limit) __KOS_NOTHROW;
+int getrusage(int who, struct rusage* usage) __KOS_NOTHROW;
 // Priorities don't exist on KOS: 0, and setpriority does nothing.
-int getpriority(int which, id_t who);
-int setpriority(int which, id_t who, int prio);
+int getpriority(int which, id_t who) __KOS_NOTHROW;
+int setpriority(int which, id_t who, int prio) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_RESOURCE_H

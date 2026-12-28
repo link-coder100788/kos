@@ -1,0 +1,19 @@
+--- a/make/autoconf/libraries.m4
++++ b/make/autoconf/libraries.m4
+@@ -81,6 +81,16 @@
+     NEEDS_LIB_ALSA=false
+   fi
+ 
++  # KOS patch: KOS builds java.base alone, headless, so the desktop's
++  # libraries (sound, printing, fonts) aren't needed.
++  if test "x$KOS_TARGET" = x1; then
++    NEEDS_LIB_ALSA=false
++    NEEDS_LIB_CUPS=false
++    NEEDS_LIB_FONTCONFIG=false
++    NEEDS_LIB_FREETYPE=false
++    NEEDS_LIB_X11=false
++  fi
++
+   # Check if ffi is needed
+   if HOTSPOT_CHECK_JVM_VARIANT(zero) || test "x$ENABLE_FALLBACK_LINKER" = "xtrue"; then
+     NEEDS_LIB_FFI=true

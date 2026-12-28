@@ -2603,6 +2603,27 @@ fn test_commands_can_be_plain_elfs() {
     assert_eq!(find_command("plaincmd"), None);
 }
 
+/// Java runs (make openjdk, then make disk): /bin/java starts the JVM
+/// (HotSpot's Zero interpreter) from /jdk, which says its version and then
+/// runs JavaDemo (ports/openjdk/JavaDemo.java: records and streams, the
+/// JVM's own exceptions and a stack overflow, threads, files, sockets
+/// through a Selector, big numbers, Unicode). Its client reaches its server
+/// as test_erlang_tcp's does, through QEMU's forward of the host's 47321
+/// to KOS's 7321. A disk built without
+/// `make openjdk` has no /bin/java, and the test is skipped.
+fn test_java_runs() {
+    const PROGRAM: &str = "/bin/java.elf";
+    if read_file(PROGRAM).is_none() {
+        log::warn!("no {}: Java test skipped (make openjdk, then make disk)", PROGRAM);
+        return;
+    }
+    let (status, printed) = run_program(PROGRAM, "-version", 120_000);
+    assert_eq!(status, 0, "java -version said:\n{}", printed);
+    assert!(printed.contains("OpenJDK 64-Bit Zero VM"), "java -version said:\n{}", printed);
+    let (status, printed) = run_program(PROGRAM, "-cp /jdk/demo JavaDemo 7321 10.0.2.2 47321", 300_000);
+    assert_eq!((status, printed.as_str()), (0, "java ok\n"));
+}
+
 /// Erlang runs (make otp, then make disk): /bin/erl boots BEAM from /otp,
 /// which evaluates an expression and halts. It checks processes (10,000
 /// spawned), bignums, float printing and parsing, timers (timer:sleep is a
@@ -2820,6 +2841,7 @@ pub fn run() {
         &test_erlang_ports,
         &test_erlang_shell,
         &test_erlang_tcp,
+        &test_java_runs,
         &test_elixir_runs,
         &test_iex,
         &test_elixir_command,

@@ -292,33 +292,33 @@ typedef ptrdiff_t GLintptr;
 // ---- KOS ---------------------------------------------------------------------------
 
 // 1 if this QEMU can draw for gl.h (it has the kos-gl device), else 0.
-int kgl_available(void);
+int kgl_available(void) __KOS_NOTHROW;
 
 // Starts drawing into canvas c, which must stay open, with a context the
 // canvas's size. Returns 0, or -1 (see kgl_error) if there's no GPU or
 // it's in use by another context of this program.
-int kgl_open(canvas_t* c);
+int kgl_open(canvas_t* c) __KOS_NOTHROW;
 
 // Sends what's been drawn to the GPU, waits for it, and shows the frame
 // in the canvas (it calls canvas_present). Returns 0, or -1 (see
 // kgl_error) if the GPU rejected something.
-int kgl_swap(void);
+int kgl_swap(void) __KOS_NOTHROW;
 
 // Ends drawing, freeing the context's textures and programs.
-void kgl_close(void);
+void kgl_close(void) __KOS_NOTHROW;
 
 // Compiles HLSL into a program for glUseProgram: the vertex shader is the
 // function vs_entry in vs_source, and the pixel shader ps_entry in
 // ps_source (the same source twice is fine). Returns the program, or 0
 // with the compiler's messages in kgl_error().
-GLuint kgl_hlsl_program(const char* vs_source, const char* vs_entry, const char* ps_source, const char* ps_entry);
+GLuint kgl_hlsl_program(const char* vs_source, const char* vs_entry, const char* ps_source, const char* ps_entry) __KOS_NOTHROW;
 
 // Compiles and links GLSL into a program for glUseProgram, in one go.
 // Returns the program, or 0 with OpenGL's messages in kgl_error().
-GLuint kgl_glsl_program(const char* vs_source, const char* fs_source);
+GLuint kgl_glsl_program(const char* vs_source, const char* fs_source) __KOS_NOTHROW;
 
 // Why the last kgl_ call failed (or the compiler's messages).
-const char* kgl_error(void);
+const char* kgl_error(void) __KOS_NOTHROW;
 
 // ---- state ---------------------------------------------------------------------------
 // As in OpenGL, calls don't return errors: a bad argument sets an error
@@ -329,61 +329,61 @@ const char* kgl_error(void);
 // The first error since the last call (GL_INVALID_ENUM, GL_INVALID_VALUE,
 // GL_INVALID_OPERATION, GL_STACK_OVERFLOW / _UNDERFLOW, GL_OUT_OF_MEMORY),
 // or GL_NO_ERROR; reading it clears it.
-GLenum glGetError(void);
+GLenum glGetError(void) __KOS_NOTHROW;
 // GL_VENDOR "KOS", GL_RENDERER, GL_VERSION ("1.5 KOS, with GLSL and HLSL")
 // or GL_SHADING_LANGUAGE_VERSION ("4.10"); NULL for anything else.
-const GLubyte* glGetString(GLenum name);
+const GLubyte* glGetString(GLenum name) __KOS_NOTHROW;
 // Turns a feature on or off: GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND,
 // GL_SCISSOR_TEST, GL_POLYGON_OFFSET_FILL, GL_LIGHTING, GL_LIGHT0-3,
 // GL_COLOR_MATERIAL, GL_TEXTURE_2D, GL_FOG and GL_ALPHA_TEST. GL_NORMALIZE
 // and GL_RESCALE_NORMAL are accepted and do nothing (normals are always
 // normalized). All start off.
-void glEnable(GLenum cap);
-void glDisable(GLenum cap);
+void glEnable(GLenum cap) __KOS_NOTHROW;
+void glDisable(GLenum cap) __KOS_NOTHROW;
 // Whether cap is on (GL_FALSE for one it doesn't know).
-GLboolean glIsEnabled(GLenum cap);
+GLboolean glIsEnabled(GLenum cap) __KOS_NOTHROW;
 // The color glClear fills with, each 0-1 (black to start with).
-void glClearColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a);
+void glClearColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) __KOS_NOTHROW;
 // The depth glClear fills with (1, the farthest, to start with).
-void glClearDepth(GLclampd depth);
-void glClearDepthf(GLclampf depth);
+void glClearDepth(GLclampd depth) __KOS_NOTHROW;
+void glClearDepthf(GLclampf depth) __KOS_NOTHROW;
 // Clears the color and/or depth buffers (GL_COLOR_BUFFER_BIT |
 // GL_DEPTH_BUFFER_BIT), within the scissor box if that's on.
-void glClear(GLbitfield mask);
+void glClear(GLbitfield mask) __KOS_NOTHROW;
 // The part of the canvas drawing maps to, from its bottom-left corner as
 // in OpenGL (the whole canvas to start with).
-void glViewport(GLint x, GLint y, GLsizei width, GLsizei height);
+void glViewport(GLint x, GLint y, GLsizei width, GLsizei height) __KOS_NOTHROW;
 // With GL_SCISSOR_TEST on, drawing and glClear only touch this rectangle
 // (from the bottom-left corner).
-void glScissor(GLint x, GLint y, GLsizei width, GLsizei height);
+void glScissor(GLint x, GLint y, GLsizei width, GLsizei height) __KOS_NOTHROW;
 // How GL_BLEND mixes a new color with what's there: the usual
 // transparency is glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA).
-void glBlendFunc(GLenum src, GLenum dst);
+void glBlendFunc(GLenum src, GLenum dst) __KOS_NOTHROW;
 // When GL_DEPTH_TEST lets a pixel through, comparing its depth with
 // what's there (GL_LESS to start with).
-void glDepthFunc(GLenum func);
+void glDepthFunc(GLenum func) __KOS_NOTHROW;
 // Whether drawing writes the depth buffer (GL_TRUE to start with).
-void glDepthMask(GLboolean flag);
+void glDepthMask(GLboolean flag) __KOS_NOTHROW;
 // Which color channels drawing writes (all to start with).
-void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a);
+void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) __KOS_NOTHROW;
 // Which side GL_CULL_FACE skips (GL_BACK to start with).
-void glCullFace(GLenum mode);
+void glCullFace(GLenum mode) __KOS_NOTHROW;
 // Which winding is the front: GL_CCW (counter-clockwise, to start with)
 // or GL_CW.
-void glFrontFace(GLenum mode);
+void glFrontFace(GLenum mode) __KOS_NOTHROW;
 // With GL_POLYGON_OFFSET_FILL on, pushes polygons' depths back by
 // factor * their slope + units, so lines or decals drawn on them win.
-void glPolygonOffset(GLfloat factor, GLfloat units);
+void glPolygonOffset(GLfloat factor, GLfloat units) __KOS_NOTHROW;
 // With GL_ALPHA_TEST on, pixels whose alpha doesn't pass func against ref
 // aren't drawn (for cut-out textures: GL_GREATER, 0.5).
-void glAlphaFunc(GLenum func, GLclampf ref);
+void glAlphaFunc(GLenum func, GLclampf ref) __KOS_NOTHROW;
 // Shading is always smooth; these do nothing.
-void glShadeModel(GLenum mode);
-void glHint(GLenum target, GLenum mode);
+void glShadeModel(GLenum mode) __KOS_NOTHROW;
+void glHint(GLenum target, GLenum mode) __KOS_NOTHROW;
 // Send what's been drawn to the GPU; kgl_swap does this too. glFinish is
 // the same: the frame isn't shown until kgl_swap either way.
-void glFlush(void);
-void glFinish(void);
+void glFlush(void) __KOS_NOTHROW;
+void glFinish(void) __KOS_NOTHROW;
 
 // ---- matrices ------------------------------------------------------------------------
 // The fixed-function pipeline's matrices, column-major as in OpenGL; a
@@ -394,38 +394,38 @@ void glFinish(void);
 // Which matrix the calls below change: GL_MODELVIEW (to start with),
 // GL_PROJECTION or GL_TEXTURE (accepted, but the texture matrix isn't
 // used).
-void glMatrixMode(GLenum mode);
+void glMatrixMode(GLenum mode) __KOS_NOTHROW;
 // Makes the current matrix the identity.
-void glLoadIdentity(void);
+void glLoadIdentity(void) __KOS_NOTHROW;
 // Replaces the current matrix with m (16 floats, column by column).
-void glLoadMatrixf(const GLfloat* m);
+void glLoadMatrixf(const GLfloat* m) __KOS_NOTHROW;
 // Multiplies the current matrix by m.
-void glMultMatrixf(const GLfloat* m);
+void glMultMatrixf(const GLfloat* m) __KOS_NOTHROW;
 // Saves / restores the current matrix: the modelview stack is 32 deep,
 // the projection one 4 (GL_STACK_OVERFLOW / _UNDERFLOW past them). The
 // texture matrix has no stack.
-void glPushMatrix(void);
-void glPopMatrix(void);
+void glPushMatrix(void) __KOS_NOTHROW;
+void glPopMatrix(void) __KOS_NOTHROW;
 // Moves by (x, y, z).
-void glTranslatef(GLfloat x, GLfloat y, GLfloat z);
+void glTranslatef(GLfloat x, GLfloat y, GLfloat z) __KOS_NOTHROW;
 // Turns by `degrees` around the axis (x, y, z), counter-clockwise looking
 // down the axis towards the origin.
-void glRotatef(GLfloat degrees, GLfloat x, GLfloat y, GLfloat z);
+void glRotatef(GLfloat degrees, GLfloat x, GLfloat y, GLfloat z) __KOS_NOTHROW;
 // Scales by x, y and z along each axis.
-void glScalef(GLfloat x, GLfloat y, GLfloat z);
+void glScalef(GLfloat x, GLfloat y, GLfloat z) __KOS_NOTHROW;
 // A parallel projection of the box left..right, bottom..top, -near..-far.
-void glOrtho(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble near, GLdouble far);
+void glOrtho(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble near, GLdouble far) __KOS_NOTHROW;
 // A perspective projection whose near plane spans left..right and
 // bottom..top, at distance near (> 0); nothing beyond far is drawn.
-void glFrustum(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble near, GLdouble far);
+void glFrustum(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble near, GLdouble far) __KOS_NOTHROW;
 // GLU's: a perspective projection fovy_degrees tall, aspect (width /
 // height) wide.
-void gluPerspective(GLdouble fovy_degrees, GLdouble aspect, GLdouble near, GLdouble far);
+void gluPerspective(GLdouble fovy_degrees, GLdouble aspect, GLdouble near, GLdouble far) __KOS_NOTHROW;
 // GLU's: puts the eye at eye_*, looking at at_*, with up_* pointing up.
 void gluLookAt(GLdouble eye_x, GLdouble eye_y, GLdouble eye_z, GLdouble at_x, GLdouble at_y, GLdouble at_z,
-               GLdouble up_x, GLdouble up_y, GLdouble up_z);
+               GLdouble up_x, GLdouble up_y, GLdouble up_z) __KOS_NOTHROW;
 // GLU's: glOrtho with near -1 and far 1, for 2D.
-void gluOrtho2D(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top);
+void gluOrtho2D(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top) __KOS_NOTHROW;
 
 // ---- vertices ------------------------------------------------------------------------
 
@@ -434,31 +434,31 @@ void gluOrtho2D(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top);
 // to GL_POLYGON (quads and polygons are split into triangles). glEnd
 // queues the shape. glBegin twice, or glEnd without one, is
 // GL_INVALID_OPERATION.
-void glBegin(GLenum mode);
-void glEnd(void);
+void glBegin(GLenum mode) __KOS_NOTHROW;
+void glEnd(void) __KOS_NOTHROW;
 // A vertex at (x, y[, z[, w]]): z is 0 and w 1 if not given; the fv forms
 // read 2 or 3 floats.
-void glVertex2f(GLfloat x, GLfloat y);
-void glVertex3f(GLfloat x, GLfloat y, GLfloat z);
-void glVertex4f(GLfloat x, GLfloat y, GLfloat z, GLfloat w);
-void glVertex2fv(const GLfloat* v);
-void glVertex3fv(const GLfloat* v);
+void glVertex2f(GLfloat x, GLfloat y) __KOS_NOTHROW;
+void glVertex3f(GLfloat x, GLfloat y, GLfloat z) __KOS_NOTHROW;
+void glVertex4f(GLfloat x, GLfloat y, GLfloat z, GLfloat w) __KOS_NOTHROW;
+void glVertex2fv(const GLfloat* v) __KOS_NOTHROW;
+void glVertex3fv(const GLfloat* v) __KOS_NOTHROW;
 // The color for the vertices after: floats 0-1, or bytes 0-255; alpha is
 // 1 (255) if not given. White to start with.
-void glColor3f(GLfloat r, GLfloat g, GLfloat b);
-void glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a);
-void glColor3ub(GLubyte r, GLubyte g, GLubyte b);
-void glColor4ub(GLubyte r, GLubyte g, GLubyte b, GLubyte a);
-void glColor3fv(const GLfloat* v);
-void glColor4fv(const GLfloat* v);
+void glColor3f(GLfloat r, GLfloat g, GLfloat b) __KOS_NOTHROW;
+void glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a) __KOS_NOTHROW;
+void glColor3ub(GLubyte r, GLubyte g, GLubyte b) __KOS_NOTHROW;
+void glColor4ub(GLubyte r, GLubyte g, GLubyte b, GLubyte a) __KOS_NOTHROW;
+void glColor3fv(const GLfloat* v) __KOS_NOTHROW;
+void glColor4fv(const GLfloat* v) __KOS_NOTHROW;
 // The normal (the direction the surface faces, for lighting) for the
 // vertices after: (0, 0, 1) to start with.
-void glNormal3f(GLfloat x, GLfloat y, GLfloat z);
-void glNormal3fv(const GLfloat* v);
+void glNormal3f(GLfloat x, GLfloat y, GLfloat z) __KOS_NOTHROW;
+void glNormal3fv(const GLfloat* v) __KOS_NOTHROW;
 // The texture coordinate for the vertices after: (0, 0) is the first
 // pixel given to glTexImage2D, (1, 1) the last.
-void glTexCoord2f(GLfloat s, GLfloat t);
-void glTexCoord2fv(const GLfloat* v);
+void glTexCoord2f(GLfloat s, GLfloat t) __KOS_NOTHROW;
+void glTexCoord2fv(const GLfloat* v) __KOS_NOTHROW;
 
 // Arrays, OpenGL 1.1's: enable one with glEnableClientState
 // (GL_VERTEX_ARRAY, GL_COLOR_ARRAY, GL_NORMAL_ARRAY,
@@ -468,20 +468,20 @@ void glTexCoord2fv(const GLfloat* v);
 // next (0: packed). Positions, normals and texture coordinates are
 // GL_FLOAT; colors GL_FLOAT or GL_UNSIGNED_BYTE. The arrays are read when
 // you draw, so keep them alive until then.
-void glEnableClientState(GLenum array);
-void glDisableClientState(GLenum array);
-void glVertexPointer(GLint size, GLenum type, GLsizei stride, const GLvoid* pointer);
-void glColorPointer(GLint size, GLenum type, GLsizei stride, const GLvoid* pointer);
-void glNormalPointer(GLenum type, GLsizei stride, const GLvoid* pointer);
-void glTexCoordPointer(GLint size, GLenum type, GLsizei stride, const GLvoid* pointer);
+void glEnableClientState(GLenum array) __KOS_NOTHROW;
+void glDisableClientState(GLenum array) __KOS_NOTHROW;
+void glVertexPointer(GLint size, GLenum type, GLsizei stride, const GLvoid* pointer) __KOS_NOTHROW;
+void glColorPointer(GLint size, GLenum type, GLsizei stride, const GLvoid* pointer) __KOS_NOTHROW;
+void glNormalPointer(GLenum type, GLsizei stride, const GLvoid* pointer) __KOS_NOTHROW;
+void glTexCoordPointer(GLint size, GLenum type, GLsizei stride, const GLvoid* pointer) __KOS_NOTHROW;
 // glDrawArrays draws count vertices from index first; glDrawElements the
 // count vertices whose indices (GL_UNSIGNED_BYTE, _SHORT or _INT) it's
 // given. With any glVertexAttribPointer array enabled, these draw from
 // those (GL_POINTS to GL_TRIANGLE_FAN, as in modern OpenGL); else from
 // the arrays above. With a GL_ELEMENT_ARRAY_BUFFER bound, glDrawElements'
 // indices is an offset into it.
-void glDrawArrays(GLenum mode, GLint first, GLsizei count);
-void glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid* indices);
+void glDrawArrays(GLenum mode, GLint first, GLsizei count) __KOS_NOTHROW;
+void glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid* indices) __KOS_NOTHROW;
 
 // Buffer objects and vertex array objects, as in modern OpenGL, for
 // shaders' inputs at locations 0 to 7. Attributes may be any of GL_FLOAT,
@@ -490,39 +490,39 @@ void glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid* indic
 // the program's memory, not on the GPU: a draw sends what it uses.
 
 // Makes n new buffer names into buffers.
-void glGenBuffers(GLsizei n, GLuint* buffers);
+void glGenBuffers(GLsizei n, GLuint* buffers) __KOS_NOTHROW;
 // Frees buffers (and unbinds them); 0 and unknown names are skipped.
-void glDeleteBuffers(GLsizei n, const GLuint* buffers);
+void glDeleteBuffers(GLsizei n, const GLuint* buffers) __KOS_NOTHROW;
 // Binds buffer to GL_ARRAY_BUFFER or GL_ELEMENT_ARRAY_BUFFER (0 unbinds).
 // The element binding belongs to the bound vertex array object.
-void glBindBuffer(GLenum target, GLuint buffer);
+void glBindBuffer(GLenum target, GLuint buffer) __KOS_NOTHROW;
 // Gives the buffer bound to target a copy of size bytes of data (zeros if
 // data is NULL), replacing what it had. usage is ignored.
-void glBufferData(GLenum target, GLsizeiptr size, const GLvoid* data, GLenum usage);
+void glBufferData(GLenum target, GLsizeiptr size, const GLvoid* data, GLenum usage) __KOS_NOTHROW;
 // Overwrites size bytes of the bound buffer at offset (which must fit in
 // it: GL_INVALID_VALUE otherwise).
-void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const GLvoid* data);
+void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const GLvoid* data) __KOS_NOTHROW;
 // Makes / frees vertex array objects, which hold the glVertexAttribPointer
 // settings and the element buffer binding.
-void glGenVertexArrays(GLsizei n, GLuint* arrays);
-void glDeleteVertexArrays(GLsizei n, const GLuint* arrays);
+void glGenVertexArrays(GLsizei n, GLuint* arrays) __KOS_NOTHROW;
+void glDeleteVertexArrays(GLsizei n, const GLuint* arrays) __KOS_NOTHROW;
 // Makes array (0: the default one) the one the calls here change and
 // draws use.
-void glBindVertexArray(GLuint array);
+void glBindVertexArray(GLuint array) __KOS_NOTHROW;
 // Shader input `index` (0-7) reads size (1-4) values of type per vertex,
 // stride bytes apart (0: packed), from the GL_ARRAY_BUFFER bound now at
 // byte offset pointer (or, with none bound, from the program's memory at
 // pointer). normalized makes integers 0-1 (or -1-1) floats.
 void glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride,
-                           const GLvoid* pointer);
+                           const GLvoid* pointer) __KOS_NOTHROW;
 // Whether draws read input index from its array.
-void glEnableVertexAttribArray(GLuint index);
-void glDisableVertexAttribArray(GLuint index);
+void glEnableVertexAttribArray(GLuint index) __KOS_NOTHROW;
+void glDisableVertexAttribArray(GLuint index) __KOS_NOTHROW;
 
 // Draws polygons filled, as outlines or as points at their corners: face
 // must be GL_FRONT_AND_BACK; mode GL_FILL (to start with), GL_LINE or
 // GL_POINT.
-void glPolygonMode(GLenum face, GLenum mode);
+void glPolygonMode(GLenum face, GLenum mode) __KOS_NOTHROW;
 
 // ---- textures --------------------------------------------------------------------------
 // There are 8 texture units (GL_TEXTURE0 + 0-7); the fixed-function
@@ -530,14 +530,14 @@ void glPolygonMode(GLenum face, GLenum mode);
 // on the GPU, freed by glDeleteTextures or kgl_close.
 
 // Makes n new texture names into textures.
-void glGenTextures(GLsizei n, GLuint* textures);
+void glGenTextures(GLsizei n, GLuint* textures) __KOS_NOTHROW;
 // Frees textures, unbinding them from any unit; 0 is skipped.
-void glDeleteTextures(GLsizei n, const GLuint* textures);
+void glDeleteTextures(GLsizei n, const GLuint* textures) __KOS_NOTHROW;
 // Which unit glBindTexture (and the glTex* calls) work on: GL_TEXTURE0
 // to start with.
-void glActiveTexture(GLenum unit);
+void glActiveTexture(GLenum unit) __KOS_NOTHROW;
 // Binds texture to the active unit; target must be GL_TEXTURE_2D.
-void glBindTexture(GLenum target, GLuint texture);
+void glBindTexture(GLenum target, GLuint texture) __KOS_NOTHROW;
 // Gives the bound texture width x height pixels (level must be 0: other
 // levels are ignored, and glGenerateMipmap makes them; border must be 0;
 // internal_format is ignored).
@@ -545,15 +545,15 @@ void glBindTexture(GLenum target, GLuint texture);
 // or GL_BGRA with GL_UNSIGNED_INT_8_8_8_8_REV (uint32_t 0xAARRGGBB, like
 // rgb() but with alpha). Rows go top to bottom. Up to 4096 x 4096.
 void glTexImage2D(GLenum target, GLint level, GLint internal_format, GLsizei width, GLsizei height,
-                  GLint border, GLenum format, GLenum type, const GLvoid* pixels);
+                  GLint border, GLenum format, GLenum type, const GLvoid* pixels) __KOS_NOTHROW;
 // Sets the bound texture's GL_TEXTURE_MIN_FILTER / _MAG_FILTER
 // (GL_NEAREST, GL_LINEAR, or for min the *_MIPMAP_* ones) or
 // GL_TEXTURE_WRAP_S / _T (GL_REPEAT, GL_CLAMP_TO_EDGE,
 // GL_MIRRORED_REPEAT). Textures start GL_LINEAR, without mipmaps, and
 // GL_REPEAT.
-void glTexParameteri(GLenum target, GLenum pname, GLint value);
+void glTexParameteri(GLenum target, GLenum pname, GLint value) __KOS_NOTHROW;
 // Makes the bound texture's smaller versions, for the *_MIPMAP_* filters.
-void glGenerateMipmap(GLenum target);
+void glGenerateMipmap(GLenum target) __KOS_NOTHROW;
 
 // ---- lights, materials and fog -----------------------------------------------------------
 // For the fixed-function pipeline (not used while a program is in use).
@@ -562,23 +562,23 @@ void glGenerateMipmap(GLenum target);
 // (4 floats) or GL_POSITION (x, y, z, w: w 0 for a direction, like the
 // sun, 1 for a point). The position goes through the modelview matrix as
 // it is now, as in OpenGL.
-void glLightfv(GLenum light, GLenum pname, const GLfloat* params);
+void glLightfv(GLenum light, GLenum pname, const GLfloat* params) __KOS_NOTHROW;
 // GL_LIGHT_MODEL_AMBIENT: light that reaches everything (4 floats).
-void glLightModelfv(GLenum pname, const GLfloat* params);
+void glLightModelfv(GLenum pname, const GLfloat* params) __KOS_NOTHROW;
 // Sets the material's GL_AMBIENT, GL_DIFFUSE, GL_AMBIENT_AND_DIFFUSE,
 // GL_SPECULAR or GL_EMISSION color (4 floats), or GL_SHININESS (0-128).
 // One material for both sides: face is ignored.
-void glMaterialfv(GLenum face, GLenum pname, const GLfloat* params);
-void glMaterialf(GLenum face, GLenum pname, GLfloat param);
+void glMaterialfv(GLenum face, GLenum pname, const GLfloat* params) __KOS_NOTHROW;
+void glMaterialf(GLenum face, GLenum pname, GLfloat param) __KOS_NOTHROW;
 // glColorMaterial's settings are fixed: with GL_COLOR_MATERIAL enabled,
 // glColor sets the ambient and diffuse colors.
-void glColorMaterial(GLenum face, GLenum mode);
+void glColorMaterial(GLenum face, GLenum mode) __KOS_NOTHROW;
 // Fog, with GL_FOG on: GL_FOG_MODE (GL_LINEAR, GL_EXP or GL_EXP2),
 // GL_FOG_START and GL_FOG_END (for linear), GL_FOG_DENSITY (for the
 // exponential ones), and with glFogfv GL_FOG_COLOR (4 floats).
-void glFogi(GLenum pname, GLint param);
-void glFogf(GLenum pname, GLfloat param);
-void glFogfv(GLenum pname, const GLfloat* params);
+void glFogi(GLenum pname, GLint param) __KOS_NOTHROW;
+void glFogf(GLenum pname, GLfloat param) __KOS_NOTHROW;
+void glFogfv(GLenum pname, const GLfloat* params) __KOS_NOTHROW;
 
 // ---- programs (see GLSL and HLSL at the top) ------------------------------------------------
 // GLSL the OpenGL way: make shaders, compile them, attach them to a
@@ -587,69 +587,69 @@ void glFogfv(GLenum pname, const GLfloat* params);
 
 // A new shader, GL_VERTEX_SHADER or GL_FRAGMENT_SHADER; 0 if there are 32
 // already.
-GLuint glCreateShader(GLenum type);
+GLuint glCreateShader(GLenum type) __KOS_NOTHROW;
 // Frees a shader. Programs it's attached to keep their copy of its source.
-void glDeleteShader(GLuint shader);
+void glDeleteShader(GLuint shader) __KOS_NOTHROW;
 // Sets the shader's source: the count strings joined, each length[i]
 // bytes long (or NUL-terminated if length or length[i] is NULL / < 0).
-void glShaderSource(GLuint shader, GLsizei count, const GLchar* const* string, const GLint* length);
+void glShaderSource(GLuint shader, GLsizei count, const GLchar* const* string, const GLint* length) __KOS_NOTHROW;
 // Compiles the shader on the host, to check it: GL_COMPILE_STATUS and the
 // info log say how it went. (Linking compiles it again, with its partner.)
-void glCompileShader(GLuint shader);
+void glCompileShader(GLuint shader) __KOS_NOTHROW;
 // A shader's GL_COMPILE_STATUS, GL_SHADER_TYPE, GL_INFO_LOG_LENGTH (with
 // the NUL), GL_SHADER_SOURCE_LENGTH or GL_DELETE_STATUS (always false),
 // into *params.
-void glGetShaderiv(GLuint shader, GLenum pname, GLint* params);
+void glGetShaderiv(GLuint shader, GLenum pname, GLint* params) __KOS_NOTHROW;
 // Copies the shader's compile messages into log (max bytes, NUL-
 // terminated); *length, if not NULL, gets their length without the NUL.
-void glGetShaderInfoLog(GLuint shader, GLsizei max, GLsizei* length, GLchar* log);
+void glGetShaderInfoLog(GLuint shader, GLsizei max, GLsizei* length, GLchar* log) __KOS_NOTHROW;
 // A new, empty program; 0 if there are 32 already.
-GLuint glCreateProgram(void);
+GLuint glCreateProgram(void) __KOS_NOTHROW;
 // glAttachShader takes a copy of the shader's source as it is then. One
 // vertex and one fragment shader per program (a second of either is
 // GL_INVALID_OPERATION).
-void glAttachShader(GLuint program, GLuint shader);
+void glAttachShader(GLuint program, GLuint shader) __KOS_NOTHROW;
 // Takes the program's copy of a shader of that shader's type (vertex or
 // fragment) out of it.
-void glDetachShader(GLuint program, GLuint shader);
+void glDetachShader(GLuint program, GLuint shader) __KOS_NOTHROW;
 // Compiles and links the program's two shaders on the host:
 // GL_LINK_STATUS and the info log say how it went.
-void glLinkProgram(GLuint program);
+void glLinkProgram(GLuint program) __KOS_NOTHROW;
 // A program's GL_LINK_STATUS, GL_ATTACHED_SHADERS, GL_INFO_LOG_LENGTH or
 // GL_DELETE_STATUS (always false), into *params.
-void glGetProgramiv(GLuint program, GLenum pname, GLint* params);
+void glGetProgramiv(GLuint program, GLenum pname, GLint* params) __KOS_NOTHROW;
 // As glGetShaderInfoLog, for the link messages.
-void glGetProgramInfoLog(GLuint program, GLsizei max, GLsizei* length, GLchar* log);
+void glGetProgramInfoLog(GLuint program, GLsizei max, GLsizei* length, GLchar* log) __KOS_NOTHROW;
 
 // Draws through program from now on (a GLSL or HLSL one); 0 goes back to
 // the fixed-function pipeline.
-void glUseProgram(GLuint program);
+void glUseProgram(GLuint program) __KOS_NOTHROW;
 // Frees a program (0 is skipped); if it's in use, back to fixed-function.
-void glDeleteProgram(GLuint program);
+void glDeleteProgram(GLuint program) __KOS_NOTHROW;
 // A location for the uniform called name in program, for glUniform*. It
 // isn't checked against the shader's uniforms: setting a name the shader
 // doesn't have does nothing. -1 for program 0, a name over 63 bytes, or
 // once 256 names have been handed out.
-GLint glGetUniformLocation(GLuint program, const char* name);
+GLint glGetUniformLocation(GLuint program, const char* name) __KOS_NOTHROW;
 // Set a uniform of the program in use (glUseProgram) at `location`: 1-4
 // floats or ints, or arrays of count of them with the v forms. Location
 // -1 is ignored; with no program in use, GL_INVALID_OPERATION.
-void glUniform1f(GLint location, GLfloat x);
-void glUniform2f(GLint location, GLfloat x, GLfloat y);
-void glUniform3f(GLint location, GLfloat x, GLfloat y, GLfloat z);
-void glUniform4f(GLint location, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
-void glUniform1i(GLint location, GLint x);
-void glUniform2i(GLint location, GLint x, GLint y);
-void glUniform3i(GLint location, GLint x, GLint y, GLint z);
-void glUniform4i(GLint location, GLint x, GLint y, GLint z, GLint w);
-void glUniform1fv(GLint location, GLsizei count, const GLfloat* v);
-void glUniform2fv(GLint location, GLsizei count, const GLfloat* v);
-void glUniform3fv(GLint location, GLsizei count, const GLfloat* v);
-void glUniform4fv(GLint location, GLsizei count, const GLfloat* v);
-void glUniform1iv(GLint location, GLsizei count, const GLint* v);
+void glUniform1f(GLint location, GLfloat x) __KOS_NOTHROW;
+void glUniform2f(GLint location, GLfloat x, GLfloat y) __KOS_NOTHROW;
+void glUniform3f(GLint location, GLfloat x, GLfloat y, GLfloat z) __KOS_NOTHROW;
+void glUniform4f(GLint location, GLfloat x, GLfloat y, GLfloat z, GLfloat w) __KOS_NOTHROW;
+void glUniform1i(GLint location, GLint x) __KOS_NOTHROW;
+void glUniform2i(GLint location, GLint x, GLint y) __KOS_NOTHROW;
+void glUniform3i(GLint location, GLint x, GLint y, GLint z) __KOS_NOTHROW;
+void glUniform4i(GLint location, GLint x, GLint y, GLint z, GLint w) __KOS_NOTHROW;
+void glUniform1fv(GLint location, GLsizei count, const GLfloat* v) __KOS_NOTHROW;
+void glUniform2fv(GLint location, GLsizei count, const GLfloat* v) __KOS_NOTHROW;
+void glUniform3fv(GLint location, GLsizei count, const GLfloat* v) __KOS_NOTHROW;
+void glUniform4fv(GLint location, GLsizei count, const GLfloat* v) __KOS_NOTHROW;
+void glUniform1iv(GLint location, GLsizei count, const GLint* v) __KOS_NOTHROW;
 // count 3x3 / 4x4 matrices, column-major (row-major if transpose).
-void glUniformMatrix3fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat* m);
-void glUniformMatrix4fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat* m);
+void glUniformMatrix3fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat* m) __KOS_NOTHROW;
+void glUniformMatrix4fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat* m) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_GL_H

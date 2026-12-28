@@ -197,6 +197,14 @@ struct dso {
     size_t tls_offset, tls_memsz, tls_filesz, tls_align;
     void* tls_image;
     size_t tls_id;
+    // What dlinfo(RTLD_DI_LINKMAP) hands out (libc's struct link_map).
+    struct {
+        uintptr_t l_addr;
+        char* l_name;
+        void* l_ld;
+        void* l_next;
+        void* l_prev;
+    } lm;
 };
 
 static struct dso* head;
@@ -617,7 +625,31 @@ static struct dso* map_object(const char* name, const char* path, struct lfile* 
     return d;
 }
 
+// LD_DEBUG set: say where each library is loaded (for finding a crash's
+// library from its address).
+static int debug_loads = -1;
+static void hex_to(char* out, uint64_t v) {
+    out[0] = '0', out[1] = 'x';
+    for (int i = 0; i < 16; i++) out[2 + i] = "0123456789abcdef"[(v >> (60 - 4 * i)) & 15];
+    out[18] = 0;
+}
+static void note_load(struct dso* d) {
+    if (debug_loads < 0) debug_loads = env_lookup("LD_DEBUG") != NULL;
+    if (!debug_loads) return;
+    char a[19], b[19];
+    hex_to(a, d->lo);
+    hex_to(b, d->hi);
+    print("ld.so: ");
+    print(a);
+    print("..");
+    print(b);
+    print(" ");
+    print(d->path);
+    print("\n");
+}
+
 static void append(struct dso* d) {
+    if (!d->is_main) note_load(d);
     d->prev = tail;
     if (tail) tail->next = d;
     else head = d;
@@ -1150,7 +1182,28 @@ static int dl_iterate(int (*fn)(void*, size_t, void*), void* data) {
     return r;
 }
 
-static const struct kos_dl_api api = {KOS_DL_VERSION, dl_open, dl_sym, dl_close, dl_error, dl_addr, dl_iterate};
+// dlinfo's link_map for a handle, with its links to its neighbours
+// brought up to date.
+static void* dl_linkmap(void* handle) {
+    lock();
+    struct dso* d = handle == (void*)0 ? main_dso : is_dso(handle) ? handle : NULL;
+    if (!d) {
+        unlock();
+        set_error("dlinfo: not a handle from dlopen", NULL, NULL);
+        return NULL;
+    }
+    for (struct dso* x = head; x; x = x->next) {
+        x->lm.l_addr = x->base;
+        x->lm.l_name = x->path;
+        x->lm.l_ld = x->dynv;
+        x->lm.l_next = x->next ? &x->next->lm : NULL;
+        x->lm.l_prev = x->prev ? &x->prev->lm : NULL;
+    }
+    unlock();
+    return &d->lm;
+}
+
+static const struct kos_dl_api api = {KOS_DL_VERSION, dl_open, dl_sym, dl_close, dl_error, dl_addr, dl_iterate, dl_linkmap};
 
 // ---- start ---------------------------------------------------------------------------------
 

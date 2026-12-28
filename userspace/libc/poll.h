@@ -31,7 +31,7 @@ struct pollfd {
 // waits for ever, 0 doesn't wait), fills in revents, and returns how many
 // are ready (0 on timeout). -1 with errno EINTR if a handled signal came,
 // EINVAL for more than 1024.
-int poll(struct pollfd* fds, nfds_t n, int timeout);
+int poll(struct pollfd* fds, nfds_t n, int timeout) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_POLL_H

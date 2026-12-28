@@ -29,16 +29,16 @@ typedef struct DIR DIR;
 
 // Opens a folder for reading. NULL with errno (ENOENT, ENOTDIR, EACCES,
 // ENOMEM) if it can't.
-DIR* opendir(const char* path);
+DIR* opendir(const char* path) __KOS_NOTHROW;
 // The next entry (overwritten by the next call), or NULL after the last.
 // The order is the folder's own, not sorted.
 struct dirent* readdir(DIR* dir);
 // Back to the first entry (of the same listing: not read again).
-void rewinddir(DIR* dir);
+void rewinddir(DIR* dir) __KOS_NOTHROW;
 // Frees dir. Returns 0.
-int closedir(DIR* dir);
+int closedir(DIR* dir) __KOS_NOTHROW;
 // A listing isn't kept open as a descriptor on KOS: -1 with ENOTSUP.
-int dirfd(DIR* dir);
+int dirfd(DIR* dir) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_DIRENT_H

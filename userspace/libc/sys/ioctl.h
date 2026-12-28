@@ -33,7 +33,7 @@ struct winsize {
 #define FIOCLEX 0x5451
 #define FIONCLEX 0x5450
 
-int ioctl(int fd, unsigned long request, ...);
+int ioctl(int fd, unsigned long request, ...) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_IOCTL_H

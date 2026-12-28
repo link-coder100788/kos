@@ -1,0 +1,67 @@
+#!/bin/bash
+# clang for KOS, as OpenJDK's build calls a Linux cross compiler: kos-cc
+# for C, kos-c++ (a link to this) for C++. Adds KOS's target, headers
+# (the C library's, libc++'s for C++, libffi's) and, when linking, its
+# start file, dynamic linker and libraries. OpenJDK's Linux flags that
+# KOS hasn't the means for are dropped or translated:
+#   -shared              clang's bare-metal driver ignores it: -Wl,-shared
+#   -lpthread -ldl -lm -lrt   all in libc.dylib
+#   -lstdc++ -lc++       libc++ (and libc++abi, libunwind)
+#   -fstack-protector*   KOS's libc has no __stack_chk_guard
+set -e
+KOS=$(cd "$(dirname "$0")/../.." && pwd)
+B=$KOS/build
+RES=$(clang -print-resource-dir)
+case "$(basename "$0")" in
+    *++) CXX=1; DRIVER=clang++ ;;
+    *)   CXX=; DRIVER=clang ;;
+esac
+
+args=()
+link=1 shared=
+for a in "$@"; do
+    case "$a" in
+        -c|-E|-S|-M|-MM) link= ;;
+        # OpenJDK compiles C++ with the C compiler's name too.
+        *.cpp|*.cc|*.cxx|*.hpp|-std=c++*|-std=gnu++*) CXX=1; DRIVER=clang++ ;;
+    esac
+    case "$a" in
+        -shared) shared=1; continue ;;
+        -lpthread|-ldl|-lm|-lrt|-lc|-lstdc++|-lc++|-latomic) [ "$a" = -lstdc++ ] || [ "$a" = -lc++ ] && CXX=1; continue ;;
+        -static-libstdc++|-static-libgcc|-pthread) continue ;;
+        -fstack-protector*) continue ;;
+        -Wl,--hash-style=*|-Wl,-z,defs) continue ;;
+    esac
+    args+=("$a")
+done
+# --version and the like: just the compiler.
+case " $* " in
+    *" --version "*|*" -v "*|*" -dumpversion "*|*" -print-"*) exec $DRIVER "$@" ;;
+esac
+
+# OpenJDK's C (its native libraries, and the templates its Java constants
+# come from) is written for Linux, so C gets __linux__; C++ (HotSpot, which
+# goes by LINUX, and libc++'s headers, which must match libc++.dylib)
+# doesn't.
+linux=(-D__linux__)
+[ -n "$CXX" ] && linux=()
+
+inc=(-nostdinc)
+[ -n "$CXX" ] && inc+=(-nostdinc++ -isystem "$B/cxx/include/c++/v1" -isystem "$B/cxx/include")
+inc+=(-isystem "$KOS/userspace/libc" -isystem "$KOS/ports/libffi/kos" -isystem "$KOS/ports/libffi/src/aarch64" -isystem "$RES/include")
+common=(-target aarch64-none-elf -fPIC -D__KOS__ "${linux[@]}" -funwind-tables -fno-stack-protector "${inc[@]}")
+
+if [ -z "$link" ]; then
+    exec $DRIVER "${common[@]}" "${args[@]}"
+fi
+
+libs=()
+[ -n "$CXX" ] && libs+=("$B/libc++.dylib" "$B/libc++abi.dylib" "$B/libunwind.dylib")
+libs+=("$B/libffi.dylib" "$B/libc.dylib")
+# --undefined-version: OpenJDK's version scripts name glibc's _init and _fini.
+ld=(-fuse-ld=lld -nostdlib -Wl,--hash-style=both -Wl,-Bdynamic -Wl,--eh-frame-hdr -Wl,--undefined-version)
+if [ -n "$shared" ]; then
+    exec $DRIVER "${common[@]}" "${ld[@]}" -Wl,-shared "${args[@]}" "${libs[@]}"
+fi
+exec $DRIVER "${common[@]}" "${ld[@]}" -fPIE -Wl,-pie -Wl,--image-base=0 \
+    -Wl,--dynamic-linker=/.kos/lib/ld.so "$B/libc/crt/crt1.o" "${args[@]}" "${libs[@]}"

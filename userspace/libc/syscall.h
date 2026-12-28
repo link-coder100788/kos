@@ -18,7 +18,7 @@ __KOS_BEGIN_C
 // the wrappers in sys.h and the rest; this is for syscalls they don't
 // cover. The README's "Syscalls" table lists every one.
 uint64_t kos_syscall(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
-                     uint64_t sub, uint64_t nr);
+                     uint64_t sub, uint64_t nr) __KOS_NOTHROW;
 
 // kos_syscall with the syscall number and sub-command first, and the
 // arguments cast to what it takes.
@@ -26,4 +26,7 @@ uint64_t kos_syscall(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     kos_syscall((uint64_t)(a0), (uint64_t)(a1), (uint64_t)(a2), (uint64_t)(a3), (uint64_t)(a4), (uint64_t)(sub), (nr))
 
 __KOS_END_C
+// Also <syscall.h> on Linux: syscall() and the SYS_ numbers.
+#include "sys/syscall.h"
+
 #endif //C_SYSCALL_H

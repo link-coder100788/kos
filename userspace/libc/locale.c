@@ -139,6 +139,11 @@ ldiv_t ldiv(long n, long d) {
     return r;
 }
 
+// glibc's name for the POSIX strerror_r (OpenJDK calls it).
+int __xpg_strerror_r(int e, char* buf, size_t n) {
+    return strerror_r(e, buf, n);
+}
+
 lldiv_t lldiv(long long n, long long d) {
     lldiv_t r = {n / d, n % d};
     return r;

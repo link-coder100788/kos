@@ -82,11 +82,11 @@ extern int h_errno;
 // host (a name or "a.b.c.d"; NULL for any/loopback) and service (a port
 // number or name) as a list of IPv4 addresses, one per socket type asked
 // for. 0, or an EAI_* error (gai_strerror says it in words).
-int getaddrinfo(const char* host, const char* service, const struct addrinfo* hints, struct addrinfo** out);
-void freeaddrinfo(struct addrinfo* list);
-const char* gai_strerror(int error);
+int getaddrinfo(const char* host, const char* service, const struct addrinfo* hints, struct addrinfo** out) __KOS_NOTHROW;
+void freeaddrinfo(struct addrinfo* list) __KOS_NOTHROW;
+const char* gai_strerror(int error) __KOS_NOTHROW;
 // The address as text (always numeric; no reverse lookups) and the port.
-int getnameinfo(const struct sockaddr* addr, socklen_t len, char* host, socklen_t hostlen, char* serv, socklen_t servlen, int flags);
+int getnameinfo(const struct sockaddr* addr, socklen_t len, char* host, socklen_t hostlen, char* serv, socklen_t servlen, int flags) __KOS_NOTHROW;
 // host's address, in a struct the next call reuses; NULL with h_errno.
 struct hostent* gethostbyname(const char* name);
 struct hostent* gethostbyaddr(const void* addr, socklen_t len, int type);

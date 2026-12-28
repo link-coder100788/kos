@@ -31,11 +31,11 @@ __KOS_BEGIN_C
 #define LC_ALL_MASK (LC_COLLATE_MASK | LC_CTYPE_MASK | LC_MONETARY_MASK | LC_NUMERIC_MASK | LC_TIME_MASK | LC_MESSAGES_MASK)
 #define LC_GLOBAL_LOCALE ((locale_t)-1)
 
-locale_t newlocale(int category_mask, const char* name, locale_t base);
-locale_t duplocale(locale_t locale);
-void freelocale(locale_t locale);
+locale_t newlocale(int category_mask, const char* name, locale_t base) __KOS_NOTHROW;
+locale_t duplocale(locale_t locale) __KOS_NOTHROW;
+void freelocale(locale_t locale) __KOS_NOTHROW;
 // The calling thread's locale before; a NULL argument only asks.
-locale_t uselocale(locale_t locale);
+locale_t uselocale(locale_t locale) __KOS_NOTHROW;
 
 struct lconv {
     char* decimal_point;
@@ -65,7 +65,7 @@ struct lconv {
 };
 
 // "C" for NULL, "", "C" or "POSIX"; NULL (not available) for any other.
-char* setlocale(int category, const char* locale);
+char* setlocale(int category, const char* locale) __KOS_NOTHROW;
 // The "C" locale's number formatting: decimal_point ".", the other strings
 // "", and the chars CHAR_MAX (127: not given). Don't change it.
 struct lconv* localeconv(void);

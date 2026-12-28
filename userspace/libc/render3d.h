@@ -69,9 +69,9 @@ static inline r3d_vec r3d_cross(r3d_vec a, r3d_vec b) {
     return r3d_v(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 }
 // How long a is.
-float r3d_length(r3d_vec a);
+float r3d_length(r3d_vec a) __KOS_NOTHROW;
 // a scaled to length 1 (or a, if it's all zeros).
-r3d_vec r3d_normalize(r3d_vec a);
+r3d_vec r3d_normalize(r3d_vec a) __KOS_NOTHROW;
 
 // A transform: a 3x3 rotation and scale, then the translation in column 3.
 typedef struct { float m[3][4]; } r3d_mat;
@@ -114,42 +114,42 @@ typedef struct {
 // Sets up r to draw into canvas c, at 1/scale of its size in each direction
 // (scale 1-8). Fills in default settings: daylight, a blue sky, no fog.
 // Returns 0, or -1 if the scale is out of range or memory runs out.
-int r3d_init(r3d_t* r, canvas_t* c, int scale);
+int r3d_init(r3d_t* r, canvas_t* c, int scale) __KOS_NOTHROW;
 
 // Frees r's buffers (the canvas is yours to close).
-void r3d_free(r3d_t* r);
+void r3d_free(r3d_t* r) __KOS_NOTHROW;
 
 // ---- the camera ------------------------------------------------------------------
 // Set it before r3d_begin, which uses it to place the horizon.
 
 // Puts the camera at `eye`, turned yaw to the right (0 looks along +z) and
 // pitch up (negative looks down).
-void r3d_camera(r3d_t* r, r3d_vec eye, float yaw, float pitch);
+void r3d_camera(r3d_t* r, r3d_vec eye, float yaw, float pitch) __KOS_NOTHROW;
 
 // Puts the camera at `eye`, looking at `target`.
-void r3d_look_at(r3d_t* r, r3d_vec eye, r3d_vec target);
+void r3d_look_at(r3d_t* r, r3d_vec eye, r3d_vec target) __KOS_NOTHROW;
 
 // ---- frames ----------------------------------------------------------------------
 
 // Starts a frame: paints the sky and ground and forgets the last frame's
 // depths, and resets the model transform.
-void r3d_begin(r3d_t* r);
+void r3d_begin(r3d_t* r) __KOS_NOTHROW;
 
 // Finishes a frame, scaling it up into the canvas (in its top-left corner).
 // Call canvas_present afterwards, as usual.
-void r3d_end(r3d_t* r);
+void r3d_end(r3d_t* r) __KOS_NOTHROW;
 
 // The row of r.screen the horizon is on (it can be off the screen).
-int r3d_horizon(const r3d_t* r);
+int r3d_horizon(const r3d_t* r) __KOS_NOTHROW;
 
 // Where world point p is on the canvas (full-size, so you can put a label
 // on it after r3d_end). Returns its distance in front of the camera, or 0
 // (leaving *x and *y alone) if it's behind.
-float r3d_project(r3d_t* r, r3d_vec p, int* x, int* y);
+float r3d_project(r3d_t* r, r3d_vec p, int* x, int* y) __KOS_NOTHROW;
 
 // 1 if any of the ball of `radius` around world point p could be on
 // screen (and nearer than fog_far): skip drawing things that aren't.
-int r3d_visible(r3d_t* r, r3d_vec p, float radius);
+int r3d_visible(r3d_t* r, r3d_vec p, float radius) __KOS_NOTHROW;
 
 // ---- the model transform -----------------------------------------------------------
 
@@ -158,48 +158,48 @@ int r3d_visible(r3d_t* r, r3d_vec p, float radius);
 // moved to, as in OpenGL.
 
 // Saves the transform (up to R3D_STACK deep; past that, push does nothing).
-void r3d_push(r3d_t* r);
+void r3d_push(r3d_t* r) __KOS_NOTHROW;
 // Restores the last one pushed (or leaves it alone if none was).
-void r3d_pop(r3d_t* r);
+void r3d_pop(r3d_t* r) __KOS_NOTHROW;
 // Back to no transform.
-void r3d_identity(r3d_t* r);
+void r3d_identity(r3d_t* r) __KOS_NOTHROW;
 // Moves what's drawn after by (x, y, z).
-void r3d_translate(r3d_t* r, float x, float y, float z);
+void r3d_translate(r3d_t* r, float x, float y, float z) __KOS_NOTHROW;
 // Turns +z towards +x (like turning right).
-void r3d_rotate_y(r3d_t* r, float angle);
+void r3d_rotate_y(r3d_t* r, float angle) __KOS_NOTHROW;
 // Tips +z up towards +y (like looking up).
-void r3d_rotate_x(r3d_t* r, float angle);
+void r3d_rotate_x(r3d_t* r, float angle) __KOS_NOTHROW;
 // Rolls +x up towards +y (like leaning left).
-void r3d_rotate_z(r3d_t* r, float angle);
+void r3d_rotate_z(r3d_t* r, float angle) __KOS_NOTHROW;
 // Stretches what's drawn after by x, y and z along each axis (1 is no
 // change; keep them positive, or shapes turn inside out).
-void r3d_scale(r3d_t* r, float x, float y, float z);
+void r3d_scale(r3d_t* r, float x, float y, float z) __KOS_NOTHROW;
 
 // ---- drawing -----------------------------------------------------------------------
 // Flat polygons are seen from both sides. The shapes are solid: only the
 // sides facing the camera are drawn.
 
 // A flat triangle with corners a, b and c, lit by the sun.
-void r3d_triangle(r3d_t* r, r3d_vec a, r3d_vec b, r3d_vec c, uint32_t color);
+void r3d_triangle(r3d_t* r, r3d_vec a, r3d_vec b, r3d_vec c, uint32_t color) __KOS_NOTHROW;
 // A flat four-sided polygon, corners in order around its edge (keep the
 // four in one plane: it's drawn as one polygon).
-void r3d_quad(r3d_t* r, r3d_vec a, r3d_vec b, r3d_vec c, r3d_vec d, uint32_t color);
+void r3d_quad(r3d_t* r, r3d_vec a, r3d_vec b, r3d_vec c, r3d_vec d, uint32_t color) __KOS_NOTHROW;
 // A flat, convex polygon of up to 32 points, in order around its edge.
-void r3d_polygon(r3d_t* r, const r3d_vec* points, int n, uint32_t color);
+void r3d_polygon(r3d_t* r, const r3d_vec* points, int n, uint32_t color) __KOS_NOTHROW;
 // A line, one pixel wide, unshaded: for wireframes and vector-style games.
-void r3d_line(r3d_t* r, r3d_vec a, r3d_vec b, uint32_t color);
+void r3d_line(r3d_t* r, r3d_vec a, r3d_vec b, uint32_t color) __KOS_NOTHROW;
 
 // A box w wide (x), h high (y) and d deep (z), centred on the origin.
-void r3d_box(r3d_t* r, float w, float h, float d, uint32_t color);
+void r3d_box(r3d_t* r, float w, float h, float d, uint32_t color) __KOS_NOTHROW;
 // A cone with its base (a `sides`-sided polygon, 3-32) on y = 0 and its
 // point `height` above.
-void r3d_cone(r3d_t* r, float radius, float height, int sides, uint32_t color);
+void r3d_cone(r3d_t* r, float radius, float height, int sides, uint32_t color) __KOS_NOTHROW;
 // A cylinder from y = 0 up to y = height. top_radius narrows (or widens) the
 // top: equal to radius for a plain cylinder, smaller for a stump or a lampshade.
-void r3d_cylinder(r3d_t* r, float radius, float top_radius, float height, int sides, uint32_t color);
+void r3d_cylinder(r3d_t* r, float radius, float top_radius, float height, int sides, uint32_t color) __KOS_NOTHROW;
 // A ball centred on the origin, with `detail` bands from pole to pole (2-16):
 // 3 or 4 looks like a gem, 8 or more nearly round.
-void r3d_sphere(r3d_t* r, float radius, int detail, uint32_t color);
+void r3d_sphere(r3d_t* r, float radius, int detail, uint32_t color) __KOS_NOTHROW;
 
 // A model of your own: points, and triangles joining them by index.
 typedef struct { int a, b, c; uint32_t color; } r3d_face;
@@ -212,19 +212,19 @@ typedef struct {
 // Draws each face as a flat triangle through the model transform, like
 // r3d_triangle (seen from both sides). A face with an index outside the
 // points is skipped.
-void r3d_draw_mesh(r3d_t* r, const r3d_mesh* mesh);
+void r3d_draw_mesh(r3d_t* r, const r3d_mesh* mesh) __KOS_NOTHROW;
 
 // Ground: a grid of cols x rows square cells, `cell` apart, from (x0, z0)
 // towards +x and +z, with height(x, z) at each corner and each cell painted
 // color(x, z) (given the cell's middle). Each cell is two flat triangles,
 // split from its (x0, z0) corner to the opposite one.
 void r3d_heightfield(r3d_t* r, float x0, float z0, int cols, int rows, float cell,
-                     float (*height)(float x, float z), uint32_t (*color)(float x, float z));
+                     float (*height)(float x, float z), uint32_t (*color)(float x, float z)) __KOS_NOTHROW;
 
 // The height of such a grid's surface at (x, z), exactly as drawn, for
 // standing things on it. The grid's corners are at whole multiples of
 // `cell` from (x0, z0), anywhere you like.
-float r3d_heightfield_at(float x0, float z0, float cell, float (*height)(float x, float z), float x, float z);
+float r3d_heightfield_at(float x0, float z0, float cell, float (*height)(float x, float z), float x, float z) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_RENDER3D_H

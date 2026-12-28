@@ -24,9 +24,9 @@ __KOS_END_C
 #include "sys/types.h"
 __KOS_BEGIN_C
 
-int openpty(int* master, int* slave, char* name, const struct termios* t, const struct winsize* w);
-int login_tty(int fd);
-pid_t forkpty(int* master, char* name, const struct termios* t, const struct winsize* w);
+int openpty(int* master, int* slave, char* name, const struct termios* t, const struct winsize* w) __KOS_NOTHROW;
+int login_tty(int fd) __KOS_NOTHROW;
+pid_t forkpty(int* master, char* name, const struct termios* t, const struct winsize* w) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_PTY_H

@@ -17,6 +17,7 @@
 #include "unistd.h"
 #include "sys/stat.h"
 #include "sys/statvfs.h"
+#include "sys/vfs.h"
 #include "sys/time.h"
 #include "dirent.h"
 #include "utime.h"
@@ -157,6 +158,17 @@ int fcntl(int fd, int cmd, ...) {
             int flags = va_arg(args, int);
             va_end(args);
             return __kos_set_cloexec(fd, flags & FD_CLOEXEC);
+        }
+        case F_SETLK:
+        case F_SETLKW:
+            return 0;
+        case F_GETLK: {
+            va_list args;
+            va_start(args, cmd);
+            struct flock* l = va_arg(args, struct flock*);
+            va_end(args);
+            l->l_type = F_UNLCK;
+            return 0;
         }
         default: errno = EINVAL; return -1;
     }
@@ -579,6 +591,20 @@ int statvfs(const char* path, struct statvfs* st) {
     (void)st;
     struct stat s;
     if (stat(path, &s) < 0) return -1;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int statfs(const char* path, struct statfs* st) {
+    (void)st;
+    struct stat s;
+    if (stat(path, &s) < 0) return -1;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int fstatfs(int fd, struct statfs* st) {
+    (void)fd, (void)st;
     errno = ENOTSUP;
     return -1;
 }

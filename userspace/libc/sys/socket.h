@@ -49,6 +49,19 @@ typedef unsigned short sa_family_t;
 #define SO_RCVBUF 8
 #define SO_KEEPALIVE 9
 #define SO_OOBINLINE 10
+// A Unix socket's peer (Linux's): getsockopt fails with ENOPROTOOPT on KOS,
+// whose Unix sockets come only from socketpair.
+#define SO_PEERCRED 17
+#define SOL_RAW 255
+// Linux's raw packets (KOS has none: socket() fails).
+#ifndef AF_PACKET
+#define AF_PACKET 17
+#endif
+struct ucred {
+    pid_t pid;
+    uid_t uid;
+    gid_t gid;
+};
 #define SO_LINGER 13
 #define SO_REUSEPORT 15
 #define SO_RCVLOWAT 18
@@ -125,41 +138,41 @@ struct cmsghdr {
 // A new socket: AF_INET with SOCK_STREAM (TCP) or SOCK_DGRAM (UDP), maybe
 // | SOCK_NONBLOCK. Returns its descriptor, or -1 (EAFNOSUPPORT,
 // EPROTONOSUPPORT, EMFILE).
-int socket(int domain, int type, int protocol);
+int socket(int domain, int type, int protocol) __KOS_NOTHROW;
 // Gives it a local port (sockaddr_in's sin_port; 0 picks one). A UDP
 // socket opens straight away.
-int bind(int fd, const struct sockaddr* addr, socklen_t len);
+int bind(int fd, const struct sockaddr* addr, socklen_t len) __KOS_NOTHROW;
 // Starts accepting TCP connections (backlog is ignored).
-int listen(int fd, int backlog);
+int listen(int fd, int backlog) __KOS_NOTHROW;
 // The next connection that has come in, as a new descriptor, with who it's
 // from in *addr. A non-blocking listener gives EAGAIN when there's none.
-int accept(int fd, struct sockaddr* addr, socklen_t* len);
-int accept4(int fd, struct sockaddr* addr, socklen_t* len, int flags);
+int accept(int fd, struct sockaddr* addr, socklen_t* len) __KOS_NOTHROW;
+int accept4(int fd, struct sockaddr* addr, socklen_t* len, int flags) __KOS_NOTHROW;
 // TCP: connects, and waits until it has (ECONNREFUSED, ETIMEDOUT...).
 // UDP: sets where send and write go.
-int connect(int fd, const struct sockaddr* addr, socklen_t len);
-ssize_t send(int fd, const void* buf, size_t n, int flags);
-ssize_t recv(int fd, void* buf, size_t n, int flags);
-ssize_t sendto(int fd, const void* buf, size_t n, int flags, const struct sockaddr* to, socklen_t len);
-ssize_t recvfrom(int fd, void* buf, size_t n, int flags, struct sockaddr* from, socklen_t* len);
-ssize_t sendmsg(int fd, const struct msghdr* msg, int flags);
-ssize_t recvmsg(int fd, struct msghdr* msg, int flags);
+int connect(int fd, const struct sockaddr* addr, socklen_t len) __KOS_NOTHROW;
+ssize_t send(int fd, const void* buf, size_t n, int flags) __KOS_NOTHROW;
+ssize_t recv(int fd, void* buf, size_t n, int flags) __KOS_NOTHROW;
+ssize_t sendto(int fd, const void* buf, size_t n, int flags, const struct sockaddr* to, socklen_t len) __KOS_NOTHROW;
+ssize_t recvfrom(int fd, void* buf, size_t n, int flags, struct sockaddr* from, socklen_t* len) __KOS_NOTHROW;
+ssize_t sendmsg(int fd, const struct msghdr* msg, int flags) __KOS_NOTHROW;
+ssize_t recvmsg(int fd, struct msghdr* msg, int flags) __KOS_NOTHROW;
 // Our address and port, and the other end's.
-int getsockname(int fd, struct sockaddr* addr, socklen_t* len);
-int getpeername(int fd, struct sockaddr* addr, socklen_t* len);
+int getsockname(int fd, struct sockaddr* addr, socklen_t* len) __KOS_NOTHROW;
+int getpeername(int fd, struct sockaddr* addr, socklen_t* len) __KOS_NOTHROW;
 // SHUT_WR or SHUT_RDWR ends a connection's sending; SHUT_RD does nothing.
-int shutdown(int fd, int how);
+int shutdown(int fd, int how) __KOS_NOTHROW;
 // Options are accepted and ignored, except joining a multicast group
 // (IP_ADD_MEMBERSHIP, IPV6_JOIN_GROUP), which fails with ENOPROTOOPT: KOS
 // has no multicast. getsockopt gives SO_TYPE, SO_ERROR (0),
 // SO_ACCEPTCONN and buffer sizes, and 0 for the rest.
-int setsockopt(int fd, int level, int name, const void* value, socklen_t len);
-int getsockopt(int fd, int level, int name, void* value, socklen_t* len);
+int setsockopt(int fd, int level, int name, const void* value, socklen_t len) __KOS_NOTHROW;
+int getsockopt(int fd, int level, int name, void* value, socklen_t* len) __KOS_NOTHROW;
 // Two connected Unix-domain stream sockets (AF_UNIX, SOCK_STREAM, maybe
 // | SOCK_NONBLOCK | SOCK_CLOEXEC): what's written to one is read from the
 // other, both ways, and sendmsg can pass descriptors over them. Named
 // Unix sockets (bind to a path) aren't on KOS: socket(AF_UNIX) fails.
-int socketpair(int domain, int type, int protocol, int fds[2]);
+int socketpair(int domain, int type, int protocol, int fds[2]) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_SOCKET_H

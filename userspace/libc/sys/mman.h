@@ -54,19 +54,22 @@ __KOS_BEGIN_C
 // of fd's file from offset. addr is a hint, or with MAP_FIXED the exact
 // page-aligned address (replacing what was there). Returns the address, or
 // MAP_FAILED with errno ENOMEM or EINVAL.
-void* mmap(void* addr, size_t len, int prot, int flags, int fd, off_t offset);
+void* mmap(void* addr, size_t len, int prot, int flags, int fd, off_t offset) __KOS_NOTHROW;
 // Unmaps addr..addr+len (page-aligned addr), freeing its memory. 0, or -1.
-int munmap(void* addr, size_t len);
+int munmap(void* addr, size_t len) __KOS_NOTHROW;
 // Changes the protection of addr..addr+len (see above), touched pages
 // included. 0, or -1 with ENOMEM if part of it isn't mapped by mmap.
-int mprotect(void* addr, size_t len, int prot);
+int mprotect(void* addr, size_t len, int prot) __KOS_NOTHROW;
 // MADV_DONTNEED and MADV_FREE free the pages; other advice is ignored.
-int madvise(void* addr, size_t len, int advice);
-int posix_madvise(void* addr, size_t len, int advice);
+int madvise(void* addr, size_t len, int advice) __KOS_NOTHROW;
+// Which pages of addr..addr+len are in memory: KOS says all of them (a
+// page not there yet is mapped when it's touched).
+int mincore(void* addr, size_t len, unsigned char* vec) __KOS_NOTHROW;
+int posix_madvise(void* addr, size_t len, int advice) __KOS_NOTHROW;
 // Nothing to do: 0.
-int msync(void* addr, size_t len, int flags);
-int mlock(const void* addr, size_t len);
-int munlock(const void* addr, size_t len);
+int msync(void* addr, size_t len, int flags) __KOS_NOTHROW;
+int mlock(const void* addr, size_t len) __KOS_NOTHROW;
+int munlock(const void* addr, size_t len) __KOS_NOTHROW;
 
 // libc's own: the header before a block posix_memalign got from mmap
 // (alignments above 16), which free() and mem_size() look for. KOS gives

@@ -20,7 +20,7 @@ struct utimbuf {
 
 // KOS's files keep their own times, which programs can't set: utime
 // fails with ENOENT if path doesn't exist, and ENOTSUP if it does.
-int utime(const char* path, const struct utimbuf* times);
+int utime(const char* path, const struct utimbuf* times) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_UTIME_H

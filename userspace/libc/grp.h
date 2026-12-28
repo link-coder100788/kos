@@ -20,8 +20,8 @@ struct group {
 
 struct group* getgrgid(gid_t gid);
 struct group* getgrnam(const char* name);
-int getgrgid_r(gid_t gid, struct group* gr, char* buf, size_t size, struct group** result);
-int getgrnam_r(const char* name, struct group* gr, char* buf, size_t size, struct group** result);
+int getgrgid_r(gid_t gid, struct group* gr, char* buf, size_t size, struct group** result) __KOS_NOTHROW;
+int getgrnam_r(const char* name, struct group* gr, char* buf, size_t size, struct group** result) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_GRP_H

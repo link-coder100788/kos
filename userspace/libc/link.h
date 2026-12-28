@@ -30,8 +30,17 @@ struct dl_phdr_info {
     void* dlpi_tls_data;
 };
 
+// A loaded object, as dlinfo(RTLD_DI_LINKMAP) gives it (glibc's layout).
+struct link_map {
+    Elf64_Addr l_addr;          // what its addresses are relative to
+    char* l_name;               // its path
+    Elf64_Dyn* l_ld;            // its dynamic section
+    struct link_map* l_next;    // the next object loaded, and the one before
+    struct link_map* l_prev;
+};
+
 // Calls fn for each loaded object until it returns non-zero; returns that.
-int dl_iterate_phdr(int (*fn)(struct dl_phdr_info* info, size_t size, void* data), void* data);
+int dl_iterate_phdr(int (*fn)(struct dl_phdr_info* info, size_t size, void* data), void* data) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif // C_LINK_H

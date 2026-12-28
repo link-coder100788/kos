@@ -193,6 +193,19 @@ char* strndup(const char* s, size_t n) {
     return copy;
 }
 
+char* strsep(char** s, const char* delim) {
+    char* start = *s;
+    if (!start) return NULL;
+    char* end = start + strcspn(start, delim);
+    if (*end) {
+        *end = 0;
+        *s = end + 1;
+    } else {
+        *s = NULL;
+    }
+    return start;
+}
+
 char* strtok_r(char* s, const char* delim, char** save) {
     if (!s) s = *save;
     if (!s) return NULL;

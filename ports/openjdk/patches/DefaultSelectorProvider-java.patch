@@ -1,0 +1,12 @@
+--- a/src/java.base/linux/classes/sun/nio/ch/DefaultSelectorProvider.java
++++ b/src/java.base/linux/classes/sun/nio/ch/DefaultSelectorProvider.java
+@@ -30,7 +30,8 @@
+  */
+ 
+ public class DefaultSelectorProvider {
+-    private static final SelectorProviderImpl INSTANCE = new EPollSelectorProvider();
++    // KOS patch: KOS has no epoll (yet), so poll(2).
++    private static final SelectorProviderImpl INSTANCE = new PollSelectorProvider();
+ 
+     /**
+      * Prevent instantiation.

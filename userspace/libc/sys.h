@@ -71,36 +71,36 @@ __KOS_BEGIN_C
 // Ends the program with an exit status: 0 for success, anything else
 // (up to 255) for failure, as a shell's && and || see it. Its open files
 // are closed (and written back) first. Returning from _start is exit(0).
-__attribute__((noreturn)) void exit(int status);
+__attribute__((noreturn)) void exit(int status) __KOS_NOTHROW;
 
 // Gives the rest of this time slice to other tasks.
-void yield(void);
+void yield(void) __KOS_NOTHROW;
 
 // Sleeps for at least `ms` milliseconds (rounded up to 10 ms).
-void sleep_ms(uint64_t ms);
+void sleep_ms(uint64_t ms) __KOS_NOTHROW;
 
 // Sleeps for at least `s` seconds.
-void sleep_s(uint64_t s);
+void sleep_s(uint64_t s) __KOS_NOTHROW;
 
 // Prints the CPU registers to the console.
-void dump(void);
+void dump(void) __KOS_NOTHROW;
 
 // Copies up to max_len bytes of the program's command-line arguments
 // (everything typed after its name, e.g. "-n main notes.txt") into buf,
 // without a terminating NUL. Returns their full length (so args(NULL, 0)
 // measures them).
-long args(char* buf, size_t max_len);
+long args(char* buf, size_t max_len) __KOS_NOTHROW;
 
 // Reads the arguments and splits them at spaces (there's no quoting):
 // fills argv with up to max words, pointing into a buffer it allocates
 // and never frees, and returns how many. Unlike main's argv, there's no
 // program name first and no NULL after the last.
-int get_argv(char** argv, int max);
+int get_argv(char** argv, int max) __KOS_NOTHROW;
 
 // Why the last call that returned -1 or NULL failed (files, network,
 // processes, random numbers), as a NUL-terminated string. It stays the
 // same until another call fails.
-const char* last_error(void);
+const char* last_error(void) __KOS_NOTHROW;
 
 // ---- other programs --------------------------------------------------------
 // Programs are identified by their task id, as `ps` and the Task Manager
@@ -110,71 +110,71 @@ const char* last_error(void);
 // Starts the program at `path` (an .elf, .elf.b64 or .kbin) with `args` as
 // its arguments (may be NULL). It gets this program's stdin, stdout and
 // stderr. Returns its id, or -1.
-long spawn(const char* path, const char* args);
+long spawn(const char* path, const char* args) __KOS_NOTHROW;
 
 // spawn, but the program's stdin, stdout and stderr are this program's
 // descriptors fds[0], fds[1] and fds[2] (-1 for the same as ours): e.g.
 // { -1, pipe_fds[1], -1 } to read what it prints from pipe_fds[0]. Close
 // our copy of the write end afterwards, or reading never ends.
-long spawn_io(const char* path, const char* args, const int fds[3]);
+long spawn_io(const char* path, const char* args, const int fds[3]) __KOS_NOTHROW;
 
 // Waits until program `id` has ended, and returns its exit status: what it
 // passed to exit(), or 130 if Ctrl+C ended it, 137 if it was killed, 139
 // if it crashed. -1 if there's no such program. Once this returns, what it
 // wrote to files is on the disk.
-long proc_wait(long id);
+long proc_wait(long id) __KOS_NOTHROW;
 
 // spawn, then proc_wait: the exit status, or -1 if it couldn't start.
-long run_program(const char* path, const char* args);
+long run_program(const char* path, const char* args) __KOS_NOTHROW;
 
 // Ends program `id`. Returns 0, or -1.
-long proc_kill(long id);
+long proc_kill(long id) __KOS_NOTHROW;
 
 // Whether program `id` is still running (1 or 0).
-int proc_running(long id);
+int proc_running(long id) __KOS_NOTHROW;
 
 // This program's own id.
-long proc_self(void);
+long proc_self(void) __KOS_NOTHROW;
 
 // Every task (kernel and program) as text: a line each of "id core state
 // cpu% kind name", tab-separated, then "core N idle%" lines. Copies up to
 // max bytes into buf and returns the full length (`ps` prints it).
-long proc_tasks(char* buf, size_t max);
+long proc_tasks(char* buf, size_t max) __KOS_NOTHROW;
 
 // ---- users -------------------------------------------------------------------
 // A program acts as the user who started it (root is uid 0, everyone else
 // 1000 and up): it can only read and write what they can.
 
 // The uid this program acts as (unistd.h's uid_t is the same type).
-unsigned int getuid(void);
+unsigned int getuid(void) __KOS_NOTHROW;
 
 // Copies uid's account name into buf, NUL-terminated (the number, if no
 // account has it). Returns its length, or -1 if it doesn't fit.
-long user_name(long uid, char* buf, size_t max);
+long user_name(long uid, char* buf, size_t max) __KOS_NOTHROW;
 
 // The uid of the account called name, or -1.
-long user_id(const char* name);
+long user_id(const char* name) __KOS_NOTHROW;
 
 // Checks name's password (slowly, on purpose: a second more when it's
 // wrong). Returns their uid if it's right, else -1.
-long user_login(const char* name, const char* password, size_t len);
+long user_login(const char* name, const char* password, size_t len) __KOS_NOTHROW;
 
 // Acts as uid from now on: what it can read and write, and who the
 // programs it starts belong to. Only programs root started may (sshd does,
 // for whoever logs in, and goes back to root after). Returns 0 or -1.
-long set_uid(long uid);
+long set_uid(long uid) __KOS_NOTHROW;
 
 // ---- time ------------------------------------------------------------------
 // See time.h for dates.
 
 // Milliseconds since KOS started: for timing and animation.
-uint64_t uptime_ms(void);
+uint64_t uptime_ms(void) __KOS_NOTHROW;
 
 // Seconds since 1970-01-01 00:00 UTC, or -1 if there's no clock.
-long unix_time(void);
+long unix_time(void) __KOS_NOTHROW;
 
 // How many seconds the local time zone is ahead of UTC.
-long utc_offset(void);
+long utc_offset(void) __KOS_NOTHROW;
 
 // ---- sound -------------------------------------------------------------------
 // One voice, like a PC speaker: each call replaces whatever was playing,
@@ -183,27 +183,27 @@ long utc_offset(void);
 
 // Plays a steady square-wave tone of `hz` until something else plays;
 // snd(0) is silence.
-long snd(uint32_t hz);
+long snd(uint32_t hz) __KOS_NOTHROW;
 
 // A short beep; returns once it's over.
-long beep(void);
+long beep(void) __KOS_NOTHROW;
 
 // Plays a tune and returns once it's over (or something else replaced it),
 // e.g. play("T140 O4 C D E8 F#8 G2"):
 // notes C-B (# sharp, - flat) with a length (4 = quarter, 8 = eighth, a `.`
 // for dotted), R for a rest, On/</> for the octave, Tn tempo, Ln default
 // length. The README's Sound section has the details.
-long play(const char* notes);
+long play(const char* notes) __KOS_NOTHROW;
 
 // Plays a WAV file (uncompressed PCM, up to 3 minutes) and returns once
 // it's over (or something else replaced it).
-long play_file(const char* path);
+long play_file(const char* path) __KOS_NOTHROW;
 
 // Stops whatever is playing.
-long snd_stop(void);
+long snd_stop(void) __KOS_NOTHROW;
 
 // 1 while something is playing (e.g. a song from play()), else 0.
-int snd_busy(void);
+int snd_busy(void) __KOS_NOTHROW;
 
 // ---- random numbers ------------------------------------------------------------
 
@@ -211,10 +211,10 @@ int snd_busy(void);
 // seeded by the CPU's hardware one). Returns 0, or -1 if the CPU has no
 // hardware generator. (stdlib.h's rand() is quicker for
 // games; this is for keys and seeds.)
-long random_bytes(void* buf, size_t len);
+long random_bytes(void* buf, size_t len) __KOS_NOTHROW;
 
 // 64 random bits (0 if there's no generator).
-uint64_t random_u64(void);
+uint64_t random_u64(void) __KOS_NOTHROW;
 
 // ---- console ---------------------------------------------------------------
 // These write to stdout, which is the serial console and the Terminal
@@ -222,16 +222,16 @@ uint64_t random_u64(void);
 // for `|` and `>`). For programs started with `bg` it's thrown away.
 
 // Writes the one byte *byte.
-void write_byte(const uint8_t* byte);
+void write_byte(const uint8_t* byte) __KOS_NOTHROW;
 
 // Writes len bytes.
-void write_bytes(const uint8_t* bytes, size_t len);
+void write_bytes(const uint8_t* bytes, size_t len) __KOS_NOTHROW;
 
 // Writes a NUL-terminated string.
-void write_str(const char* str);
+void write_str(const char* str) __KOS_NOTHROW;
 
 // Writes a NUL-terminated string and a newline.
-void writeln(const char* str);
+void writeln(const char* str) __KOS_NOTHROW;
 
 // Reads the next line from stdin and copies up to max_len bytes of it
 // into buf, without the newline and without a terminating NUL. Returns the
@@ -239,7 +239,7 @@ void writeln(const char* str);
 // (the usual stdin) that waits for a line to be typed, and only programs
 // started with `run` get input; for any other, this returns 0 straight
 // away. A pipe or file gives -1 once it has no more lines.
-long readln(char* buf, size_t max_len);
+long readln(char* buf, size_t max_len) __KOS_NOTHROW;
 
 // ---- memory ----------------------------------------------------------------
 // The heap is the program's own memory, after its image. It grows as needed,
@@ -248,26 +248,26 @@ long readln(char* buf, size_t max_len);
 // away with it when it exits.
 
 // size bytes, not zeroed (stdlib.h's malloc), or NULL if memory ran out.
-void* alloc(size_t size);
+void* alloc(size_t size) __KOS_NOTHROW;
 
 // n things of size bytes each (size * n bytes), not zeroed, or NULL.
-void* alloc_n(size_t size, int n);
+void* alloc_n(size_t size, int n) __KOS_NOTHROW;
 
 // Like alloc / alloc_n, but zeroed (alloc_z is calloc).
-void* alloc_z(size_t size);
-void* alloc_n_z(size_t size, int n);
+void* alloc_z(size_t size) __KOS_NOTHROW;
+void* alloc_n_z(size_t size, int n) __KOS_NOTHROW;
 
 // Gives back memory from any of the alloc functions. free(NULL) does nothing.
-void free(void* ptr);
+void free(void* ptr) __KOS_NOTHROW;
 
 // Free and total bytes of this program's heap, counting the free RAM it
 // could still grow into.
-size_t mem_free(void);
-size_t mem_total(void);
+size_t mem_free(void) __KOS_NOTHROW;
+size_t mem_total(void) __KOS_NOTHROW;
 
 // How many bytes the allocation at ptr has room for (at least what was
 // asked for), or 0 if ptr isn't one.
-size_t mem_size(void* ptr);
+size_t mem_size(void* ptr) __KOS_NOTHROW;
 
 // ---- files -------------------------------------------------------------------
 // Paths are relative to this program's current folder (fs_cwd); "/"
@@ -277,37 +277,37 @@ size_t mem_size(void* ptr);
 // failed ("no such file", "permission denied", "disk is full"...).
 
 // Creates or replaces a file. Returns 0, or -1 on error.
-long fs_write(const char* path, const void* data, size_t len);
+long fs_write(const char* path, const void* data, size_t len) __KOS_NOTHROW;
 
 // Reads up to max_len bytes of a file into buf. Returns the file's full
 // size (which may be more than max_len), or -1 on error.
-long fs_read(const char* path, void* buf, size_t max_len);
+long fs_read(const char* path, void* buf, size_t max_len) __KOS_NOTHROW;
 
 // A file's size, or -1 if it isn't there (or is a folder).
-long fs_size(const char* path);
+long fs_size(const char* path) __KOS_NOTHROW;
 
 // Reads a whole file into memory, with a NUL after it. Returns it (free()
 // it when done) and its size in *len (len may be NULL), or NULL.
-char* fs_read_all(const char* path, size_t* len);
+char* fs_read_all(const char* path, size_t* len) __KOS_NOTHROW;
 
 // Adds data to the end of a file, creating it if need be. Returns 0 or -1.
-long fs_append(const char* path, const void* data, size_t len);
+long fs_append(const char* path, const void* data, size_t len) __KOS_NOTHROW;
 
 // Deletes a file or an empty folder. Returns 0 or -1.
-long fs_remove(const char* path);
+long fs_remove(const char* path) __KOS_NOTHROW;
 
 // Makes a folder. Returns 0 or -1.
-long fs_mkdir(const char* path);
+long fs_mkdir(const char* path) __KOS_NOTHROW;
 
 // Copies this program's current folder into buf, NUL-terminated. Returns
 // its length, or -1 if it doesn't fit. A program starts in the folder of
 // whoever started it (the shell's, or the program that spawned it), and
 // relative paths start there.
-long fs_cwd(char* buf, size_t max_len);
+long fs_cwd(char* buf, size_t max_len) __KOS_NOTHROW;
 
 // Makes path this program's current folder (and the one programs it
 // starts begin in). Returns 0 or -1.
-long fs_chdir(const char* path);
+long fs_chdir(const char* path) __KOS_NOTHROW;
 
 // Who may use a file or folder: its owner always may; others may read it
 // (a folder: look inside) if `read`, and write it (a folder: add and
@@ -319,14 +319,14 @@ typedef struct {
 } fs_attrs_t;
 
 // Fills *attrs for path. Returns 0 or -1.
-long fs_attrs(const char* path, fs_attrs_t* attrs);
+long fs_attrs(const char* path, fs_attrs_t* attrs) __KOS_NOTHROW;
 
 // Sets whether others may read and write path: 1 may, 0 may not, -1 leaves
 // it as it is. Only its owner (or root) may. Returns 0 or -1.
-long fs_chmod(const char* path, int read, int write);
+long fs_chmod(const char* path, int read, int write) __KOS_NOTHROW;
 
 // Gives path to uid. Only root may. Returns 0 or -1.
-long fs_chown(const char* path, long uid);
+long fs_chown(const char* path, long uid) __KOS_NOTHROW;
 
 typedef struct {
     char name[256];
@@ -336,7 +336,7 @@ typedef struct {
 
 // Lists a folder (not "." or ".."). Returns an array of *count entries
 // (free() it when done), or NULL on error.
-fs_entry_t* fs_list(const char* path, int* count);
+fs_entry_t* fs_list(const char* path, int* count) __KOS_NOTHROW;
 
 // What a file, folder or file descriptor is (fs_stat, fd_stat).
 enum { KOS_FILE = 1, KOS_FOLDER, KOS_CONSOLE, KOS_NULL, KOS_PIPE, KOS_SOCKET };
@@ -349,11 +349,11 @@ typedef struct {
 } kos_stat_t;
 
 // Fills *st for path. Returns 0 or -1.
-long fs_stat(const char* path, kos_stat_t* st);
+long fs_stat(const char* path, kos_stat_t* st) __KOS_NOTHROW;
 
 // Moves or renames `from` to `to`, replacing a file (or empty folder, for a
 // folder) already there. Returns 0 or -1.
-long fs_rename(const char* from, const char* to);
+long fs_rename(const char* from, const char* to) __KOS_NOTHROW;
 
 // ---- file descriptors ----------------------------------------------------------
 // Numbered handles on files, pipes and the console, like Unix's. 0, 1 and
@@ -378,48 +378,48 @@ long fs_rename(const char* from, const char* to);
 
 // Opens `path` (relative to the current folder) as the lowest free
 // descriptor, reading the whole file into memory. Returns it, or -1.
-long fd_open(const char* path, int flags);
+long fd_open(const char* path, int flags) __KOS_NOTHROW;
 
 // Reads up to max bytes. Returns how many (0 at the end of the input). A
 // pipe waits for something to read; the console waits for a line.
-long fd_read(long fd, void* buf, size_t max);
+long fd_read(long fd, void* buf, size_t max) __KOS_NOTHROW;
 
 // fd_read, but returns -2 at once if a pipe has nothing to read yet.
-long fd_read_now(long fd, void* buf, size_t max);
+long fd_read_now(long fd, void* buf, size_t max) __KOS_NOTHROW;
 
 // Writes len bytes; returns how many. A full pipe waits for room.
-long fd_write(long fd, const void* data, size_t len);
+long fd_write(long fd, const void* data, size_t len) __KOS_NOTHROW;
 
 // fd_write, but writes only what fits in a pipe now: -2 if nothing does.
-long fd_write_now(long fd, const void* data, size_t len);
+long fd_write_now(long fd, const void* data, size_t len) __KOS_NOTHROW;
 
 // Closes a descriptor. Returns 0, or -1 if writing the file back failed.
-long fd_close(long fd);
+long fd_close(long fd) __KOS_NOTHROW;
 
 // Moves a file's position (whence: 0 from the start, 1 from here, 2 from
 // the end). Returns the new position.
-long fd_seek(long fd, long offset, int whence);
+long fd_seek(long fd, long offset, int whence) __KOS_NOTHROW;
 
 // Another descriptor for the same thing (and the same position).
-long fd_dup(long fd);
+long fd_dup(long fd) __KOS_NOTHROW;
 
 // Makes descriptor `to` the same as `fd`, closing what `to` was. Returns to.
-long fd_dup2(long fd, long to);
+long fd_dup2(long fd, long to) __KOS_NOTHROW;
 
 // A pipe: fds[1] writes, fds[0] reads it. Returns 0.
-long fd_pipe(int fds[2]);
+long fd_pipe(int fds[2]) __KOS_NOTHROW;
 
 // 1 if fd is the console, else 0.
-int fd_isatty(long fd);
+int fd_isatty(long fd) __KOS_NOTHROW;
 
 // Fills *st for an open descriptor; a file's size is what it is now,
 // with this program's unsaved writes. Returns 0 or -1.
-long fd_stat(long fd, kos_stat_t* st);
+long fd_stat(long fd, kos_stat_t* st) __KOS_NOTHROW;
 
 // Reads everything from fd until the end of its input (e.g. stdin, when
 // it's a pipe), with a NUL after it. Returns it (free() it when done) and
 // its size in *len (len may be NULL), or NULL.
-char* fd_read_all(long fd, size_t* len);
+char* fd_read_all(long fd, size_t* len) __KOS_NOTHROW;
 
 // ---- windows -----------------------------------------------------------------
 
@@ -450,17 +450,17 @@ static inline ui_element_t ui_button(size_t x, size_t y, size_t w, size_t h, con
 // relative to its content area; the window is sized to fit. The texts are
 // copied, so they needn't outlive the call. Returns the window's id, or
 // -1. A program's windows close when it ends.
-long ui_create_window(const char* title, const ui_element_t* elements, size_t count);
+long ui_create_window(const char* title, const ui_element_t* elements, size_t count) __KOS_NOTHROW;
 
 // Closes one of this program's windows.
-void ui_close_window(long id);
+void ui_close_window(long id) __KOS_NOTHROW;
 
 // Returns 0 if nothing happened, n + 1 if element n (a button) was
 // clicked, or -1 if the user closed the window.
-long ui_poll_event(long id);
+long ui_poll_event(long id) __KOS_NOTHROW;
 
 // Opens the kernel's built-in test window. Returns its id.
-long ui_test_window(void);
+long ui_test_window(void) __KOS_NOTHROW;
 
 // ---- the system ------------------------------------------------------------------
 
@@ -484,7 +484,7 @@ typedef struct utsname utsname_t;
 
 // Fills *buf with the system's name, node, release, version and machine.
 // Returns 0, or -1 for a bad buffer.
-int uname(struct utsname* buf);
+int uname(struct utsname* buf) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_H

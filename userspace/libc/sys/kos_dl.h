@@ -27,9 +27,11 @@ struct kos_dl_api {
     int (*addr)(const void* addr, void* info);
     // Calls fn for each loaded object (dl_iterate_phdr).
     int (*iterate)(int (*fn)(void* info, size_t size, void* data), void* data);
+    // Version 2: a handle's struct link_map (link.h), for dlinfo.
+    void* (*linkmap)(void* handle);
 };
 
-#define KOS_DL_VERSION 1
+#define KOS_DL_VERSION 2
 
 extern const struct kos_dl_api* __kos_dl;
 

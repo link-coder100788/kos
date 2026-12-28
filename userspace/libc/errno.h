@@ -8,7 +8,7 @@ __KOS_BEGIN_C
 // fcntl.h and unistd.h). strerror(errno) (string.h) says it in words.
 // Each thread has its own.
 
-int* __errno_location(void);
+int* __errno_location(void) __KOS_NOTHROW;
 #define errno (*__errno_location())
 
 // Linux's numbers.

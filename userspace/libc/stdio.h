@@ -40,31 +40,31 @@ __KOS_BEGIN_C
 // Each returns the number of bytes it produced.
 
 // To stdout, in blocks of up to 256 bytes (not buffered between calls).
-int printf(const char* format, ...) __attribute__((format(printf, 1, 2)));
-int vprintf(const char* format, va_list args);
+int printf(const char* format, ...) __KOS_NOTHROW __attribute__((format(printf, 1, 2)));
+int vprintf(const char* format, va_list args) __KOS_NOTHROW;
 
 // To file descriptor fd (sys.h), e.g. dprintf(STDERR_FD, ...) for errors.
-int dprintf(int fd, const char* format, ...) __attribute__((format(printf, 2, 3)));
-int vdprintf(int fd, const char* format, va_list args);
+int dprintf(int fd, const char* format, ...) __KOS_NOTHROW __attribute__((format(printf, 2, 3)));
+int vdprintf(int fd, const char* format, va_list args) __KOS_NOTHROW;
 
 // Format into buf (at most size bytes, always NUL-terminated if size > 0).
 // Returns the length the whole result would have had, so a result >= size
 // means it was cut short; snprintf(NULL, 0, ...) measures.
-int snprintf(char* buf, size_t size, const char* format, ...) __attribute__((format(printf, 3, 4)));
-int vsnprintf(char* buf, size_t size, const char* format, va_list args);
+int snprintf(char* buf, size_t size, const char* format, ...) __KOS_NOTHROW __attribute__((format(printf, 3, 4)));
+int vsnprintf(char* buf, size_t size, const char* format, va_list args) __KOS_NOTHROW;
 // snprintf without a limit: buf must be big enough.
-int sprintf(char* buf, const char* format, ...) __attribute__((format(printf, 2, 3)));
-int vsprintf(char* buf, const char* format, va_list args);
+int sprintf(char* buf, const char* format, ...) __KOS_NOTHROW __attribute__((format(printf, 2, 3)));
+int vsprintf(char* buf, const char* format, va_list args) __KOS_NOTHROW;
 
 // Formats into fresh memory, NUL-terminated, into *out (free() it).
 // Returns the length, or -1 if memory ran out.
-int asprintf(char** out, const char* format, ...) __attribute__((format(printf, 2, 3)));
-int vasprintf(char** out, const char* format, va_list args);
+int asprintf(char** out, const char* format, ...) __KOS_NOTHROW __attribute__((format(printf, 2, 3)));
+int vasprintf(char** out, const char* format, va_list args) __KOS_NOTHROW;
 
 // Writes s and a newline to stdout. Returns 0.
-int puts(const char* s);
+int puts(const char* s) __KOS_NOTHROW;
 // Writes the byte c to stdout. Returns c.
-int putchar(int c);
+int putchar(int c) __KOS_NOTHROW;
 
 // ---- formatted input (scanf.c) ------------------------------------------------
 // Read what the format describes, storing into the pointer arguments, and
@@ -76,13 +76,13 @@ int putchar(int c);
 // of it in the input.
 
 typedef struct FILE FILE;
-int sscanf(const char* s, const char* format, ...) __attribute__((format(scanf, 2, 3)));
-int vsscanf(const char* s, const char* format, va_list args);
-int fscanf(FILE* f, const char* format, ...) __attribute__((format(scanf, 2, 3)));
-int vfscanf(FILE* f, const char* format, va_list args);
+int sscanf(const char* s, const char* format, ...) __KOS_NOTHROW __attribute__((format(scanf, 2, 3)));
+int vsscanf(const char* s, const char* format, va_list args) __KOS_NOTHROW;
+int fscanf(FILE* f, const char* format, ...) __KOS_NOTHROW __attribute__((format(scanf, 2, 3)));
+int vfscanf(FILE* f, const char* format, va_list args) __KOS_NOTHROW;
 // From stdin.
-int scanf(const char* format, ...) __attribute__((format(scanf, 1, 2)));
-int vscanf(const char* format, va_list args);
+int scanf(const char* format, ...) __KOS_NOTHROW __attribute__((format(scanf, 1, 2)));
+int vscanf(const char* format, va_list args) __KOS_NOTHROW;
 
 // ---- FILE streams -------------------------------------------------------------
 // Over the file descriptors of fcntl.h / unistd.h, so an open file is a
@@ -120,94 +120,103 @@ extern FILE* stderr;
 // with "+" (read and write too) and "b" (ignored: no text/binary
 // difference). Returns the stream, or NULL (errno says why: ENOENT,
 // EACCES, EISDIR, EINVAL for a bad mode...).
-FILE* fopen(const char* path, const char* mode);
+FILE* fopen(const char* path, const char* mode) __KOS_NOTHROW;
 // A stream over an open file descriptor; fclose() closes that too. The
 // mode isn't checked against how fd was opened. NULL if memory ran out.
-FILE* fdopen(int fd, const char* mode);
+FILE* fdopen(int fd, const char* mode) __KOS_NOTHROW;
 // Runs `command` with /bin/sh -c, with its stdout (mode "r") or stdin
 // ("w") a pipe to the stream returned. pclose closes it, waits for the
 // command and returns its status as waitpid gives it.
-FILE* popen(const char* command, const char* mode);
-int pclose(FILE* f);
+FILE* popen(const char* command, const char* mode) __KOS_NOTHROW;
+int pclose(FILE* f) __KOS_NOTHROW;
 // Closes the stream and its descriptor, which writes the file back if it
 // changed. 0, or EOF if that failed. stdin, stdout and stderr stay open.
-int fclose(FILE* f);
+int fclose(FILE* f) __KOS_NOTHROW;
 // Closes f's file and opens `path` in its place, on the same descriptor
 // (so freopen(..., stdin) makes descriptor 0 the file). With path NULL,
 // only clears f's end-of-file and error flags: KOS can't change a mode.
 // Returns f, or NULL.
-FILE* freopen(const char* path, const char* mode, FILE* f);
+FILE* freopen(const char* path, const char* mode, FILE* f) __KOS_NOTHROW;
 // A new empty file in /tmp, open for reading and writing. Unlike on Unix
 // it isn't removed when closed (KOS can't remove an open file); remove()
 // it yourself if it matters. NULL if it can't be made.
-FILE* tmpfile(void);
+FILE* tmpfile(void) __KOS_NOTHROW;
 // A name in /tmp that no file has yet (making /tmp if need be): into buf
 // (L_tmpnam bytes), or a static buffer if that's NULL. Returns the name.
-char* tmpnam(char* buf);
+char* tmpnam(char* buf) __KOS_NOTHROW;
 // Accepted and ignored: streams aren't buffered. setvbuf returns 0.
-int setvbuf(FILE* f, char* buf, int mode, size_t size);
-void setbuf(FILE* f, char* buf);
+int setvbuf(FILE* f, char* buf, int mode, size_t size) __KOS_NOTHROW;
+void setbuf(FILE* f, char* buf) __KOS_NOTHROW;
 // Nothing waits in a buffer, so there's nothing to do. Returns 0.
-int fflush(FILE* f);
+int fflush(FILE* f) __KOS_NOTHROW;
 
 // Reads up to n things of `size` bytes into buf. Returns how many whole
 // things it read: fewer than n at the end of the input (feof) or on an
 // error (ferror). On the console, waits for typed lines as needed.
-size_t fread(void* buf, size_t size, size_t n, FILE* f);
+size_t fread(void* buf, size_t size, size_t n, FILE* f) __KOS_NOTHROW;
 // Writes n things of `size` bytes. Returns n, or 0 if the write failed
 // (ferror is then set): it's all or nothing.
-size_t fwrite(const void* buf, size_t size, size_t n, FILE* f);
+size_t fwrite(const void* buf, size_t size, size_t n, FILE* f) __KOS_NOTHROW;
 // The next byte, as an unsigned char's value, or EOF at the end or on an
 // error.
-int fgetc(FILE* f);
+int fgetc(FILE* f) __KOS_NOTHROW;
 // getc is fgetc (a function, for C++'s <cstdio>, and a macro).
-int getc(FILE* f);
+int getc(FILE* f) __KOS_NOTHROW;
 #define getc fgetc
 // fgetc(stdin).
-int getchar(void);
+int getchar(void) __KOS_NOTHROW;
 // Puts c back, for the next read to return, and clears end-of-file. One
 // at a time: returns c, or EOF if one is already waiting (or c is EOF).
-int ungetc(int c, FILE* f);
+int ungetc(int c, FILE* f) __KOS_NOTHROW;
 // Reads a line (keeping its newline) into buf, at most size - 1 bytes,
 // NUL-terminated. Returns buf, or NULL if there was nothing left to read.
-char* fgets(char* buf, int size, FILE* f);
+char* fgets(char* buf, int size, FILE* f) __KOS_NOTHROW;
 // Writes the byte c. Returns it, or EOF.
-int fputc(int c, FILE* f);
-int putc(int c, FILE* f);
+int fputc(int c, FILE* f) __KOS_NOTHROW;
+int putc(int c, FILE* f) __KOS_NOTHROW;
 #define putc fputc
 // Writes s (without a newline, unlike puts). 0, or EOF.
-int fputs(const char* s, FILE* f);
+int fputs(const char* s, FILE* f) __KOS_NOTHROW;
 // printf into a stream. Returns the bytes written, or -1.
-int fprintf(FILE* f, const char* format, ...) __attribute__((format(printf, 2, 3)));
-int vfprintf(FILE* f, const char* format, va_list args);
+int fprintf(FILE* f, const char* format, ...) __KOS_NOTHROW __attribute__((format(printf, 2, 3)));
+int vfprintf(FILE* f, const char* format, va_list args) __KOS_NOTHROW;
 
 // Moves a file's position (whence SEEK_SET, SEEK_CUR or SEEK_END), drops
 // a byte ungetc put back, and clears end-of-file. 0, or -1 (ESPIPE on a
 // pipe or the console).
-int fseek(FILE* f, long offset, int whence);
+int fseek(FILE* f, long offset, int whence) __KOS_NOTHROW;
 // The position, or -1.
-long ftell(FILE* f);
+long ftell(FILE* f) __KOS_NOTHROW;
 // fseek and ftell with off_t offsets (the same: off_t is 64 bits).
-int fseeko(FILE* f, off_t offset, int whence);
-off_t ftello(FILE* f);
+int fseeko(FILE* f, off_t offset, int whence) __KOS_NOTHROW;
+// Reads a line (up to and with the delimiter, or '\n' for getline) into
+// *line, growing it (malloc'd) as needed: its length, or -1 at the end.
+ssize_t getdelim(char** line, size_t* size, int delim, FILE* f) __KOS_NOTHROW;
+ssize_t getline(char** line, size_t* size, FILE* f) __KOS_NOTHROW;
+// Holds a stream for a sequence of calls from one thread (the library's
+// one lock, which nests).
+void flockfile(FILE* f) __KOS_NOTHROW;
+void funlockfile(FILE* f) __KOS_NOTHROW;
+int ftrylockfile(FILE* f) __KOS_NOTHROW;
+off_t ftello(FILE* f) __KOS_NOTHROW;
 // fseek(f, 0, SEEK_SET), and clears the error flag too.
-void rewind(FILE* f);
+void rewind(FILE* f) __KOS_NOTHROW;
 // Whether a read hit the end / anything failed (nonzero if so); clearerr
 // forgets both.
-int feof(FILE* f);
-int ferror(FILE* f);
-void clearerr(FILE* f);
+int feof(FILE* f) __KOS_NOTHROW;
+int ferror(FILE* f) __KOS_NOTHROW;
+void clearerr(FILE* f) __KOS_NOTHROW;
 // Prints s, ": " and strerror(errno) and a newline to stderr (only the
 // error if s is NULL or "").
-void perror(const char* s);
+void perror(const char* s) __KOS_NOTHROW;
 // The stream's file descriptor.
-int fileno(FILE* f);
+int fileno(FILE* f) __KOS_NOTHROW;
 
 // Deletes a file, or an empty folder. 0, or -1 with errno set.
-int remove(const char* path);
+int remove(const char* path) __KOS_NOTHROW;
 // Moves or renames `from` to `to`, replacing a file (or an empty folder,
 // for a folder) already there. 0, or -1 with errno set.
-int rename(const char* from, const char* to);
+int rename(const char* from, const char* to) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_STDIO_H

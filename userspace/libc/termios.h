@@ -112,20 +112,20 @@ struct termios {
 #define TCIOFF 2
 #define TCION 3
 
-int tcgetattr(int fd, struct termios* t);
-int tcsetattr(int fd, int when, const struct termios* t);
-int tcflush(int fd, int queue);
-int tcdrain(int fd);
-int tcflow(int fd, int action);
-int tcsendbreak(int fd, int duration);
-pid_t tcgetpgrp(int fd);
-int tcsetpgrp(int fd, pid_t pgrp);
-void cfmakeraw(struct termios* t);
-speed_t cfgetispeed(const struct termios* t);
-speed_t cfgetospeed(const struct termios* t);
-int cfsetispeed(struct termios* t, speed_t speed);
-int cfsetospeed(struct termios* t, speed_t speed);
-int cfsetspeed(struct termios* t, speed_t speed);
+int tcgetattr(int fd, struct termios* t) __KOS_NOTHROW;
+int tcsetattr(int fd, int when, const struct termios* t) __KOS_NOTHROW;
+int tcflush(int fd, int queue) __KOS_NOTHROW;
+int tcdrain(int fd) __KOS_NOTHROW;
+int tcflow(int fd, int action) __KOS_NOTHROW;
+int tcsendbreak(int fd, int duration) __KOS_NOTHROW;
+pid_t tcgetpgrp(int fd) __KOS_NOTHROW;
+int tcsetpgrp(int fd, pid_t pgrp) __KOS_NOTHROW;
+void cfmakeraw(struct termios* t) __KOS_NOTHROW;
+speed_t cfgetispeed(const struct termios* t) __KOS_NOTHROW;
+speed_t cfgetospeed(const struct termios* t) __KOS_NOTHROW;
+int cfsetispeed(struct termios* t, speed_t speed) __KOS_NOTHROW;
+int cfsetospeed(struct termios* t, speed_t speed) __KOS_NOTHROW;
+int cfsetspeed(struct termios* t, speed_t speed) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_TERMIOS_H

@@ -62,6 +62,10 @@ static int is_elf(const char* path) {
 // ENAMETOOLONG).
 static int find_file(const char* path, char* buf, size_t size) {
     int denied = 0, not_program = 0;
+    if (!path) {
+        errno = EFAULT;
+        return -1;
+    }
     for (int i = 0; i < N_EXTS; i++) {
         if (strlen(path) + strlen(exts[i]) >= size) {
             errno = ENAMETOOLONG;
@@ -538,6 +542,29 @@ pid_t waitpid(pid_t pid, int* status, int options) {
         if (options & WNOHANG) return 0;
         yield();
     }
+}
+
+int waitid(idtype_t type, id_t id, siginfo_t* info, int options) {
+    memset(info, 0, sizeof *info);
+    pid_t pid = type == P_PID ? (pid_t)id : -1;
+    if (pid > 0) {
+        while (proc_running(pid)) {
+            if (options & WNOHANG) return 0;
+            yield();
+        }
+    }
+    info->si_signo = SIGCHLD;
+    info->si_code = CLD_EXITED;
+    if (options & WNOWAIT) {
+        info->si_pid = pid > 0 ? pid : 0;
+        return 0;
+    }
+    int status = 0;
+    pid_t done = waitpid(pid, &status, options & WNOHANG);
+    if (done < 0) return -1;
+    info->si_pid = done;
+    info->si_status = WEXITSTATUS(status);
+    return 0;
 }
 
 pid_t wait(int* status) {

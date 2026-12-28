@@ -64,6 +64,10 @@ struct stat {
 #define S_IRWXU 0700
 #define S_IRUSR 0400
 #define S_IWUSR 0200
+// Their old names.
+#define S_IREAD S_IRUSR
+#define S_IWRITE S_IWUSR
+#define S_IEXEC S_IXUSR
 #define S_IXUSR 0100
 #define S_IRWXG 0070
 #define S_IRGRP 0040
@@ -81,27 +85,40 @@ struct stat {
 // bits above), st_uid (the owner), st_size, st_blocks (512-byte blocks)
 // and st_nlink (1); the rest are 0. 0, or -1 with errno set (ENOENT...).
 // KOS has no links, so lstat is stat.
-int stat(const char* path, struct stat* st);
-int lstat(const char* path, struct stat* st);
+int stat(const char* path, struct stat* st) __KOS_NOTHROW;
+int lstat(const char* path, struct stat* st) __KOS_NOTHROW;
 // stat for an open descriptor: a file's size is what it is now, with
 // this program's unsaved writes. The console and /dev/null-like
 // descriptors are S_IFCHR, pipes S_IFIFO; st_uid is whoever opened it.
-int fstat(int fd, struct stat* st);
+int fstat(int fd, struct stat* st) __KOS_NOTHROW;
 // chmod of an open file.
-int fchmod(int fd, mode_t mode);
+int fchmod(int fd, mode_t mode) __KOS_NOTHROW;
+// The *at forms (at.c; see fcntl.h's AT_FDCWD).
+int fstatat(int dirfd, const char* path, struct stat* st, int flags) __KOS_NOTHROW;
+int mkdirat(int dirfd, const char* path, mode_t mode) __KOS_NOTHROW;
+int fchmodat(int dirfd, const char* path, mode_t mode, int flags) __KOS_NOTHROW;
+// Setting a file's times: KOS's files keep their own (see utime.h), so
+// these fail with ENOTSUP (ENOENT if there's no such file).
+#define UTIME_NOW ((1L << 30) - 1L)
+#define UTIME_OMIT ((1L << 30) - 2L)
+int utimensat(int dirfd, const char* path, const struct timespec times[2], int flags) __KOS_NOTHROW;
+int futimens(int fd, const struct timespec times[2]) __KOS_NOTHROW;
+// Device and FIFO files: KOS has neither (ENOTSUP).
+int mknod(const char* path, mode_t mode, dev_t dev) __KOS_NOTHROW;
+int mknodat(int dirfd, const char* path, mode_t mode, dev_t dev) __KOS_NOTHROW;
 // Makes a folder. 0, or -1 (EEXIST if something's there, ENOENT if its
 // parent isn't). The mode is ignored: a new folder gets KOS's usual
 // permissions.
-int mkdir(const char* path, mode_t mode);
+int mkdir(const char* path, mode_t mode) __KOS_NOTHROW;
 // Others may read if the mode has S_IROTH or S_IRGRP, and write if it has
 // S_IWOTH or S_IWGRP; the owner's bits can't be taken away. Only the
 // owner (or root) may. 0, or -1 with errno set (EACCES, ENOENT).
-int chmod(const char* path, mode_t mode);
+int chmod(const char* path, mode_t mode) __KOS_NOTHROW;
 // KOS has no umask: returns 022 and changes nothing.
-mode_t umask(mode_t mask);
+mode_t umask(mode_t mask) __KOS_NOTHROW;
 // KOS has pipes (unistd.h's pipe) but not named ones in the file system:
 // mkfifo fails with ENOTSUP.
-int mkfifo(const char* path, mode_t mode);
+int mkfifo(const char* path, mode_t mode) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_STAT_H

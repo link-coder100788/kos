@@ -78,6 +78,10 @@ typedef unsigned long sigset_t;
 #define SIGPWR 30
 #define SIGSYS 31
 #define NSIG 32
+// Real-time signals: KOS has 31 signals in all, so just one, 31 (Linux's
+// SIGSYS, which KOS never sends).
+#define SIGRTMIN 31
+#define SIGRTMAX 31
 #define _NSIG NSIG
 
 // sa_flags. SA_RESTART is always so; SA_NOCLDSTOP changes nothing.
@@ -106,8 +110,42 @@ typedef unsigned long sigset_t;
 #define BUS_OBJERR 3
 // SIGILL's, SIGTRAP's, SIGFPE's.
 #define ILL_ILLOPC 1
+#define ILL_ILLOPN 2
+#define ILL_ILLADR 3
+#define ILL_ILLTRP 4
+#define ILL_PRVOPC 5
+#define ILL_PRVREG 6
+#define ILL_COPROC 7
+#define ILL_BADSTK 8
 #define TRAP_BRKPT 1
+#define TRAP_TRACE 2
 #define FPE_INTDIV 1
+#define FPE_INTOVF 2
+#define FPE_FLTDIV 3
+#define FPE_FLTOVF 4
+#define FPE_FLTUND 5
+#define FPE_FLTRES 6
+#define FPE_FLTINV 7
+#define FPE_FLTSUB 8
+// Who sent it: sigqueue, a timer, a message queue, asynchronous I/O.
+#define SI_QUEUE -1
+#define SI_TIMER -2
+#define SI_MESGQ -3
+#define SI_ASYNCIO -4
+// SIGPOLL's.
+#define POLL_IN 1
+#define POLL_OUT 2
+#define POLL_MSG 3
+#define POLL_ERR 4
+#define POLL_PRI 5
+#define POLL_HUP 6
+// SIGCHLD's.
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
+#define CLD_TRAPPED 4
+#define CLD_STOPPED 5
+#define CLD_CONTINUED 6
 
 // An alternate signal stack (sigaltstack).
 typedef struct {
@@ -135,6 +173,8 @@ typedef struct {
     void* si_addr;
     union sigval si_value;
 } siginfo_t;
+// SIGPOLL's band (KOS never sends SIGPOLL).
+#define si_band si_status
 
 // For timer_create.
 #define SIGEV_SIGNAL 0
@@ -161,56 +201,56 @@ struct sigaction {
 // Sets what signal `sig` does: a function to call, SIG_DFL or SIG_IGN
 // (it stays set after the handler runs). Returns what it did before, or
 // SIG_ERR with errno EINVAL (a bad number, or SIGKILL and SIGSTOP).
-sighandler_t signal(int sig, sighandler_t handler);
+sighandler_t signal(int sig, sighandler_t handler) __KOS_NOTHROW;
 // Sets (if act isn't NULL) and gets (if old isn't NULL) sig's action.
 // While the handler runs, sig itself (unless SA_NODEFER) and sa_mask are
 // blocked. 0, or -1 with EINVAL.
-int sigaction(int sig, const struct sigaction* act, struct sigaction* old);
+int sigaction(int sig, const struct sigaction* act, struct sigaction* old) __KOS_NOTHROW;
 // Sends sig to this program: a handler runs before raise returns.
-int raise(int sig);
+int raise(int sig) __KOS_NOTHROW;
 // Sends sig to program pid (0 for itself; only root may signal another
 // user's programs). sig 0 only checks pid is there. 0, or -1 with errno
 // ESRCH, EPERM or EINVAL.
-int kill(pid_t pid, int sig);
+int kill(pid_t pid, int sig) __KOS_NOTHROW;
 // KOS has no process groups: kill(pgrp, sig).
-int killpg(pid_t pgrp, int sig);
+int killpg(pid_t pgrp, int sig) __KOS_NOTHROW;
 
 // Blocks (SIG_BLOCK), unblocks (SIG_UNBLOCK) or sets (SIG_SETMASK) the
 // signals in *set (if not NULL), putting the mask before in *old (if not
 // NULL). A blocked signal stays pending until unblocked. SIGKILL and
 // SIGSTOP can't be blocked.
-int sigprocmask(int how, const sigset_t* set, sigset_t* old);
+int sigprocmask(int how, const sigset_t* set, sigset_t* old) __KOS_NOTHROW;
 // The same, for the calling thread (each thread has its own mask);
 // returns an error number.
-int pthread_sigmask(int how, const sigset_t* set, sigset_t* old);
+int pthread_sigmask(int how, const sigset_t* set, sigset_t* old) __KOS_NOTHROW;
 // The signals that are pending (blocked ones).
-int sigpending(sigset_t* set);
+int sigpending(sigset_t* set) __KOS_NOTHROW;
 // Waits for a signal with *mask as the blocked mask, then runs its handler
 // and returns -1 with EINTR (and the old mask back).
-int sigsuspend(const sigset_t* mask);
+int sigsuspend(const sigset_t* mask) __KOS_NOTHROW;
 // Waits until one of the signals in *set is pending, takes it without
 // running its handler, and puts it in *sig. Returns 0, or an error number
 // (EINTR if a signal outside *set that isn't blocked came first). Block
 // the signals in *set first, as POSIX asks; they're held for sigwait even
 // if the program has no handler for them.
-int sigwait(const sigset_t* set, int* sig);
+int sigwait(const sigset_t* set, int* sig) __KOS_NOTHROW;
 
-int sigemptyset(sigset_t* set);
-int sigfillset(sigset_t* set);
-int sigaddset(sigset_t* set, int sig);
-int sigdelset(sigset_t* set, int sig);
-int sigismember(const sigset_t* set, int sig);
+int sigemptyset(sigset_t* set) __KOS_NOTHROW;
+int sigfillset(sigset_t* set) __KOS_NOTHROW;
+int sigaddset(sigset_t* set, int sig) __KOS_NOTHROW;
+int sigdelset(sigset_t* set, int sig) __KOS_NOTHROW;
+int sigismember(const sigset_t* set, int sig) __KOS_NOTHROW;
 
 // Sets (if ss isn't NULL) the calling thread's alternate signal stack,
 // where handlers set up with SA_ONSTACK run, and gets the old one (if old
 // isn't NULL: SS_ONSTACK in its flags if the thread is on it now, and
 // SS_DISABLE if there's none). ss_flags SS_DISABLE removes it. 0, or -1
 // with EPERM (it's on it), ENOMEM (smaller than MINSIGSTKSZ) or EFAULT.
-int sigaltstack(const stack_t* ss, stack_t* old);
+int sigaltstack(const stack_t* ss, stack_t* old) __KOS_NOTHROW;
 
 // The signal's name ("Interrupt"...).
-char* strsignal(int sig);
-void psignal(int sig, const char* prefix);
+char* strsignal(int sig) __KOS_NOTHROW;
+void psignal(int sig, const char* prefix) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SIGNAL_H

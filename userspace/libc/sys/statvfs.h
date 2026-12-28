@@ -28,8 +28,8 @@ struct statvfs {
 #define ST_RDONLY 1
 #define ST_NOSUID 2
 
-int statvfs(const char* path, struct statvfs* st);
-int fstatvfs(int fd, struct statvfs* st);
+int statvfs(const char* path, struct statvfs* st) __KOS_NOTHROW;
+int fstatvfs(int fd, struct statvfs* st) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif // C_SYS_STATVFS_H

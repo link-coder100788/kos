@@ -63,12 +63,18 @@ struct tm* gmtime_r(const time_t* t, struct tm* out) {
     out->tm_mday = d;
     out->tm_yday = (int)(days - days_from_civil(y, 1, 1));
     out->tm_isdst = 0;
+    out->tm_gmtoff = 0;
+    out->tm_zone = "UTC";
     return out;
 }
 
 struct tm* localtime_r(const time_t* t, struct tm* out) {
     time_t local = *t + utc_offset();
-    return gmtime_r(&local, out);
+    gmtime_r(&local, out);
+    out->tm_gmtoff = utc_offset();
+    tzset();
+    out->tm_zone = tzname[0];
+    return out;
 }
 
 struct tm* gmtime(const time_t* t) {

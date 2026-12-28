@@ -31,9 +31,9 @@ typedef struct {
 // write or has an error (or the timeout passes; NULL waits for ever),
 // leaves only those in the sets, and returns how many there are. -1 with
 // errno EINTR, EBADF or EINVAL.
-int select(int n, fd_set* read, fd_set* write, fd_set* except, struct timeval* timeout);
+int select(int n, fd_set* read, fd_set* write, fd_set* except, struct timeval* timeout) __KOS_NOTHROW;
 // select with a timespec, and sigmask blocked while it waits.
-int pselect(int n, fd_set* read, fd_set* write, fd_set* except, const struct timespec* timeout, const sigset_t* sigmask);
+int pselect(int n, fd_set* read, fd_set* write, fd_set* except, const struct timespec* timeout, const sigset_t* sigmask) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYS_SELECT_H

@@ -312,6 +312,7 @@ Accounts and permissions live in `/.kos/` (KOS's `/etc`, and only root can read 
 - every game in `games/`, as `games/<name>.elf`;
 - `tcc`, as `bin/tcc.elf.b64`, with the libc's headers in `/.kos/include` and its libraries in `/.kos/lib/tcc` (it links programs with `/.kos/lib/libc.dylib` unless `-static`); and
 - after `make otp`, Erlang (and Elixir) in `/otp`, with `bin/erl.elf` (and `elixir.elf`, `iex.elf`).
+- after `make openjdk`, Java in `/jdk`, with `bin/java.elf`.
 
 `make run` / `make run-gui` create it if it's missing but never overwrite it, so files you write from inside KOS persist until the next `make disk`. To get new or changed programs onto the disk you have without losing anything, run `make update` (with KOS not running), or `pkg upgrade` inside KOS.
 
@@ -335,7 +336,7 @@ sudo pkg upgrade         install every newer version, and new required packages
 Repositories are listed in `/.kos/pkg/sources`, a URL (`http://` or `https://`) or a folder per line; the Makefile's `PKG_SOURCES` says which a new disk gets. There are two kinds:
 
 - **This computer's:** `make repo-serve` serves the packages you built (`build/repo`) on port 8090, which KOS under QEMU reaches as `http://10.0.2.2:8090`, the default source for disks you build. On a Pi, put the Mac's address there and run `make repo-serve REPO_BIND=0.0.0.0`.
-- **KOS's, on GitHub Pages:** every push to `main` builds the packages and publishes them at `https://link-coder100788.github.io/kos/packages` (`.github/workflows/web.yml`), signed with the `KOS_PKG_KEY` secret, whose public half is `tools/pkg/keys/github.pub`. The Mac app's disks (and anything built with `PKG_SOURCES=` that URL) get their updates from there. It has no Erlang: CI doesn't build it.
+- **KOS's, on GitHub Pages:** every push to `main` builds the packages and publishes them at `https://link-coder100788.github.io/kos/packages` (`.github/workflows/web.yml`), signed with the `KOS_PKG_KEY` secret, whose public half is `tools/pkg/keys/github.pub`. The Mac app's disks (and anything built with `PKG_SOURCES=` that URL) get their updates from there. It has no Erlang or Java: CI doesn't build them.
 
 Every disk trusts the key it was built with and GitHub's (`tools/pkg/keys/*.pub` go in `/.kos/pkg/keys`). `pkg` fetches `http://` with a connection of its own, streaming to the disk (any size), and `https://` through the kernel's client, which stops at 4 MiB, so a bigger file comes in 2 MiB `Range` requests.
 
@@ -645,7 +646,7 @@ Programs share their libraries' memory. The linker maps each segment of a librar
 
 `dlfcn.h` loads more at run time: `dlopen` (by name, or by a path with a `/`), `dlsym` (with `RTLD_DEFAULT` and `RTLD_NEXT`), `dlclose`, `dlerror` and `dladdr`, plus `dl_iterate_phdr` in `link.h`. `RTLD_LOCAL` (the default) keeps a library's symbols out of the global scope; `RTLD_GLOBAL` puts them in. A library loaded by `dlopen` can have thread-local variables too: every thread's TLS block has 8 KiB of room for them, as with glibc. Threads made after the `dlopen` and the thread calling it get their initial values; other threads that already existed see them start at zero. `/programs/dl_demo` tries all of it, with two libraries in `/programs/lib` (`make test` runs it).
 
-To build a library, link `-fPIC` objects with `-Wl,-shared -Wl,-soname,lib<name>.dylib` (clang's bare-metal driver ignores a plain `-shared`), and to build a program that uses one, link with `crt1.o`, `build/libc.dylib` and `-Wl,--dynamic-linker=/.kos/lib/ld.so`: the Makefile's `DYLIB_CC`, `DYN_CC` and `USER_LIBC` do this, and `userspace/prog/lib/` and `dl_demo`'s rule are the examples. On KOS itself, `tcc` does the same: `tcc -o prog prog.c` makes a program dynamically linked with `/.kos/lib/libc.dylib` (a few KB), `tcc -shared -o libfoo.dylib foo.c` a library, `-lfoo` links one from `/.kos/lib` (or `-L`), `-rdynamic` lets libraries the program loads call its own functions, and `-static` links `libc.a` in as before. A program needn't be named `.elf`: one without an extension runs if it's an ELF. Statically linked programs still work and can't `dlopen`: Rust commands (Rust's prebuilt core isn't position-independent), Erlang, `tcc -static`'s, and anything linked with `build/libc.a`.
+To build a library, link `-fPIC` objects with `-Wl,-shared -Wl,-soname,lib<name>.dylib` (clang's bare-metal driver ignores a plain `-shared`), and to build a program that uses one, link with `crt1.o`, `build/libc.dylib` and `-Wl,--dynamic-linker=/.kos/lib/ld.so`: the Makefile's `DYLIB_CC`, `DYN_CC` and `USER_LIBC` do this, and `userspace/prog/lib/` and `dl_demo`'s rule are the examples. On KOS itself, `tcc` does the same: `tcc -o prog prog.c` makes a program dynamically linked with `/.kos/lib/libc.dylib` (a few KB), `tcc -shared -o libfoo.dylib foo.c` a library, `-lfoo` links one from `/.kos/lib` (or `-L`), `-rdynamic` lets libraries the program loads call its own functions, and `-static` links `libc.a` in as before. A program needn't be named `.elf`: one without an extension runs if it's an ELF. Running a program with `LD_DEBUG` set (`LD_DEBUG=1 prog`) makes `ld.so` print where it loads each library, for finding which one a crash address is in. Statically linked programs still work and can't `dlopen`: Rust commands (Rust's prebuilt core isn't position-independent), Erlang, `tcc -static`'s, and anything linked with `build/libc.a`.
 
 ### 3D on the GPU
 
@@ -872,6 +873,8 @@ zlib 1.3.1 (`ports/zlib/`) is the second library after the C library: `/.kos/lib
 
 Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `erl` starts Erlang's shell, and `erl -noshell -eval io:format("hi~n"),halt().` runs Erlang code. With Elixir installed on the Mac too, `make otp` adds Elixir 1.20: `elixir -e IO.puts(1+1)` and `iex`. Under emulation, Erlang takes about 0.25s and Elixir 0.6s.
 
+OpenJDK 27 (`ports/openjdk/`) runs on KOS too: HotSpot's Zero interpreter (no JIT) with `java.base`, headless. `make openjdk` cross-compiles it (it needs JDK 27.0.1.1 and GNU make 4 on the Mac, and takes about an hour the first time: see `ports/openjdk/KOS.md`), and then `make disk` puts `/jdk` and `/bin/java` on the disk. `java -version`, `java -cp <folder> Main` and `java -jar app.jar` work. There's no `javac` on KOS: compile on the Mac and copy the classes over. `java -cp /jdk/demo JavaDemo` runs the test program (threads, files, exceptions; with `7321 10.0.2.2 47321` under QEMU, sockets through a Selector too).
+
 ### In C++
 
 A `.cpp` file in `userspace/prog/` (a program) or `userspace/cmd/` (a command) is C++23, with the whole standard library: LLVM's libc++, libc++abi and libunwind (`ports/libcxx`), as `/.kos/lib/libc++.dylib`, `libc++abi.dylib` and `libunwind.dylib`. Exceptions, RTTI, static constructors and destructors, thread-safe statics, `std::thread` and the rest of `<mutex>`/`<condition_variable>`, iostreams and `<fstream>`, `std::format`, `<regex>`, `<filesystem>`, `<chrono>`, `std::random_device` and wide characters (`std::wstring`, `std::wcout`, which writes UTF-8) all work; `/programs/cxx_demo` tries them (`make test` runs it). Only the "C" locale exists (in UTF-8).
@@ -989,6 +992,7 @@ ports/zlib/            zlib 1.3.1, unchanged, as /.kos/lib/libz.dylib
 ports/libffi/          libffi 3.8.3 (AArch64), as /.kos/lib/libffi.dylib
 ports/libcxx/          LLVM 21's libc++, libc++abi and libunwind, as /.kos/lib/libc++.dylib and friends
 ports/otp/             Erlang/OTP 29.2: build script, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
+ports/openjdk/         OpenJDK 27 (Zero, java.base): build script, compiler wrapper, patches, /bin/java launcher, JavaDemo (make openjdk)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)
 tools/pkg/             kos-pkg: builds and signs the package repository, installs packages into disk images; packages.spec

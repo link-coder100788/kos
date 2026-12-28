@@ -27,12 +27,12 @@ struct passwd* getpwuid(uid_t uid);
 struct passwd* getpwnam(const char* name);
 // The same into *pw, with its strings in buf: 0 (with *result NULL if
 // there's no such account), or ERANGE if buf is too small.
-int getpwuid_r(uid_t uid, struct passwd* pw, char* buf, size_t size, struct passwd** result);
-int getpwnam_r(const char* name, struct passwd* pw, char* buf, size_t size, struct passwd** result);
+int getpwuid_r(uid_t uid, struct passwd* pw, char* buf, size_t size, struct passwd** result) __KOS_NOTHROW;
+int getpwnam_r(const char* name, struct passwd* pw, char* buf, size_t size, struct passwd** result) __KOS_NOTHROW;
 // KOS can't list accounts: getpwent gives only the caller's, once.
 struct passwd* getpwent(void);
-void setpwent(void);
-void endpwent(void);
+void setpwent(void) __KOS_NOTHROW;
+void endpwent(void) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_PWD_H

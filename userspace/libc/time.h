@@ -22,10 +22,10 @@ typedef long time_t;
 // keeps busy; the difference of two calls is what matters anyway.
 typedef long clock_t;
 #define CLOCKS_PER_SEC 1000000L
-clock_t clock(void);
+clock_t clock(void) __KOS_NOTHROW;
 
 // t1 - t0, in seconds, as a double.
-double difftime(time_t t1, time_t t0);
+double difftime(time_t t1, time_t t0) __KOS_NOTHROW;
 
 struct tm {
     int tm_sec;    // 0-59
@@ -37,11 +37,13 @@ struct tm {
     int tm_wday;   // 0-6, Sunday is 0
     int tm_yday;   // 0-365
     int tm_isdst;  // daylight saving time: always 0 (KOS has a fixed offset)
+    long tm_gmtoff;        // seconds east of UTC (localtime's offset; 0 for gmtime)
+    const char* tm_zone;   // the zone's name ("UTC", or KOS's local one)
 };
 
 // Seconds since 1970-01-01 00:00 UTC (also stored in *t if t isn't NULL),
 // or -1 if there's no clock.
-time_t time(time_t* t);
+time_t time(time_t* t) __KOS_NOTHROW;
 
 // Splits t into a date and time: in UTC, or in the local time zone (a
 // fixed offset from UTC, sys.h's utc_offset(): the clock.utc_offset setting). Fills
@@ -56,8 +58,8 @@ struct tm* localtime(const time_t* t);
 // Out-of-range fields (a 32nd of January) roll over. tm_wday, tm_yday
 // and tm_isdst are ignored, and *tm isn't changed (unlike standard C's
 // mktime, which normalizes it).
-time_t timegm(const struct tm* tm);
-time_t mktime(const struct tm* tm);
+time_t timegm(const struct tm* tm) __KOS_NOTHROW;
+time_t mktime(const struct tm* tm) __KOS_NOTHROW;
 
 // Formats tm into buf (size bytes, NUL-terminated). Returns the length,
 // or 0 (and buf "") if it didn't fit. Conversions, in English:
@@ -66,15 +68,15 @@ time_t mktime(const struct tm* tm);
 //   %a Mon    %A Monday %b Jan    %B January  %j 001-366 (day of the year)
 //   %F %Y-%m-%d  %T %H:%M:%S  %R %H:%M  %n newline  %t tab  %% %
 // Any other conversion is copied as it is.
-size_t strftime(char* buf, size_t size, const char* format, const struct tm* tm);
+size_t strftime(char* buf, size_t size, const char* format, const struct tm* tm) __KOS_NOTHROW;
 
 // The date as text, in C's fixed format "Thu Dec 18 07:52:01 2026\n"
 // (26 bytes with the NUL): of tm, or of t in local time. The plain ones
 // use a static buffer shared between calls; the _r ones write buf.
-char* asctime(const struct tm* tm);
-char* asctime_r(const struct tm* tm, char* buf);
-char* ctime(const time_t* t);
-char* ctime_r(const time_t* t, char* buf);
+char* asctime(const struct tm* tm) __KOS_NOTHROW;
+char* asctime_r(const struct tm* tm, char* buf) __KOS_NOTHROW;
+char* ctime(const time_t* t) __KOS_NOTHROW;
+char* ctime_r(const time_t* t, char* buf) __KOS_NOTHROW;
 
 // ---- POSIX clocks (posix.c) -----------------------------------------------------
 
@@ -102,16 +104,16 @@ typedef int clockid_t;
 #define TIMER_ABSTIME 1
 
 // The clock's time, in nanoseconds. 0, or -1 with EINVAL.
-int clock_gettime(clockid_t clock, struct timespec* ts);
+int clock_gettime(clockid_t clock, struct timespec* ts) __KOS_NOTHROW;
 // Each clock ticks in nanoseconds (the timer is finer than 1 µs).
-int clock_getres(clockid_t clock, struct timespec* res);
+int clock_getres(clockid_t clock, struct timespec* res) __KOS_NOTHROW;
 // Sleeps for *req (rounded up to the scheduler's 10 ms tick). A handled
 // signal stops it early: -1 with EINTR, and what was left in *rem (if
 // not NULL).
-int nanosleep(const struct timespec* req, struct timespec* rem);
+int nanosleep(const struct timespec* req, struct timespec* rem) __KOS_NOTHROW;
 // nanosleep, on clock; with TIMER_ABSTIME, until it reads *req. Returns 0
 // or an error number.
-int clock_nanosleep(clockid_t clock, int flags, const struct timespec* req, struct timespec* rem);
+int clock_nanosleep(clockid_t clock, int flags, const struct timespec* req, struct timespec* rem) __KOS_NOTHROW;
 
 // POSIX timers (posix.c): up to 31 per program. When one is due the
 // kernel sends its signal (sigev_signo; SIGALRM by default), and again
@@ -125,25 +127,25 @@ struct itimerspec {
     struct timespec it_interval;
     struct timespec it_value;
 };
-int timer_create(clockid_t clock, struct sigevent* ev, timer_t* timer);
-int timer_delete(timer_t timer);
+int timer_create(clockid_t clock, struct sigevent* ev, timer_t* timer) __KOS_NOTHROW;
+int timer_delete(timer_t timer) __KOS_NOTHROW;
 // With TIMER_ABSTIME, it_value is a time on the timer's clock.
-int timer_settime(timer_t timer, int flags, const struct itimerspec* value, struct itimerspec* old);
-int timer_gettime(timer_t timer, struct itimerspec* value);
+int timer_settime(timer_t timer, int flags, const struct itimerspec* value, struct itimerspec* old) __KOS_NOTHROW;
+int timer_gettime(timer_t timer, struct itimerspec* value) __KOS_NOTHROW;
 // Always 0: missed periods aren't counted.
-int timer_getoverrun(timer_t timer);
+int timer_getoverrun(timer_t timer) __KOS_NOTHROW;
 
 extern char* tzname[2];
 extern long timezone;
 extern int daylight;
 // Reads nothing (KOS's time zone is a fixed offset): sets tzname.
-void tzset(void);
+void tzset(void) __KOS_NOTHROW;
 
 // strftime, given a locale (every one is "C": see locale.h; locale.c).
 __KOS_END_C
 #include "__locale_t.h"
 __KOS_BEGIN_C
-size_t strftime_l(char* buf, size_t size, const char* format, const struct tm* tm, locale_t l);
+size_t strftime_l(char* buf, size_t size, const char* format, const struct tm* tm, locale_t l) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_TIME_H

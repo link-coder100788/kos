@@ -63,6 +63,11 @@ version 29.2
 description Erlang/OTP and Elixir: erl, elixir and iex
 files bin/erl.elf bin/elixir.elf bin/iex.elf otp/**
 
+package openjdk
+version 27.0.1.1
+description OpenJDK 27: java, with java.base (Zero, an interpreter)
+files bin/java.elf jdk/**
+
 package beam-commands
 version 1.0
 description Commands written in Elixir and Gleam (find, top, watch...)

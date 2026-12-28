@@ -3,6 +3,7 @@
 // termios.h and sys/ioctl.h, sys/resource.h, sys/times.h, dlfcn.h,
 // sched.h, and unistd.h's odds and ends.
 
+#include "setjmp.h"
 #include "ucontext.h"
 #include "sys/kos_dl.h"
 #include "link.h"
@@ -782,7 +783,19 @@ int truncate(const char* path, off_t length) {
 }
 
 ssize_t readlink(const char* path, char* buf, size_t size) {
-    (void)buf, (void)size;
+    // /proc/self/exe: the file this program was loaded from (the kernel
+    // knows; there's no /proc), which programs use to find themselves.
+    if (path && (!strcmp(path, "/proc/self/exe") || !strcmp(path, "/proc/curproc/file"))) {
+        char exe[512];
+        long n = (long)KOS_SVC(0xd, 42, exe, sizeof exe, 0, 0, 0);
+        if (n <= 0 || n > (long)sizeof exe) {
+            errno = ENOENT;
+            return -1;
+        }
+        size_t copy = (size_t)n < size ? (size_t)n : size;
+        memcpy(buf, exe, copy);
+        return (ssize_t)copy;
+    }
     struct stat st;
     if (stat(path, &st) < 0) return -1;
     errno = EINVAL;
@@ -1302,6 +1315,21 @@ int dladdr(const void* addr, Dl_info* info) {
     return 0;
 }
 
+int dlinfo(void* handle, int request, void* arg) {
+    if (request != RTLD_DI_LINKMAP) {
+        dl_error = "dlinfo: only RTLD_DI_LINKMAP is supported";
+        return -1;
+    }
+    if (!__kos_dl || __kos_dl->version < 2) {
+        dl_error = "dlinfo: this program is statically linked";
+        return -1;
+    }
+    void* lm = __kos_dl->linkmap(handle);
+    if (!lm) return -1;
+    *(void**)arg = lm;
+    return 0;
+}
+
 int dl_iterate_phdr(int (*fn)(struct dl_phdr_info* info, size_t size, void* data), void* data) {
     if (__kos_dl) return __kos_dl->iterate((int (*)(void*, size_t, void*))fn, data);
     (void)fn, (void)data;
@@ -1538,4 +1566,23 @@ int setlogmask(int mask) {
     int old = log_mask;
     if (mask) log_mask = mask;
     return old;
+}
+
+// ---- sigsetjmp ------------------------------------------------------------------------
+
+void __kos_sigsetjmp_save(sigjmp_buf env, int save) {
+    env->__saved = save;
+    if (save) {
+        sigset_t now;
+        sigprocmask(SIG_BLOCK, NULL, &now);
+        env->__mask = now;
+    }
+}
+
+void siglongjmp(sigjmp_buf env, int v) {
+    if (env->__saved) {
+        sigset_t mask = env->__mask;
+        sigprocmask(SIG_SETMASK, &mask, NULL);
+    }
+    longjmp(env->__buf, v);
 }

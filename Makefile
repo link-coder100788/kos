@@ -29,12 +29,15 @@
 #   make disk       (re)build disk.img by installing every package into an
 #                   empty image: disk/, the libraries, the userspace programs
 #                   (/programs), the system commands (/bin), the games
-#                   (/games), tcc and Erlang if it's built, discarding
+#                   (/games), tcc, and Erlang and Java if they're built, discarding
 #                   anything written to it from inside KOS
 #   make update     upgrade the packages on disk.img in place, keeping
 #                   everything else on it (files, accounts, settings)
 #   make repo-serve serve build/repo over HTTP for pkg update / upgrade in
 #                   KOS (REPO_PORT, REPO_BIND)
+#   make openjdk    cross-build OpenJDK 27 (Zero, java.base) for KOS and lay
+#                   out /jdk and /bin/java, which make disk then includes (see
+#                   ports/openjdk/KOS.md); make clean-openjdk removes it
 #   make otp        cross-build Erlang/OTP's runtime for KOS and lay out /otp
 #                   and /bin/erl for the disk (heavy the first time: see
 #                   ports/otp/KOS.md); make clean-otp removes it
@@ -147,7 +150,7 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc syslibs cxx packages update repo-serve otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc syslibs cxx packages update repo-serve otp clean-otp openjdk clean-openjdk games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
 
 all: kos
 
@@ -267,7 +270,7 @@ $(HLSLC): $(HLSLC_BUILD)/build.ninja FORCE
 # Emscripten, its libraries, then QEMU with the wasm64 TCG backend and the
 # canvas display, -display web), into build/qemu-web. It's a long build;
 # its log is build/qemu-web/build.log. `make web` puts the demo page
-# together in build/web: QEMU, kos.bin and a disk without OTP (64 MiB).
+# together in build/web: QEMU, kos.bin and a disk without OTP or Java (64 MiB).
 # `make web-serve` serves it on http://127.0.0.1:8080/ with the headers
 # QEMU's threads need.
 QEMU_WEB      := $(BUILD)/qemu-web/qemu
@@ -290,7 +293,7 @@ web:
 	@test -e $(QEMU_WEB)/qemu-system-aarch64.wasm || { echo "make web: run make qemu-web first"; exit 1; }
 	$(MAKE) kos FEATURES="$(FEATURES) web"
 	@mkdir -p $(WEB_DIR)
-	$(MAKE) disk DISK=$(WEB_DIR)/disk.img OTP_DISK= REPO=$(BUILD)/web-repo
+	$(MAKE) disk DISK=$(WEB_DIR)/disk.img OTP_DISK= JDK_DISK= REPO=$(BUILD)/web-repo
 	python3 tools/web/provision.py $(QEMU_BIN) $(KOS_BIN) $(WEB_DIR)/disk.img $(WEB_ROOT_PASSWORD) guest guest
 	cp $(KOS_BIN) $(WEB_DIR)/kos.bin
 	cp $(QEMU_WEB)/qemu-system-aarch64.js $(QEMU_WEB)/qemu-system-aarch64.wasm $(WEB_DIR)/
@@ -1006,10 +1009,12 @@ swift-lsp: $(SWIFT_LSP_DEPS)
 # disk.img is only created when missing, so `make run` never wipes what you
 # wrote to it. `make disk` rebuilds it from scratch.
 
-# Erlang (make otp), once it's built, goes on the disk too: /otp and
-# /bin/erl. It needs the bigger disk.
+# Erlang (make otp) and Java (make openjdk), once they're built, go on
+# the disk too: /otp and /bin/erl, /jdk and /bin/java. Each makes the disk
+# 64 MiB bigger.
 OTP_DISK := $(BUILD)/otp/disk
-DISK_MIB := $(if $(wildcard $(OTP_DISK)),128,64)
+JDK_DISK := $(BUILD)/openjdk/disk
+DISK_MIB := $(shell expr 64 $(if $(wildcard $(OTP_DISK)),+ 64) $(if $(wildcard $(JDK_DISK)),+ 64))
 
 $(DISK):
 	$(MAKE) disk
@@ -1037,7 +1042,7 @@ REPO_PORT ?= 8090
 REPO_BIND ?= 127.0.0.1
 KOS_PKG   := cargo run -q --release -p kos-pkg --
 # What goes on the disk, laid out as it is there; later folders win.
-DISK_DIRS  = disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK) $(wildcard $(OTP_DISK)) $(PKG_STAGE)
+DISK_DIRS  = disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK) $(wildcard $(OTP_DISK)) $(wildcard $(JDK_DISK)) $(PKG_STAGE)
 
 packages: user games swift tcc-disk
 	@# Leave out programs whose sources were deleted.
@@ -1076,6 +1081,18 @@ otp:
 
 clean-otp:
 	rm -rf $(BUILD)/otp
+
+# ---- OpenJDK -------------------------------------------------------------------
+# Cross-builds OpenJDK 27 for KOS (HotSpot's Zero interpreter and
+# java.base) and lays out /jdk and /bin/java in build/openjdk/disk, which
+# `make disk` then includes. Needs JDK 27.0.1.1 and GNU make 4 on this
+# computer (see ports/openjdk/KOS.md). An hour or so the first time, at
+# low priority (JDK_JOBS, default 6, sets how many at once).
+openjdk:
+	ports/openjdk/build.sh
+
+clean-openjdk:
+	rm -rf $(BUILD)/openjdk/out $(BUILD)/openjdk/disk
 
 # ---- K-AI ---------------------------------------------------------------
 # Training runs on this computer (see tools/assistant/README.md); the model

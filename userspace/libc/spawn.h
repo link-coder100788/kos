@@ -45,26 +45,26 @@ typedef struct {
 // Returns 0, or an error number (not -1 and errno): ENOENT, EACCES,
 // ENOEXEC (not a program), EAGAIN (too many running), ENOMEM.
 int posix_spawn(pid_t* pid, const char* path, const posix_spawn_file_actions_t* actions,
-                const posix_spawnattr_t* attr, char* const argv[], char* const envp[]);
+                const posix_spawnattr_t* attr, char* const argv[], char* const envp[]) __KOS_NOTHROW;
 // posix_spawn, but a file name without a '/' is looked for in PATH's
 // folders (/bin if it isn't set).
 int posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* actions,
-                 const posix_spawnattr_t* attr, char* const argv[], char* const envp[]);
+                 const posix_spawnattr_t* attr, char* const argv[], char* const envp[]) __KOS_NOTHROW;
 
 // A list of file actions: init it, add to it, pass it, then destroy it.
 // Each returns 0, or an error number.
-int posix_spawn_file_actions_init(posix_spawn_file_actions_t* actions);
-int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* actions);
+int posix_spawn_file_actions_init(posix_spawn_file_actions_t* actions) __KOS_NOTHROW;
+int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t* actions) __KOS_NOTHROW;
 // Its descriptor `to` is our fd.
-int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* actions, int fd, int to);
+int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t* actions, int fd, int to) __KOS_NOTHROW;
 // Its descriptor fd is path, opened with open(path, flags, mode).
-int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* actions, int fd, const char* path, int flags, mode_t mode);
-int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* actions, int fd);
+int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t* actions, int fd, const char* path, int flags, mode_t mode) __KOS_NOTHROW;
+int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t* actions, int fd) __KOS_NOTHROW;
 
-int posix_spawnattr_init(posix_spawnattr_t* attr);
-int posix_spawnattr_destroy(posix_spawnattr_t* attr);
-int posix_spawnattr_setflags(posix_spawnattr_t* attr, short flags);
-int posix_spawnattr_getflags(const posix_spawnattr_t* attr, short* flags);
+int posix_spawnattr_init(posix_spawnattr_t* attr) __KOS_NOTHROW;
+int posix_spawnattr_destroy(posix_spawnattr_t* attr) __KOS_NOTHROW;
+int posix_spawnattr_setflags(posix_spawnattr_t* attr, short flags) __KOS_NOTHROW;
+int posix_spawnattr_getflags(const posix_spawnattr_t* attr, short* flags) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SPAWN_H

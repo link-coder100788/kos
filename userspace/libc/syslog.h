@@ -48,13 +48,13 @@ __KOS_BEGIN_C
 #define LOG_NOWAIT 0x10
 #define LOG_PERROR 0x20
 
-void openlog(const char* ident, int option, int facility);
-void syslog(int priority, const char* format, ...) __attribute__((format(printf, 2, 3)));
-void vsyslog(int priority, const char* format, va_list args);
-void closelog(void);
+void openlog(const char* ident, int option, int facility) __KOS_NOTHROW;
+void syslog(int priority, const char* format, ...) __KOS_NOTHROW __attribute__((format(printf, 2, 3)));
+void vsyslog(int priority, const char* format, va_list args) __KOS_NOTHROW;
+void closelog(void) __KOS_NOTHROW;
 // Which priorities get through (LOG_MASK / LOG_UPTO); returns the old
 // mask. 0 leaves it as it is.
-int setlogmask(int mask);
+int setlogmask(int mask) __KOS_NOTHROW;
 
 __KOS_END_C
 #endif //C_SYSLOG_H
