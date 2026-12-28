@@ -3,6 +3,8 @@
 // termios.h and sys/ioctl.h, sys/resource.h, sys/times.h, dlfcn.h,
 // sched.h, and unistd.h's odds and ends.
 
+#include "sys/kos_dl.h"
+#include "link.h"
 #include "sys/mman.h"
 #include "sys/select.h"
 #include "sys/uio.h"
@@ -1236,36 +1238,52 @@ int sched_getcpu(void) {
 }
 
 // ---- dlfcn.h ---------------------------------------------------------------------------
+// All of it is the dynamic linker's (/.kos/lib/ld.so, userspace/ld), which
+// points __kos_dl at its API when it starts a dynamically linked program.
+// A static program has no linker: dlopen fails there, except dlopen(NULL),
+// whose handle finds nothing.
+
+const struct kos_dl_api* __kos_dl;
 
 static const char* dl_error;
 static int self_handle;
 
 void* dlopen(const char* path, int flags) {
-    (void)flags;
+    if (__kos_dl) return __kos_dl->open(path, flags);
     if (!path) return &self_handle;
-    dl_error = "KOS has no dynamic loading: link it in";
+    dl_error = "this program is statically linked, so it can't load libraries (link it with libc.dylib)";
     return NULL;
 }
 
 void* dlsym(void* handle, const char* name) {
+    if (__kos_dl) return __kos_dl->sym(handle, name, __builtin_return_address(0));
     (void)handle, (void)name;
-    dl_error = "symbol not found (KOS has no dynamic loading)";
+    dl_error = "symbol not found (this program is statically linked)";
     return NULL;
 }
 
 int dlclose(void* handle) {
+    if (__kos_dl) return __kos_dl->close(handle);
     (void)handle;
     return 0;
 }
 
 char* dlerror(void) {
+    if (__kos_dl) return __kos_dl->error();
     const char* e = dl_error;
     dl_error = NULL;
     return (char*)e;
 }
 
 int dladdr(const void* addr, Dl_info* info) {
+    if (__kos_dl) return __kos_dl->addr(addr, info);
     (void)addr, (void)info;
+    return 0;
+}
+
+int dl_iterate_phdr(int (*fn)(struct dl_phdr_info* info, size_t size, void* data), void* data) {
+    if (__kos_dl) return __kos_dl->iterate((int (*)(void*, size_t, void*))fn, data);
+    (void)fn, (void)data;
     return 0;
 }
 

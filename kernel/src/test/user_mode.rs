@@ -2367,6 +2367,15 @@ fn test_thread_local_storage() {
     assert_eq!((status, printed.as_str()), (0, "threads ok\n"));
 }
 
+/// Dynamic linking (/programs/dl_demo, see userspace/ld): the kernel
+/// starts the program in its interpreter, /.kos/lib/ld.so, which loads
+/// libc.dylib and libdemotls.dylib (thread-local variables, found through
+/// $ORIGIN/lib), and dlopen loads a plugin that calls back into it.
+fn test_dynamic_linking() {
+    let (status, printed) = run_program("/programs/dl_demo.elf.b64", "", 20_000);
+    assert_eq!((status, printed.as_str()), (0, "dl ok\n"));
+}
+
 /// A program clang built that starts at main() (/bin/echo) gets its
 /// arguments and exits with what main returns.
 fn test_programs_can_start_at_main() {
@@ -2669,6 +2678,7 @@ pub fn run() {
         &test_terminal_follows_escape_codes,
         &test_regex,
         &test_thread_local_storage,
+        &test_dynamic_linking,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,
         &test_lua_runs_a_script,

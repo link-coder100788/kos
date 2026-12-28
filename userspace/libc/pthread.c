@@ -136,20 +136,22 @@ static int bad_time(const struct timespec* t) {
 
 // ---- starting and ending threads -------------------------------------------------
 
-// The TLS image (TLS_INFO): where it is, .tdata's size, the whole size,
-// and its alignment.
-static uint64_t tls[4];
-static int tls_known;
-
-static void tls_info(void) {
-    if (tls_known) return;
-    KOS_SVC(0xd, 26, tls, 0, 0, 0, 0);
-    if (tls[3] < 16) tls[3] = 16;
-    tls_known = 1;
-}
-
+// The TLS image (TLS_LAYOUT): where it is, .tdata's size, the whole
+// size, its alignment, and where it goes from the thread pointer (the
+// dynamic linker may have put libraries' TLS after the program's, which
+// moves that). Asked each time: a kernel too old for TLS_LAYOUT gets
+// TLS_INFO, without the offset.
 static size_t round_up(size_t n, size_t to) {
     return (n + to - 1) / to * to;
+}
+
+static void tls_info(uint64_t tls[5]) {
+    if (KOS_SVC(0xd, 41, tls, 0, 0, 0, 0) == (uint64_t)-1) {
+        KOS_SVC(0xd, 26, tls, 0, 0, 0, 0);
+        tls[4] = 0;
+    }
+    if (tls[3] < 16) tls[3] = 16;
+    if (!tls[4]) tls[4] = round_up(16, tls[3]);
 }
 
 // Where every new thread starts: x0 is its struct, sp its stack's top.
@@ -162,9 +164,10 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start)
     pthread_attr_t a;
     if (attr) a = *attr;
     else pthread_attr_init(&a);
-    tls_info();
+    uint64_t tls[5];
+    tls_info(tls);
     size_t align = tls[3];
-    size_t tls_offset = round_up(16, align);           // the image, from the thread pointer
+    size_t tls_offset = tls[4];                        // the image, from the thread pointer
     size_t self_offset = round_up(tls_offset + tls[2], 16);
     size_t block = self_offset + sizeof(struct kos_thread) + align;  // room to align the pointer
     size_t guard = a.stackaddr ? 0 : round_up(a.guardsize, PAGE);

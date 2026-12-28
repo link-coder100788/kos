@@ -1,13 +1,22 @@
 #ifndef C_DLFCN_H
 #define C_DLFCN_H
 
-// Dynamic loading (posix.c). KOS programs are static, so there's nothing
-// to load: dlopen always fails (dlerror says why), except dlopen(NULL),
-// whose handle finds nothing with dlsym. Link what you need in.
+// Dynamic loading (posix.c), done by the dynamic linker, /.kos/lib/ld.so.
+// Libraries are ELF shared objects named lib<name>.dylib, found by name in
+// LD_LIBRARY_PATH, then /.kos/lib and /lib, or by a path with a '/'.
+// Symbols are bound when the library is loaded (RTLD_LAZY is RTLD_NOW).
+// A library loaded by dlopen can't have thread-local variables (the
+// program's own libraries can).
+//
+// In a statically linked program (tcc's, and programs linked with libc.a)
+// there's no linker: dlopen fails (dlerror says why), except dlopen(NULL),
+// whose handle finds nothing with dlsym.
 
 #define RTLD_LAZY 0x1
 #define RTLD_NOW 0x2
+#define RTLD_NOLOAD 0x4
 #define RTLD_GLOBAL 0x100
+#define RTLD_NODELETE 0x1000
 #define RTLD_LOCAL 0
 #define RTLD_DEFAULT ((void*)0)
 #define RTLD_NEXT ((void*)-1)

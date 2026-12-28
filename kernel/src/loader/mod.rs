@@ -23,7 +23,7 @@ use crate::filesys::fs_ipc::fs_call_as;
 use crate::users::Uid;
 use crate::println;
 use crate::fd::Fd;
-use crate::process::{self, Console, NewProcess, USER_BASE, HEAP_LIMIT};
+use crate::process::{self, Console, NewProcess, USER_BASE, HEAP_LIMIT, INTERP_BASE, EXIT_STUB};
 use crate::scheduler::TaskId;
 use crate::std::lock::irq_mutex::IrqMutex;
 use self::elf::load_elf;
@@ -217,7 +217,8 @@ fn load_job(job: &Job) -> Result<Loaded, String> {
     if let Some(env) = &job.env {
         new.set_env(env);
     }
-    load(new, &image, job.path.ends_with(".kbin"))
+    new.set_exe(&crate::filesys::perms::absolute(&job.starter.cwd, &job.path));
+    load(new, &image, job.path.ends_with(".kbin"), &job.starter)
 }
 
 /// Turns the calling program into program `path` (execve), given argv and
@@ -262,7 +263,7 @@ pub trait ProgramMemory {
 /// as `starter` says.
 pub fn start_image(name: &str, args: &str, image: &[u8], kbin: bool, console: Console, stdio: Option<[Fd; 3]>, starter: &Starter) -> Result<TaskId, String> {
     let new = new_process(name, args, console, stdio, starter)?;
-    let loaded = load(new, image, kbin)?;
+    let loaded = load(new, image, kbin, starter)?;
     let id = process::start(loaded.new, loaded.entry, loaded.image_end, loaded.tp)?;
     log::debug!("{}: task {}, image {:#x}..{:#x}, {}", name, id, USER_BASE, loaded.image_end, console.name());
     Ok(id)
@@ -283,16 +284,31 @@ fn new_process(name: &str, args: &str, console: Console, stdio: Option<[Fd; 3]>,
     Ok(new)
 }
 
-/// Loads `image` into `new`.
-fn load(mut new: NewProcess, image: &[u8], kbin: bool) -> Result<Loaded, String> {
+/// Loads `image` into `new`. A dynamically linked ELF (one with a
+/// PT_INTERP) is loaded as it is, unrelocated, along with its interpreter,
+/// which is where it starts: the interpreter loads its libraries, does
+/// its relocations and then jumps to its entry point (see userspace/ld).
+fn load(mut new: NewProcess, image: &[u8], kbin: bool, starter: &Starter) -> Result<Loaded, String> {
     use alloc::format;
+    let interp = if kbin { None } else { elf::interp(image) };
     let loaded = if kbin {
         crate::loader::kbin::load_kbin(image, USER_BASE..HEAP_LIMIT, &mut new).map_err(|e| format!("bad K program: {:?}", e))
     } else {
-        load_elf(image, USER_BASE, USER_BASE..HEAP_LIMIT, &mut new).map_err(|e| format!("bad ELF: {:?}", e))
+        load_elf(image, USER_BASE, USER_BASE..HEAP_LIMIT, &mut new, interp.is_none()).map_err(|e| format!("bad ELF: {:?}", e))
     };
     // On failure, dropping `new` frees whatever was mapped.
-    let (entry, image_end) = loaded?;
+    let (mut entry, image_end) = loaded?;
+    if let Some(path) = interp {
+        let ld = read_program(&path, starter).map_err(|e| format!("its interpreter {}: {}", path, e))?;
+        if elf::interp(&ld).is_some() {
+            return Err(format!("its interpreter {} needs one too", path));
+        }
+        let (ld_entry, _) = load_elf(&ld, INTERP_BASE, INTERP_BASE..EXIT_STUB, &mut new, true).map_err(|e| format!("bad interpreter {}: {:?}", path, e))?;
+        let (phdr, phnum) = elf::phdrs(image, USER_BASE).ok_or("its program headers aren't loaded")?;
+        let fixed = image.get(16..18) == Some(&2u16.to_le_bytes());
+        new.set_dl(elf::DlInfo { base: if fixed { 0 } else { USER_BASE }, phdr, phnum, entry, interp_base: INTERP_BASE });
+        entry = ld_entry;
+    }
     // The first thread's TLS block, after the image (before the heap).
     let tls = if kbin { None } else { elf::tls_image(image) };
     let (tp, image_end) = setup_tls(&mut new, tls, image_end)?;
@@ -307,7 +323,7 @@ fn load(mut new: NewProcess, image: &[u8], kbin: bool) -> Result<Loaded, String>
 /// `.tbss` zero. A program without TLS gets the control block alone.
 /// Returns the thread pointer and where the image (with the block) ends.
 fn setup_tls(mem: &mut NewProcess, tls: Option<elf::TlsImage>, image_end: usize) -> Result<(usize, usize), String> {
-    let tls = tls.unwrap_or(elf::TlsImage { addr: 0, filesz: 0, memsz: 0, align: 16 });
+    let tls = tls.unwrap_or(elf::TlsImage { addr: 0, filesz: 0, memsz: 0, align: 16, offset: 0 });
     let align = tls.align.max(16);
     let tp = (image_end + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
     let offset = 16usize.next_multiple_of(align);

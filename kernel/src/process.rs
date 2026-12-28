@@ -4,6 +4,8 @@
 //! built from page frames as it needs them:
 //!
 //! ```text
+//! INTERP_BASE .. EXIT_STUB     a dynamically linked program's
+//!                              interpreter, /.kos/lib/ld.so
 //! EXIT_STUB                    one page holding `mov x0, #0; svc #0`,
 //!                              where `_start` returns to
 //! USER_BASE ..                 the program image, then its heap, which
@@ -63,6 +65,9 @@ use crate::fd::{self, Fd};
 pub const USER_BASE: usize = 0x5000_0000;
 /// A program whose `_start` returns lands here, on an exit syscall.
 pub const EXIT_STUB: usize = USER_BASE - PAGE_SIZE;
+/// Where a dynamically linked program's interpreter (/.kos/lib/ld.so) is
+/// loaded: below the program, up to the exit stub.
+pub const INTERP_BASE: usize = 0x4000_0000;
 pub const STACK_TOP: usize = 0x40_0000_0000;
 /// How far the stack can grow.
 pub const STACK_MAX: usize = 8 * 1024 * 1024;
@@ -480,6 +485,10 @@ struct Process {
     sid: TaskId,
     /// Its TLS image (PT_TLS), which every new thread's TLS block copies.
     tls: crate::loader::elf::TlsImage,
+    /// What its interpreter needs to know, if it's dynamically linked.
+    dl: crate::loader::elf::DlInfo,
+    /// The file it was loaded from, as an absolute path (EXE_PATH).
+    exe: String,
     /// Its current folder: where its relative paths start.
     cwd: String,
     task: TaskId,
@@ -609,6 +618,8 @@ pub struct NewProcess {
     pgid: TaskId,
     sid: TaskId,
     tls: crate::loader::elf::TlsImage,
+    dl: crate::loader::elf::DlInfo,
+    exe: String,
     /// Its current folder to start with.
     cwd: String,
     console: Console,
@@ -635,7 +646,7 @@ impl NewProcess {
         let stdio = if console == Console::Detached { [fd::null(), fd::null(), fd::null()] } else { [fd::console(), fd::console(), fd::console()] };
         let mut argv = Vec::from(name.as_bytes());
         argv.push(0);
-        Some(Self { name: String::from(name), args: String::new(), argv, env: Vec::new(), parent: 0, pgid: 0, sid: 0, tls: Default::default(), cwd: String::from("/"), console, uid, daemon: false, memory, stdio })
+        Some(Self { name: String::from(name), args: String::new(), argv, env: Vec::new(), parent: 0, pgid: 0, sid: 0, tls: Default::default(), dl: Default::default(), exe: String::new(), cwd: String::from("/"), console, uid, daemon: false, memory, stdio })
     }
 
     /// Makes the calling task its parent if that's a program, and gives it
@@ -663,6 +674,16 @@ impl NewProcess {
     /// Its TLS image, for TLS_INFO.
     pub fn set_tls(&mut self, tls: crate::loader::elf::TlsImage) {
         self.tls = tls;
+    }
+
+    /// What its interpreter needs to know (DL_INFO).
+    pub fn set_dl(&mut self, dl: crate::loader::elf::DlInfo) {
+        self.dl = dl;
+    }
+
+    /// The file it's loaded from (EXE_PATH).
+    pub fn set_exe(&mut self, path: &str) {
+        self.exe = String::from(path);
     }
 
     /// Copies from its memory at `va` into `buf`. False if not all mapped.
@@ -734,7 +755,9 @@ fn exit_code_bytes() -> [u8; 8] {
 impl crate::loader::ProgramMemory for NewProcess {
     fn map(&mut self, va: usize, len: usize) -> Result<(), &'static str> {
         let end = va.checked_add(len).ok_or("address out of range")?;
-        if va < USER_BASE || end > HEAP_LIMIT {
+        let program = va >= USER_BASE && end <= HEAP_LIMIT;
+        let interp = va >= INTERP_BASE && end <= EXIT_STUB;
+        if !program && !interp {
             return Err("address out of range");
         }
         if self.memory.map_range(va, len, MapFlags::USER_RWX) { Ok(()) } else { Err("out of memory") }
@@ -753,7 +776,7 @@ pub fn start(new: NewProcess, entry: usize, image_end: usize, tp: usize) -> Resu
 
 fn start_with(new: NewProcess, entry: usize, image_end: usize, tp: usize, straced: bool) -> Result<TaskId, &'static str> {
     let heap_start = (image_end + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
-    let NewProcess { name, args, argv, env, parent, pgid, sid, tls, cwd, console, uid, daemon, memory, stdio } = new;
+    let NewProcess { name, args, argv, env, parent, pgid, sid, tls, dl, exe, cwd, console, uid, daemon, memory, stdio } = new;
     let fds = stdio.into_iter().map(Some).collect();
     let mut memory = Some(memory);
     // It's added to the table before the lock is released, so even if it
@@ -779,6 +802,8 @@ fn start_with(new: NewProcess, entry: usize, image_end: usize, tp: usize, strace
             pgid: if pgid == 0 { task } else { pgid },
             sid: if sid == 0 { task } else { sid },
             tls,
+            dl,
+            exe,
             cwd,
             task,
             uid,
@@ -1039,6 +1064,8 @@ pub fn fork(frame: &crate::scheduler::task::TrapFrame) -> Result<TaskId, &'stati
             pgid: p.pgid,
             sid: p.sid,
             tls: p.tls,
+            dl: p.dl,
+            exe: p.exe.clone(),
             cwd: p.cwd.clone(),
             task,
             uid: p.uid,
@@ -1091,7 +1118,7 @@ pub fn exec(new: NewProcess, entry: usize, image_end: usize, tp: usize, frame: &
         return Err("killed");
     }
     let heap_start = page_up(image_end);
-    let NewProcess { name, args, argv, env, tls, memory, stdio, .. } = new;
+    let NewProcess { name, args, argv, env, tls, dl, exe, memory, stdio, .. } = new;
     let mut memory = Some(memory);
     let (old, closed) = crate::arch::irq::without_irqs(|| {
         let pid = scheduler::current_pid();
@@ -1116,6 +1143,8 @@ pub fn exec(new: NewProcess, entry: usize, image_end: usize, tp: usize, frame: &
         p.argv = argv;
         p.env = env;
         p.tls = tls;
+        p.dl = dl;
+        p.exe = exe;
         p.heap = UserHeap::new(heap_start, heap_start);
         p.heap_end = heap_start;
         p.maps.clear();
@@ -1875,6 +1904,26 @@ pub fn env() -> Option<Vec<u8>> {
 /// The calling program's TLS image.
 pub fn tls_image() -> Option<crate::loader::elf::TlsImage> {
     with_current(|p| p.tls)
+}
+
+/// Replaces the calling program's TLS image: its dynamic linker does,
+/// once it knows its libraries' TLS too. Threads created from now on copy
+/// it; the linker gives the first thread a new block itself.
+pub fn set_tls_image(tls: crate::loader::elf::TlsImage) -> Result<(), &'static str> {
+    if !tls.align.is_power_of_two() || tls.filesz > tls.memsz || tls.tp_offset() < 16 {
+        return Err("bad TLS image");
+    }
+    with_current(|p| p.tls = tls).ok_or("not a program")
+}
+
+/// The file the calling program was loaded from.
+pub fn exe_path() -> Option<String> {
+    with_current(|p| p.exe.clone())
+}
+
+/// What the calling program's interpreter needs to know (see `DlInfo`).
+pub fn dl_info() -> Option<crate::loader::elf::DlInfo> {
+    with_current(|p| p.dl)
 }
 
 /// The program that started the calling one, or 0.

@@ -1553,11 +1553,15 @@ mod proc {
     pub const SET_SID: u64 = 36;    // -> the new session's id; setsid
     pub const GET_SID: u64 = 37;    // (id or 0) -> its session
     pub const SIGNAL_GROUP: u64 = 38; // (pgid or 0, sig) -> 0; sends a signal to every program in a process group (0: the caller's)
+    pub const DL_INFO: u64 = 39;    // (u64 out[5]) -> 0; for the dynamic linker: the program's base, program headers, their count, entry point, and the linker's own base (all 0 if static)
+    pub const TLS_SET: u64 = 40;    // (u64 in[5]) -> 0; replaces the TLS image new threads copy: address, .tdata size, whole size, alignment, offset from the thread pointer
+    pub const TLS_LAYOUT: u64 = 41; // (u64 out[5]) -> 0; the TLS image as TLS_SET takes it
+    pub const EXE_PATH: u64 = 42;   // (buf, max) -> the length of the absolute path of the file the caller was loaded from
 
     const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
         SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND, THREAD_CREATE, THREAD_EXIT, FUTEX_WAIT, FUTEX_WAKE,
         THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK, EXEC, TIMER_SET, TIMER_GET,
-        SET_PGID, GET_PGID, SET_SID, GET_SID, SIGNAL_GROUP);
+        SET_PGID, GET_PGID, SET_SID, GET_SID, SIGNAL_GROUP, DL_INFO, TLS_SET, TLS_LAYOUT, EXE_PATH);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1767,6 +1771,49 @@ pub fn syscall_process(frame: &mut SyscallContext) {
             }
             let t = crate::process::tls_image().unwrap_or_default();
             unsafe { (frame[0] as *mut [u64; 4]).write([t.addr as u64, t.filesz as u64, t.memsz as u64, t.align as u64]) };
+            0
+        }
+        proc::TLS_LAYOUT => {
+            if !user_ok(frame, frame[0], 40, 8) {
+                frame[0] = fail("bad buffer");
+                return;
+            }
+            let t = crate::process::tls_image().unwrap_or_default();
+            unsafe { (frame[0] as *mut [u64; 5]).write([t.addr as u64, t.filesz as u64, t.memsz as u64, t.align.max(16) as u64, t.tp_offset() as u64]) };
+            0
+        }
+        proc::TLS_SET => {
+            if !user_ok(frame, frame[0], 40, 8) {
+                frame[0] = fail("bad buffer");
+                return;
+            }
+            let v = unsafe { (frame[0] as *const [u64; 5]).read() };
+            let t = crate::loader::elf::TlsImage { addr: v[0] as usize, filesz: v[1] as usize, memsz: v[2] as usize, align: v[3] as usize, offset: v[4] as usize };
+            match crate::process::set_tls_image(t) {
+                Ok(()) => 0,
+                Err(e) => fail(e),
+            }
+        }
+        proc::EXE_PATH => {
+            let path = crate::process::exe_path().unwrap_or_default();
+            let max = frame[1] as usize;
+            if max > 0 {
+                if !user_ok(frame, frame[0], max, 1) {
+                    frame[0] = fail("bad buffer");
+                    return;
+                }
+                let n = path.len().min(max);
+                unsafe { core::ptr::copy_nonoverlapping(path.as_ptr(), frame[0] as *mut u8, n) };
+            }
+            path.len() as u64
+        }
+        proc::DL_INFO => {
+            if !user_ok(frame, frame[0], 40, 8) {
+                frame[0] = fail("bad buffer");
+                return;
+            }
+            let d = crate::process::dl_info().unwrap_or_default();
+            unsafe { (frame[0] as *mut [u64; 5]).write([d.base as u64, d.phdr as u64, d.phnum as u64, d.entry as u64, d.interp_base as u64]) };
             0
         }
         proc::THREAD_SIGNAL => match crate::process::signal_thread(frame[0] as scheduler::TaskId, frame[1] as u32) {

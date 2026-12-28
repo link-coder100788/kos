@@ -304,7 +304,8 @@ Accounts and permissions live in `/.kos/` (KOS's `/etc`, and only root can read 
 `disk.img` is a FAT image attached as a virtio-blk device. `make disk` builds it with `tools/mkdisk` from:
 
 - everything in `disk/` (K sources in `k/`, sounds in `sounds/`, images in `images/`, sample files);
-- every program in `userspace/prog/`, as `programs/<name>.elf.b64`;
+- the dynamic linker and the C library, as `/.kos/lib/ld.so` and `/.kos/lib/libc.dylib` (see [Libraries and dynamic linking](#libraries-and-dynamic-linking));
+- every program in `userspace/prog/`, as `programs/<name>.elf.b64` (and the libraries in `userspace/prog/lib/`, as `programs/lib/lib<name>.dylib`);
 - every system command in `userspace/cmd/`, as `bin/<name>.elf.b64` (an Elixir or Gleam one as `bin/<name>.beams`);
 - every Swift program in `userspace/swift/`, as `bin/<name>.elf.b64`, with the swift.org toolchain;
 - every game in `games/`, as `games/<name>.elf`;
@@ -529,6 +530,10 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 36 | → the new session's id; the caller leads a new session and group (not if it leads a group already) | `setsid` |
 | | 37 | id (0: the caller) → its session | `getsid` |
 | | 38 | pgid (0: the caller's), signal → 0; to every program in the group | `kill(-pgid)`, `killpg` |
+| | 39 | `u64[5]` → 0; for the dynamic linker: the program's base, program headers, their count, entry point, and the linker's own base (all 0 for a static program) | `ld.so` |
+| | 40 | `u64[5]` → 0; replaces the TLS image new threads copy: address, `.tdata` size, size, alignment, offset from the thread pointer | `ld.so` |
+| | 41 | `u64[5]` → 0; the TLS image, as 40 takes it | `pthread_create` |
+| | 42 | buf, max → the length of the absolute path of the file the caller was loaded from | `ld.so` (`$ORIGIN`, `dladdr`) |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
@@ -595,6 +600,16 @@ Assembly (`.s`) files in `userspace/prog/` work the same way.
 ### Outside this repo
 
 `tools/kos-cc` builds programs from anywhere on your computer: `cargo run --release -p kos-cc -- game.c` writes `game.elf`, linked with `userspace/libc` (which is on the include path, so `#include "stdio.h"`, `"net.h"` and so on). `-o` names the output, `--b64` also writes `<out>.b64`, and anything after `--` goes to clang. Put the `.elf` in `disk/`, `make disk`, and `run game.elf` (or the `.elf.b64` in `disk/programs/`, for the Programs window).
+
+### Libraries and dynamic linking
+
+Programs are dynamically linked: the C library is one file, `/.kos/lib/libc.dylib`, that every C, Swift and V program on the disk shares, so a fix to it reaches them all without rebuilding them (and `/bin` is a quarter the size). A `.dylib` on KOS is an ELF shared object, as on Linux; only the name is macOS's.
+
+A dynamically linked program names its interpreter, `/.kos/lib/ld.so` (`userspace/ld/`): the kernel loads the program as it always does, loads the linker below it (at `0x4000_0000`) and starts the linker instead, telling it where the program is (`DL_INFO`, like Linux's auxiliary vector). The linker loads the libraries the program needs (`DT_NEEDED`) and theirs, looking in `LD_LIBRARY_PATH`, the needing file's `DT_RUNPATH` (`$ORIGIN` is its folder), then `/.kos/lib` and `/lib`; relocates everything, binding every symbol at once; gives libraries' thread-local variables room in every thread's TLS block; runs their constructors; and jumps to the program's entry point. Each program gets its own copy of the libraries in memory.
+
+`dlfcn.h` loads more at run time: `dlopen` (by name, or by a path with a `/`), `dlsym` (with `RTLD_DEFAULT` and `RTLD_NEXT`), `dlclose`, `dlerror` and `dladdr`, plus `dl_iterate_phdr` in `link.h`. `RTLD_LOCAL` (the default) keeps a library's symbols out of the global scope; `RTLD_GLOBAL` puts them in. A library loaded by `dlopen` can't have thread-local variables, since every thread's block is already made by then (the program's own libraries can). `/programs/dl_demo` tries all of it, with two libraries in `/programs/lib` (`make test` runs it).
+
+To build a library, link `-fPIC` objects with `-Wl,-shared -Wl,-soname,lib<name>.dylib` (clang's bare-metal driver ignores a plain `-shared`), and to build a program that uses one, link with `crt1.o`, `build/libc.dylib` and `-Wl,--dynamic-linker=/.kos/lib/ld.so`: the Makefile's `DYLIB_CC`, `DYN_CC` and `USER_LIBC` do this, and `userspace/prog/lib/` and `dl_demo`'s rule are the examples. Statically linked programs still work and can't `dlopen`: those `tcc` builds on KOS, Rust commands (Rust's prebuilt core isn't position-independent), Erlang, and anything linked with `build/libc.a`.
 
 ### 3D on the GPU
 
@@ -835,7 +850,7 @@ import KOSFoundation
 }
 ```
 
-The APIs come as frameworks, after macOS's: each folder in `userspace/frameworks/` with a `Sources/` is one, built into `build/frameworks/<Name>.framework` (its `.swiftmodule` and a `lib<Name>.a`). KOS has no dynamic linker yet, so programs link a framework's code in. The first is **KOSFoundation**: `Data`, `FileManager`, `FileHandle`, `ProcessInfo`, `Date`, `Thread.sleep` and String helpers (`components(separatedBy:)`, `replacingOccurrences`, `contains`), with Apple Foundation's names. Like Foundation re-exports Darwin, it re-exports the C library as the module `KOSC` (`userspace/frameworks/KOSC`), so `exit()`, `canvas_open()` and the rest are there too. Embedded Swift leaves out reflection, `Codable`, `any Protocol` values and untyped `throws`, so everything that can fail throws one type: `throws(KOSError)`. `swiftcheck` tries each part of it on KOS (`make test` runs it).
+The APIs come as frameworks, after macOS's: each folder in `userspace/frameworks/` with a `Sources/` is one, built into `build/frameworks/<Name>.framework` (its `.swiftmodule` and a `lib<Name>.a`). Programs link a framework's code in (Embedded Swift specialises generics into the program anyway), and the C library dynamically, like C programs. The first is **KOSFoundation**: `Data`, `FileManager`, `FileHandle`, `ProcessInfo`, `Date`, `Thread.sleep` and String helpers (`components(separatedBy:)`, `replacingOccurrences`, `contains`), with Apple Foundation's names. Like Foundation re-exports Darwin, it re-exports the C library as the module `KOSC` (`userspace/frameworks/KOSC`), so `exit()`, `canvas_open()` and the rest are there too. Embedded Swift leaves out reflection, `Codable`, `any Protocol` values and untyped `throws`, so everything that can fail throws one type: `throws(KOSError)`. `swiftcheck` tries each part of it on KOS (`make test` runs it).
 
 For editor completion, `make swift-lsp` writes `compile_commands.json` for sourcekit-lsp (Zed, VS Code): run it again after adding or removing a Swift file, and have the editor use the swift.org toolchain's `sourcekit-lsp` (swiftly's, on the PATH).
 
@@ -872,7 +887,7 @@ kos:/k> k run out.kbin
 - **Browser:** pages are rendered by [lighthouse](kernel/crates/lighthouse), a small HTML/CSS engine ported to `no_std`: parse, style, lay out (with word wrapping), then paint into a display list. The Browser keeps only that list and draws just the part in view. It draws images and form fields itself, as boxes lighthouse leaves room for.
 - **K-AI:** the `kai` crate (`kernel/crates/kai`) runs the model, a tokenizer and transformer written to match the PyTorch original exactly. `kernel/src/assistant` loads it from the disk and turns what it understood into actions.
 - **Desktop:** a compositor in the UI task draws windows into a back buffer and copies only the changed regions to the screen. Each window's contents come from an `App`. Programs talk to it through syscalls.
-- **Programs** run in user mode (EL0), each in its own address space (`kernel/src/process.rs`). Its page table is built from page frames as it needs them: its image at `0x5000_0000`, a heap after it whose pages are mapped as it allocates and given back as it frees, and a stack far above that starts at 16 KiB and grows (up to 8 MiB) when the program touches the page below it, with unmapped space in between. So how big a program gets is only limited by free memory, and it only holds what it uses. It can't see the kernel or any other program, and the table's ASID keeps its TLB entries apart, so switching programs needs no TLB flush. Syscalls check every pointer they're handed against the program's memory. A program that touches anything else, or runs a privileged instruction, is killed, along with its windows, and the kernel carries on. Up to 255 run at once (one ASID each); `kill` (or End task) marks a program, and it's removed the next time it would run in user mode, never halfway through a syscall.
+- **Programs** run in user mode (EL0), each in its own address space (`kernel/src/process.rs`). Its page table is built from page frames as it needs them: its image at `0x5000_0000` (with the dynamic linker below it at `0x4000_0000`, and its libraries in its mmap area), a heap after it whose pages are mapped as it allocates and given back as it frees, and a stack far above that starts at 16 KiB and grows (up to 8 MiB) when the program touches the page below it, with unmapped space in between. So how big a program gets is only limited by free memory, and it only holds what it uses. It can't see the kernel or any other program, and the table's ASID keeps its TLB entries apart, so switching programs needs no TLB flush. Syscalls check every pointer they're handed against the program's memory. A program that touches anything else, or runs a privileged instruction, is killed, along with its windows, and the kernel carries on. Up to 255 run at once (one ASID each); `kill` (or End task) marks a program, and it's removed the next time it would run in user mode, never halfway through a syscall.
 
 ## Source layout
 
@@ -913,8 +928,9 @@ kernel/
     k/                 the K compiler (lexer → parser → typecheck → IR → AArch64 → KBIN)
     std/               in-kernel std: locks, Rc/RefCell, hash map, channels, threads, io::{Read, Write}, net::{TcpStream, TcpListener, UdpSocket}
 userspace/
-  libc/                the C library: syscalls (sys.h), printf (print/print.h), canvases (canvas.h), maths (math.h), OpenGL (gl.h)
-  prog/                programs; every .c / .s file here is built and put on the disk
+  libc/                the C library: syscalls (sys.h), printf (print/print.h), canvases (canvas.h), maths (math.h), OpenGL (gl.h); libc.a and libc.dylib
+  ld/                  the dynamic linker, /.kos/lib/ld.so: loads libraries, relocates, dlopen
+  prog/                programs; every .c / .s file here is built and put on the disk (lib/: their libraries)
   cmd/                 system commands, in /bin
   swift/               Swift programs, one per folder, in /bin
   frameworks/          Swift frameworks (KOSFoundation) and the C library as a Swift module (KOSC)

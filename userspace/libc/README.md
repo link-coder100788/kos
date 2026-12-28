@@ -1,6 +1,6 @@
 # The KOS C library
 
-The C library for KOS programs: standard C and enough of POSIX to port software unchanged (Lua builds against it as it is), plus KOS's own APIs for windows, graphics, the network, sound and cryptography. One library serves both compilers: clang builds it into the programs in `userspace/` (and into `build/libc.a`), and `/bin/tcc` builds the same sources for the programs it compiles on KOS.
+The C library for KOS programs: standard C and enough of POSIX to port software unchanged (Lua builds against it as it is), plus KOS's own APIs for windows, graphics, the network, sound and cryptography. One library serves both compilers: clang builds it into `build/libc.dylib` (`/.kos/lib/libc.dylib`, which the programs in `userspace/` are dynamically linked with) and `build/libc.a` (for static programs), and `/bin/tcc` builds the same sources for the programs it compiles on KOS.
 
 The headers are the reference: every function is documented where it's declared, including where KOS differs from the standard. This page is the index.
 
@@ -51,7 +51,8 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 | `sys/resource.h`, `sys/times.h` | `getrlimit`, `setrlimit`, `getrusage`, `times` |
 | `sys/utsname.h`, `sys/param.h` | `uname`; BSD constants |
 | `pwd.h`, `grp.h`, `langinfo.h` | `getpwuid`, `getpwnam`, `getgrgid`...; `nl_langinfo` |
-| `dlfcn.h` | `dlopen` (always fails: programs are static) |
+| `dlfcn.h` | `dlopen`, `dlsym`, `dlclose`, `dlerror`, `dladdr`: the dynamic linker's (`userspace/ld`); in a static program `dlopen` fails |
+| `link.h`, `elf.h` | `dl_iterate_phdr` over a program's loaded objects; ELF's structures |
 | `sched.h` | `sched_yield` |
 | `pthread.h` | threads, mutexes, condition variables, read-write locks, spinlocks, barriers, once, keys |
 | `semaphore.h` | `sem_init`, `sem_wait`, `sem_post`... |

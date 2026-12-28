@@ -49,6 +49,14 @@ pub struct Perms {
 /// `path` relative to `cwd`, made absolute, with `.` and `..` resolved
 /// and lowercased: `normalize("/Home", "a/../B/")` is `/home/b`.
 pub fn normalize(cwd: &str, path: &str) -> String {
+    let mut out = absolute(cwd, path);
+    out.make_ascii_lowercase();
+    out
+}
+
+/// `normalize` without the lowercasing: `absolute("/Home", "a/../B/")` is
+/// `/Home/B`.
+pub fn absolute(cwd: &str, path: &str) -> String {
     let joined = super::backend::join_path(cwd, path);
     let mut parts: Vec<&str> = Vec::new();
     for part in joined.split('/') {
@@ -66,7 +74,6 @@ pub fn normalize(cwd: &str, path: &str) -> String {
     if out.is_empty() {
         out.push('/');
     }
-    out.make_ascii_lowercase();
     out
 }
 

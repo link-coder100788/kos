@@ -136,7 +136,7 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc syslibs otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
 
 all: kos
 
@@ -305,6 +305,17 @@ USER_CC     := clang -target aarch64-none-elf -fuse-ld=lld -nostdlib \
 # -ffunction-sections and -fdata-sections let the linker's --gc-sections
 # drop what a program doesn't use, inside the libc objects too.
 USER_CFLAGS := -ffreestanding -Wall -g -ffunction-sections -fdata-sections -I userspace/libc
+# Dynamically linked programs: PIEs whose interpreter is KOS's dynamic
+# linker, /.kos/lib/ld.so (userspace/ld), linked with crt1.o (their _start)
+# and libc.dylib, the C library as a shared library, instead of libc.a. They
+# share one copy of the library on the disk, so fixing it fixes them all.
+# (clang's bare-metal driver passes -Bstatic and drops -shared: hence -Wl.)
+# USER_LINK is what a program links with: $(USER_LIBC) after its sources.
+DYN_CC      := clang -target aarch64-none-elf -fuse-ld=lld -nostdlib \
+	-fPIE -Wl,-pie -Wl,--image-base=0 -Wl,--gc-sections \
+	-Wl,--dynamic-linker=/.kos/lib/ld.so -Wl,--hash-style=both -Wl,-Bdynamic
+DYLIB_CC    := clang -target aarch64-none-elf -fuse-ld=lld -nostdlib -fPIC \
+	-Wl,-shared -Wl,--hash-style=both -Wl,-Bdynamic -Wl,--gc-sections
 # The C library: every .c, .s and .h in userspace/libc and its subfolders,
 # except crti/crtn (empty start files only /bin/tcc links). crt1.c is in:
 # its weak _start calls main() for a program that has no _start of its own.
@@ -312,6 +323,21 @@ LIBC_SRC    := $(filter-out userspace/libc/crt/crti.c userspace/libc/crt/crtn.c,
 LIBC_H      := $(wildcard userspace/libc/*.h userspace/libc/*/*.h)
 LIBC_A      := $(BUILD)/libc.a
 USER_OUT    := $(BUILD)/user
+# libc.dylib, ld.so and what dynamically linked programs link (see
+# "libc.dylib and the dynamic linker" below; defined here, before the
+# rules that depend on them).
+LIBC_OUT      := $(BUILD)/libc
+LIBC_PIC_OUT  := $(BUILD)/libc-pic
+LIBC_PIC_OBJS := $(patsubst userspace/libc/%,$(LIBC_PIC_OUT)/%.o,$(basename $(filter-out userspace/libc/crt/%,$(LIBC_SRC))))
+LIBC_DYLIB    := $(BUILD)/libc.dylib
+CRT1          := $(LIBC_OUT)/crt/crt1.o
+LD_SO         := $(BUILD)/ld.so
+LD_SRC        := $(wildcard userspace/ld/*.c userspace/ld/*.s)
+# What a dynamically linked program links, after its own files.
+USER_LIBC     := $(CRT1) $(LIBC_DYLIB)
+# Laid out as on the disk (stripped).
+SYSLIB_DISK   := $(USER_OUT)/disk/.kos/lib
+SYSLIBS       := $(SYSLIB_DISK)/libc.dylib $(SYSLIB_DISK)/ld.so
 # Every .c / .s file in userspace/prog is a program. C programs link the libc,
 # build/libc.a (made further down), so they only get the parts they use.
 USER_SRC    := $(wildcard userspace/prog/*.c userspace/prog/*.s)
@@ -321,8 +347,27 @@ USER_B64    := $(patsubst $(USER_OUT)/%,$(USER_OUT)/disk/programs/%.b64,$(USER_P
 # down, after Swift, since they can be written in it: see "system commands".
 CMD_OUT     := $(USER_OUT)/cmd
 
-$(USER_OUT)/%.elf: userspace/prog/%.c $(LIBC_A) $(LIBC_H) | $(USER_OUT)
-	$(USER_CC) $(USER_CFLAGS) -o $@ $< $(LIBC_A)
+$(USER_OUT)/%.elf: userspace/prog/%.c $(USER_LIBC) $(LIBC_H) | $(USER_OUT)
+	$(DYN_CC) $(USER_CFLAGS) -o $@ $< $(USER_LIBC)
+
+# Libraries for the programs: userspace/prog/lib/<name>.c becomes
+# /programs/lib/lib<name>.dylib. dl_demo links libdemotls and finds it
+# through its DT_RUNPATH, $ORIGIN/lib; it dlopens libdemoplugin, which calls
+# back into it (hence --export-dynamic).
+PROG_LIB_SRC := $(wildcard userspace/prog/lib/*.c)
+PROG_LIBS    := $(patsubst userspace/prog/lib/%.c,$(USER_OUT)/lib/lib%.dylib,$(PROG_LIB_SRC))
+PROG_LIBS_DISK := $(patsubst $(USER_OUT)/lib/%,$(USER_OUT)/disk/programs/lib/%,$(PROG_LIBS))
+
+$(USER_OUT)/lib/lib%.dylib: userspace/prog/lib/%.c $(LIBC_DYLIB) $(LIBC_H)
+	@mkdir -p $(@D)
+	$(DYLIB_CC) $(USER_CFLAGS) -Wl,-soname,lib$*.dylib -o $@ $< $(LIBC_DYLIB)
+
+$(USER_OUT)/disk/programs/lib/%.dylib: $(USER_OUT)/lib/%.dylib
+	@mkdir -p $(@D)
+	rust-objcopy --strip-debug $< $@
+
+$(USER_OUT)/dl_demo.elf: userspace/prog/dl_demo.c $(USER_OUT)/lib/libdemotls.dylib $(USER_LIBC) $(LIBC_H) | $(USER_OUT)
+	$(DYN_CC) $(USER_CFLAGS) -Wl,--export-dynamic -Wl,-rpath,'$$ORIGIN/lib' -o $@ $< $(USER_OUT)/lib/libdemotls.dylib $(USER_LIBC)
 
 $(USER_OUT)/%.elf: userspace/prog/%.s | $(USER_OUT)
 	$(USER_CC) -o $@ $<
@@ -345,7 +390,6 @@ $(CMD_OUT)/disk/bin/%.elf.b64: $(CMD_OUT)/%.elf | $(CMD_OUT)/disk/bin
 # programs (PIE, debug info), with rust-ar (llvm-ar), which writes the
 # archive format lld expects; macOS's ar writes another.
 
-LIBC_OUT  := $(BUILD)/libc
 LIBC_OBJS := $(patsubst userspace/libc/%,$(LIBC_OUT)/%.o,$(basename $(LIBC_SRC)))
 # USER_CC without its link flags, which -c would only warn about.
 LIBC_CC   := clang -target aarch64-none-elf -fPIE
@@ -363,6 +407,38 @@ $(LIBC_OUT)/%.o: userspace/libc/%.s
 $(LIBC_A): $(LIBC_OBJS)
 	rm -f $@
 	rust-ar rcs $@ $^
+
+# ---- libc.dylib and the dynamic linker ------------------------------------
+# The same library built position-independent (-fPIC) into a shared
+# library, /.kos/lib/libc.dylib, which dynamically linked programs use
+# (all of userspace/prog, userspace/cmd's C, the C games, Lua and dash).
+# Without crt1, which goes into each program (USER_LIBC). -z defs: it may
+# not need anything from elsewhere.
+#
+# /.kos/lib/ld.so, the dynamic linker (userspace/ld): a static PIE that
+# loads a dynamically linked program's libraries, relocates it and them,
+# and implements dlopen. It uses nothing from libc.a but string functions.
+
+
+$(LIBC_PIC_OUT)/%.o: userspace/libc/%.c $(LIBC_H)
+	@mkdir -p $(@D)
+	clang -target aarch64-none-elf -fPIC $(USER_CFLAGS) -c $< -o $@
+
+$(LIBC_PIC_OUT)/%.o: userspace/libc/%.s
+	@mkdir -p $(@D)
+	clang -target aarch64-none-elf -fPIC -c $< -o $@
+
+$(LIBC_DYLIB): $(LIBC_PIC_OBJS)
+	$(DYLIB_CC) -Wl,-soname,libc.dylib -Wl,-z,defs -o $@ $^
+
+$(LD_SO): $(LD_SRC) $(LIBC_A) $(LIBC_H)
+	$(USER_CC) $(USER_CFLAGS) -O2 -fvisibility=hidden -Wl,-e,_dl_start -o $@ $(LD_SRC) $(LIBC_A)
+
+$(SYSLIB_DISK)/%: $(BUILD)/%
+	@mkdir -p $(@D)
+	rust-objcopy --strip-debug $< $@
+
+syslibs: $(SYSLIBS)
 
 # ---- games --------------------------------------------------------------
 # Every folder in games/ is a game: its .c and .s files are built into one
@@ -386,8 +462,8 @@ $(RUST_GAME_DEBUG): $(GAME_OUT)/debug/%.elf: $(LIBC_A) FORCE | $(GAME_OUT)/debug
 	cp $(TARGET)/$* $@
 
 .SECONDEXPANSION:
-$(GAME_OUT)/debug/%.elf: $$(wildcard games/$$*/*.c games/$$*/*.s) $(LIBC_A) $(LIBC_H) | $(GAME_OUT)/debug
-	$(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^) $(LIBC_A)
+$(GAME_OUT)/debug/%.elf: $$(wildcard games/$$*/*.c games/$$*/*.s) $(USER_LIBC) $(LIBC_H) | $(GAME_OUT)/debug
+	$(DYN_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^) $(USER_LIBC)
 
 $(GAME_OUT)/disk/games/%.elf: $(GAME_OUT)/debug/%.elf | $(GAME_OUT)/disk/games
 	rust-objcopy --strip-debug $< $@
@@ -504,7 +580,7 @@ FORCE:
 # Sources/ is one, built into
 #   build/frameworks/<Name>.framework/Modules/<Name>.swiftmodule  (its API)
 #   build/frameworks/<Name>.framework/lib<Name>.a                 (its code)
-# KOS has no dynamic linker yet, so programs link a framework's code in.
+# Programs link a framework's code in, and the C library dynamically.
 # userspace/frameworks/KOSC (no Sources/) is the C library as a module.
 #
 # Programs: each folder in userspace/swift is one, named after the folder;
@@ -553,10 +629,10 @@ endef
 FW_BEFORE :=
 $(foreach f,$(FRAMEWORKS),$(eval $(call FRAMEWORK_RULE,$(f),$(FW_BEFORE)))$(eval FW_BEFORE += $(FW_OUT)/$(f).framework/lib$(f).a))
 
-$(SWIFT_OUT)/%.elf: $$(wildcard userspace/swift/$$*/*.swift) $(FW_LIBS) $(LIBC_A)
+$(SWIFT_OUT)/%.elf: $$(wildcard userspace/swift/$$*/*.swift) $(FW_LIBS) $(USER_LIBC)
 	@mkdir -p $(@D)
 	$(SWIFTC) $(SWIFT_FLAGS) -module-name $* -c $(filter %.swift,$^) -o $@.o
-	$(USER_CC) -o $@ $@.o $(FW_LIBS) $(LIBC_A) $(SWIFT_RT)
+	$(DYN_CC) -o $@ $@.o $(FW_LIBS) $(SWIFT_RT) $(USER_LIBC)
 
 $(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
 	@mkdir -p $(@D)
@@ -615,13 +691,13 @@ CMD_LANG_.v  := v
 CMD_LANG_.ex := elixir
 CMD_LANG_.gleam := gleam
 
-CMD_DEPS_c   := $(LIBC_A) $(LIBC_H)
-CMD_BUILD_c   = $(USER_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^) $(LIBC_A)
+CMD_DEPS_c   := $(USER_LIBC) $(LIBC_H)
+CMD_BUILD_c   = $(DYN_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^) $(USER_LIBC)
 
-CMD_DEPS_swift := $(FW_LIBS) $(LIBC_A)
+CMD_DEPS_swift := $(FW_LIBS) $(USER_LIBC)
 define CMD_BUILD_swift
 $(SWIFTC) $(SWIFT_FLAGS) -module-name $(basename $(@F)) -c $(filter %.swift,$^) -o $@.o
-$(USER_CC) -o $@ $@.o $(FW_LIBS) $(LIBC_A) $(SWIFT_RT)
+$(DYN_CC) -o $@ $@.o $(FW_LIBS) $(SWIFT_RT) $(USER_LIBC)
 endef
 
 # The crate root: a folder's main.rs, or the one file.
@@ -637,13 +713,13 @@ V            ?= $(shell command -v v 2>/dev/null)
 V_FLAGS      := -gc none -os linux -target-libc-headers -d no_segfault_handler -d no_backtrace
 V_RT_SRC     := userspace/v/kos_v.c
 V_RT_H       := $(wildcard userspace/v/include/*.h userspace/v/include/*/*.h)
-CMD_DEPS_v   := $(LIBC_A) $(V_RT_SRC) $(V_RT_H)
+CMD_DEPS_v   := $(USER_LIBC) $(V_RT_SRC) $(V_RT_H)
 # A folder is given to v as the folder, one file as the file. V's C is
 # full of unused things, so no warnings.
 define CMD_BUILD_v
 $(V) $(V_FLAGS) -o $@.c $(if $(word 2,$(filter %.v,$^)),$(dir $(firstword $(filter %.v,$^))),$(filter %.v,$^))
-$(USER_CC) -ffreestanding -g -O2 -w -include userspace/v/include/kos_v.h -I userspace/v/include -I userspace/libc \
-	-o $@ $@.c $(V_RT_SRC) $(LIBC_A)
+$(DYN_CC) -ffreestanding -g -O2 -w -include userspace/v/include/kos_v.h -I userspace/v/include -I userspace/libc \
+	-o $@ $@.c $(V_RT_SRC) $(USER_LIBC)
 endef
 
 # A command's sources (its file, or its folder's files), and its language.
@@ -709,8 +785,8 @@ LUA_SRC     := $(filter-out ports/lua/src/luac.c,$(wildcard ports/lua/src/*.c))
 CMD_PROGS   += $(CMD_OUT)/lua.elf
 CMD_B64     += $(CMD_OUT)/disk/bin/lua.elf.b64
 
-$(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(LIBC_A) $(LIBC_H) | $(CMD_OUT)
-	$(USER_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(LIBC_A)
+$(CMD_OUT)/lua.elf: $(LUA_SRC) $(wildcard ports/lua/src/*.h) $(USER_LIBC) $(LIBC_H) | $(CMD_OUT)
+	$(DYN_CC) $(USER_CFLAGS) -O2 -o $@ $(LUA_SRC) $(USER_LIBC)
 
 # dash, as /bin/sh: its sources unchanged, with kos/config.h and the C
 # files its build generates (ports/dash/generate.sh made kos/gen).
@@ -719,10 +795,10 @@ DASH_SRC    := $(filter-out $(addprefix ports/dash/src/,mkinit.c mknodes.c mksyn
 CMD_PROGS   += $(CMD_OUT)/sh.elf
 CMD_B64     += $(CMD_OUT)/disk/bin/sh.elf.b64
 
-$(CMD_OUT)/sh.elf: $(DASH_SRC) $(wildcard ports/dash/src/*.h ports/dash/kos/*.h ports/dash/kos/gen/*.h) $(LIBC_A) $(LIBC_H) | $(CMD_OUT)
-	$(USER_CC) $(USER_CFLAGS) -O2 -DBSD=1 -DSHELL -include ports/dash/kos/config.h -I ports/dash/kos/gen -I ports/dash/src -Wno-unused -Wno-deprecated-non-prototype -o $@ $(DASH_SRC) $(LIBC_A)
+$(CMD_OUT)/sh.elf: $(DASH_SRC) $(wildcard ports/dash/src/*.h ports/dash/kos/*.h ports/dash/kos/gen/*.h) $(USER_LIBC) $(LIBC_H) | $(CMD_OUT)
+	$(DYN_CC) $(USER_CFLAGS) -O2 -DBSD=1 -DSHELL -include ports/dash/kos/config.h -I ports/dash/kos/gen -I ports/dash/src -Wno-unused -Wno-deprecated-non-prototype -o $@ $(DASH_SRC) $(USER_LIBC)
 
-user: $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64) $(CMD_BEAMS)
+user: $(SYSLIBS) $(PROG_LIBS_DISK) $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64) $(CMD_BEAMS)
 
 # ---- Swift editor support ------------------------------------------------
 # make swift-lsp writes compile_commands.json, which sourcekit-lsp (Zed,
@@ -779,7 +855,7 @@ $(DISK):
 
 disk: user games swift tcc-disk
 	@# Leave out programs whose sources were deleted.
-	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(CMD_BEAMS) $(GAME_ELFS) $(SWIFT_B64),$(wildcard $(USER_OUT)/disk/programs/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
+	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(CMD_BEAMS) $(GAME_ELFS) $(SWIFT_B64) $(PROG_LIBS_DISK) $(USER_OUT)/disk/programs/lib,$(wildcard $(USER_OUT)/disk/programs/* $(USER_OUT)/disk/programs/lib/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
 	@mkdir -p $(SWIFT_OUT)/disk
 	cargo run -q --release -p kos-mkdisk -- $(DISK) $(DISK_MIB) disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK) $(wildcard $(OTP_DISK))
 
