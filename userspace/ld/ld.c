@@ -395,28 +395,45 @@ static int contains(const char* s, char c) {
     return 0;
 }
 
-// Reads all of `path` into a fresh mmap. NULL (and *len 0) if it can't.
-static void* read_file(const char* path, size_t* len) {
-    long fd = (long)svc(0x11, 0, (uint64_t)path, strlen(path), 0, 0);
-    if (fd < 0) return NULL;
-    long size = (long)svc(0x11, 4, fd, 0, 2, 0);
-    void* buf = NULL;
-    if (size > 0 && (long)svc(0x11, 4, fd, 0, 0, 0) == 0) {
-        buf = map((size_t)size, 3);
-        size_t got = 0;
-        while (buf && got < (size_t)size) {
-            long n = (long)svc(0x11, 1, fd, (uint64_t)buf + got, (size_t)size - got, 0);
-            if (n <= 0) break;
-            got += (size_t)n;
-        }
-        if (buf && got != (size_t)size) {
-            unmap(buf, (size_t)size);
-            buf = NULL;
-        }
+// A library file, open: its descriptor, size, and its first bytes (the
+// headers), read into `head`.
+#define HEAD_MAX 4096
+struct lfile {
+    long fd;
+    size_t size;
+    size_t head_len;
+    char head[HEAD_MAX];
+};
+
+static void close_file(struct lfile* f) {
+    if (f->fd >= 0) svc(0x11, 3, f->fd, 0, 0, 0);
+    f->fd = -1;
+}
+
+// Reads `len` bytes at `offset` of the file into `to`. 0 on success.
+static int read_at(struct lfile* f, uint64_t offset, void* to, size_t len) {
+    if ((long)svc(0x11, 4, f->fd, offset, 0, 0) != (long)offset) return -1;
+    size_t got = 0;
+    while (got < len) {
+        long n = (long)svc(0x11, 1, f->fd, (uint64_t)to + got, len - got, 0);
+        if (n <= 0) return -1;
+        got += (size_t)n;
     }
-    svc(0x11, 3, fd, 0, 0, 0);
-    *len = buf ? (size_t)size : 0;
-    return buf;
+    return 0;
+}
+
+// Opens `path` and reads its headers. 0, or -1 if it can't be read.
+static int open_file(const char* path, struct lfile* f) {
+    f->fd = (long)svc(0x11, 0, (uint64_t)path, strlen(path), 0, 0);
+    if (f->fd < 0) return -1;
+    long size = (long)svc(0x11, 4, f->fd, 0, 2, 0);
+    f->size = size > 0 ? (size_t)size : 0;
+    f->head_len = f->size < HEAD_MAX ? f->size : HEAD_MAX;
+    if (size <= 0 || read_at(f, 0, f->head, f->head_len) < 0) {
+        close_file(f);
+        return -1;
+    }
+    return 0;
 }
 
 static const char* env_lookup(const char* name) {
@@ -446,18 +463,18 @@ static struct dso* find_loaded(const char* name) {
 }
 
 // Tries dir/name. A buffer for the path is returned with the file.
-static void* try_dir(const char* dir, size_t dir_len, const char* name, char* path, size_t* len) {
+static int try_dir(const char* dir, size_t dir_len, const char* name, char* path, struct lfile* f) {
     size_t n = strlen(name);
-    if (dir_len + 1 + n + 1 > 512) return NULL;
+    if (dir_len + 1 + n + 1 > 512) return -1;
     memcpy(path, dir, dir_len);
     size_t at = dir_len;
     if (at && path[at - 1] != '/') path[at++] = '/';
     memcpy(path + at, name, n + 1);
-    return read_file(path, len);
+    return open_file(path, f);
 }
 
 // Searches a ':'-separated list of folders, with $ORIGIN as `origin`.
-static void* search_list(const char* list, const char* origin, const char* name, char* path, size_t* len) {
+static int search_list(const char* list, const char* origin, const char* name, char* path, struct lfile* f) {
     while (list && *list) {
         const char* end = list;
         while (*end && *end != ':') end++;
@@ -472,11 +489,10 @@ static void* search_list(const char* list, const char* origin, const char* name,
             }
         }
         dir[dn] = 0;
-        void* f = dn ? try_dir(dir, dn, name, path, len) : NULL;
-        if (f) return f;
+        if (dn && try_dir(dir, dn, name, path, f) == 0) return 0;
         list = *end ? end + 1 : end;
     }
-    return NULL;
+    return -1;
 }
 
 static void unload_mapping(struct dso* d) {
@@ -484,9 +500,40 @@ static void unload_mapping(struct dso* d) {
     d->map = NULL;
 }
 
+// Puts one PT_LOAD segment in place. Its pages come from the kernel's
+// file cache (mem MAP_FILE), shared with every program using the same
+// library until one writes to a page; if that can't be done (a segment
+// not aligned like its file offset, or sharing a page with the last one),
+// it's read in. The part past the file's bytes (.bss) is zeroed.
+static int load_segment(struct dso* d, struct lfile* f, Phdr* p, uintptr_t* mapped_to) {
+    uintptr_t va = d->base + p->p_vaddr;
+    if (p->p_filesz) {
+        uintptr_t page = va & ~(PAGE - 1);
+        uint64_t off = p->p_offset & ~(PAGE - 1);
+        size_t len = p->p_offset + p->p_filesz - off;
+        int mapped = (va - p->p_offset) % PAGE == 0 && page >= *mapped_to &&
+            svc(4, 12, page, len, (uint64_t)f->fd, off) != KFAIL;
+        if (mapped) {
+            *mapped_to = page + round_up(len, PAGE);
+        } else if (read_at(f, p->p_offset, (void*)va, p->p_filesz) < 0) {
+            return 0;
+        }
+    }
+    // .bss in the last file page (the rest of the region is zeros already).
+    if (p->p_memsz > p->p_filesz) {
+        uintptr_t from = va + p->p_filesz;
+        uintptr_t to = round_up(from, PAGE);
+        if (to > va + p->p_memsz) to = va + p->p_memsz;
+        if (to > from) memset((void*)from, 0, to - from);
+    }
+    return 1;
+}
+
 // Maps an ELF file's segments into memory. The object isn't in the list
 // or relocated yet.
-static struct dso* map_object(const char* name, const char* path, char* file, size_t len) {
+static struct dso* map_object(const char* name, const char* path, struct lfile* f) {
+    char* file = f->head;
+    size_t len = f->head_len;
     Ehdr* eh = (Ehdr*)file;
     if (len < sizeof(Ehdr) || memcmp(eh->e_ident, "\177ELF", 4) || eh->e_ident[4] != 2 || eh->e_ident[5] != 1) {
         set_error(path, ": not an ELF file", NULL);
@@ -497,14 +544,14 @@ static struct dso* map_object(const char* name, const char* path, char* file, si
         return NULL;
     }
     if (eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Phdr) > len) {
-        set_error(path, ": truncated", NULL);
+        set_error(path, ": truncated (or its program headers aren't at its start)", NULL);
         return NULL;
     }
     Phdr* ph = (Phdr*)(file + eh->e_phoff);
     uintptr_t lo = UINTPTR_MAX, hi = 0;
     for (int i = 0; i < eh->e_phnum; i++) {
         if (ph[i].p_type != PT_LOAD) continue;
-        if (ph[i].p_offset + ph[i].p_filesz > len || ph[i].p_filesz > ph[i].p_memsz) {
+        if (ph[i].p_offset + ph[i].p_filesz > f->size || ph[i].p_filesz > ph[i].p_memsz) {
             set_error(path, ": a segment is past the end of the file", NULL);
             return NULL;
         }
@@ -536,10 +583,15 @@ static struct dso* map_object(const char* name, const char* path, char* file, si
     d->name = dup_str(name);
     d->path = dup_str(path);
     d->tls_align = 1;
+    uintptr_t mapped_to = 0;  // the end of the pages mapped from the file so far
     for (int i = 0; i < eh->e_phnum; i++) {
         Phdr* p = &ph[i];
         if (p->p_type == PT_LOAD) {
-            memcpy((void*)(d->base + p->p_vaddr), file + p->p_offset, p->p_filesz);
+            if (!load_segment(d, f, p, &mapped_to)) {
+                set_error(path, ": can't read it: ", kernel_error());
+                unmap(mem, span);
+                return NULL;
+            }
         } else if (p->p_type == PT_DYNAMIC) {
             d->dynv = (Dyn*)(d->base + p->p_vaddr);
         } else if (p->p_type == PT_TLS) {
@@ -584,8 +636,12 @@ static struct dso* load_library(const char* name, struct dso* by) {
     struct dso* d = find_loaded(name);
     if (d) return d;
     char path[512];
-    size_t len = 0;
-    void* file = NULL;
+    struct lfile* file = alloc(sizeof *file);
+    if (!file) {
+        set_error("out of memory", NULL, NULL);
+        return NULL;
+    }
+    int found;
     if (contains(name, '/')) {
         size_t n = strlen(name);
         if (n >= sizeof path) {
@@ -593,10 +649,10 @@ static struct dso* load_library(const char* name, struct dso* by) {
             return NULL;
         }
         memcpy(path, name, n + 1);
-        file = read_file(path, &len);
+        found = open_file(path, file) == 0;
     } else {
-        file = search_list(env_lookup("LD_LIBRARY_PATH"), NULL, name, path, &len);
-        if (!file && by && by->dynv) {
+        found = search_list(env_lookup("LD_LIBRARY_PATH"), NULL, name, path, file) == 0;
+        if (!found && by && by->dynv) {
             uint64_t rp = dyn_get(by, DT_RUNPATH);
             if (!rp) rp = dyn_get(by, DT_RPATH);
             if (rp) {
@@ -609,12 +665,12 @@ static struct dso* load_library(const char* name, struct dso* by) {
                     memcpy(origin, by->path, on);
                     origin[on] = 0;
                 }
-                file = search_list(by->strtab + rp, origin, name, path, &len);
+                found = search_list(by->strtab + rp, origin, name, path, file) == 0;
             }
         }
-        if (!file) file = search_list("/.kos/lib:/lib", NULL, name, path, &len);
+        if (!found) found = search_list("/.kos/lib:/lib", NULL, name, path, file) == 0;
     }
-    if (!file) {
+    if (!found) {
         if (by && !by->is_main) set_error5(name, " (needed by ", by->path, "): not found", NULL);
         else set_error(name, ": not found", NULL);
         return NULL;
@@ -622,11 +678,11 @@ static struct dso* load_library(const char* name, struct dso* by) {
     // A different name for one that's loaded (a path to it, say).
     d = find_loaded(path);
     if (d) {
-        unmap(file, len);
+        close_file(file);
         return d;
     }
-    d = map_object(name, path, file, len);
-    unmap(file, len);
+    d = map_object(name, path, file);
+    close_file(file);
     if (!d) return NULL;
     // Another name for a loaded one (its soname, under a different file name).
     uint64_t soname = dyn_get(d, DT_SONAME);

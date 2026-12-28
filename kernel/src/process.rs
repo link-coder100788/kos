@@ -178,6 +178,132 @@ fn release_frame(pa: usize) {
     frame::free(pa);
 }
 
+// ---- pages of files, shared ------------------------------------------------------
+
+/// Pages of files that programs map (`map_file`): the dynamic linker maps
+/// libraries' segments from here, so every program using libc.dylib
+/// shares one copy of its code (and of its data until it writes to it,
+/// copy-on-write). Keyed by the file's path; each page is checked against
+/// the file as it's mapped, so a file that changed gets fresh pages (the
+/// old ones stay with whoever has them mapped). The cache holds one
+/// reference to each frame (`SHARED` counts the rest), and keeps at most
+/// `PAGE_CACHE_MAX` pages, dropping the files used longest ago.
+struct CachedFile {
+    /// File page index -> frame.
+    pages: BTreeMap<usize, usize>,
+    last_used: u64,
+}
+
+static PAGE_CACHE: IrqMutex<(BTreeMap<String, CachedFile>, u64)> = IrqMutex::new((BTreeMap::new(), 0));
+const PAGE_CACHE_MAX: usize = 32 * 1024 * 1024 / PAGE_SIZE;
+
+/// Frames holding pages `first..first+count` of file `path` (contents
+/// `data`), one more holder each for the caller to map (`SHARED`). A page
+/// past the end of the file is None. None if memory ran out.
+fn cached_file_pages(path: &str, data: &[u8], first: usize, count: usize) -> Option<Vec<Option<usize>>> {
+    let mut cache = PAGE_CACHE.lock();
+    let (files, clock) = &mut *cache;
+    *clock += 1;
+    let now = *clock;
+    let file = files.entry(String::from(path)).or_insert_with(|| CachedFile { pages: BTreeMap::new(), last_used: now });
+    file.last_used = now;
+    let mut out = Vec::with_capacity(count);
+    for idx in first..first + count {
+        let start = idx * PAGE_SIZE;
+        if start >= data.len() {
+            out.push(None);
+            continue;
+        }
+        let bytes = &data[start..data.len().min(start + PAGE_SIZE)];
+        let same = |pa: usize| {
+            let page = unsafe { core::slice::from_raw_parts(phys_to_virt(pa) as *const u8, PAGE_SIZE) };
+            page[..bytes.len()] == *bytes && page[bytes.len()..].iter().all(|&b| b == 0)
+        };
+        let pa = match file.pages.get(&idx).copied() {
+            Some(pa) if same(pa) => pa,
+            old => {
+                let Some(pa) = frame::alloc_zeroed() else {
+                    out.into_iter().flatten().for_each(release_frame);
+                    return None;
+                };
+                let va = phys_to_virt(pa);
+                unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), va as *mut u8, bytes.len()) };
+                // Code may be run from it (in every program that maps it).
+                mmu::sync_icache(va, PAGE_SIZE);
+                file.pages.insert(idx, pa);
+                if let Some(old) = old {
+                    release_frame(old);
+                }
+                pa
+            }
+        };
+        *SHARED.lock().entry(pa).or_insert(1) += 1;
+        out.push(Some(pa));
+    }
+    // Over the limit: drop the files used longest ago (not this one).
+    let mut total: usize = files.values().map(|f| f.pages.len()).sum();
+    while total > PAGE_CACHE_MAX {
+        let Some(oldest) = files.iter().filter(|(k, _)| k.as_str() != path).min_by_key(|(_, f)| f.last_used).map(|(k, _)| k.clone()) else { break };
+        let gone = files.remove(&oldest).unwrap();
+        total -= gone.pages.len();
+        gone.pages.into_values().for_each(release_frame);
+    }
+    Some(out)
+}
+
+/// How many pages the file cache holds, and in how many files.
+pub fn page_cache_stats() -> (usize, usize) {
+    let cache = PAGE_CACHE.lock();
+    (cache.0.values().map(|f| f.pages.len()).sum(), cache.0.len())
+}
+
+/// Maps `len` bytes of open file `fd` from `offset` at `addr` (both
+/// page-aligned), inside a region the caller mmap'd: the pages are the
+/// file cache's, shared with every other program mapping the same pages
+/// of the same file, read-only until written to (then copied). Pages past
+/// the end of the file read as zeros. Their protection stays the region's.
+pub fn map_file(fd: u64, offset: usize, len: usize, addr: usize) -> Result<(), &'static str> {
+    if len == 0 || addr % PAGE_SIZE != 0 || offset % PAGE_SIZE != 0 {
+        return Err("address, offset or length not page-aligned");
+    }
+    let end = addr.checked_add(page_up(len)).ok_or("address out of range")?;
+    if addr < MMAP_BASE || end > MMAP_LIMIT {
+        return Err("address out of range");
+    }
+    let count = page_up(len) / PAGE_SIZE;
+    // Every page in an mmap'd region; the first's protection for them all.
+    let prot = with_current(|p| {
+        let first = map_prot(&p.maps, addr)?;
+        (addr..end).step_by(PAGE_SIZE).all(|va| map_prot(&p.maps, va).is_some()).then_some(first)
+    }).ok_or("not a program")?.ok_or("not inside a mapped region")?;
+    let object = fd_get(fd).ok_or("bad file descriptor")?;
+    let frames = object
+        .with_file_contents(|path, data| cached_file_pages(path, data, offset / PAGE_SIZE, count))
+        .ok_or("not a file open for reading")?
+        .ok_or("out of memory")?;
+    let flags = map_flags(prot);
+    let done = with_current(|p| {
+        let asid = p.asid;
+        p.memory.unmap_range(addr, end, asid);
+        for (i, pa) in frames.iter().enumerate() {
+            let Some(pa) = *pa else { continue };
+            let va = addr + i * PAGE_SIZE;
+            p.memory.map_frame(va, pa, flags);
+            // Read-only, so the first write copies it.
+            if let Some(entry) = p.memory.space.page_entry(va) {
+                p.memory.space.set_page_entry(va, mmu::entry_with(entry, pa, false));
+            }
+            p.memory.cow.insert(va);
+        }
+        mmu::flush_asid(asid);
+    });
+    if done.is_none() {
+        frames.into_iter().flatten().for_each(release_frame);
+        return Err("not a program");
+    }
+    Ok(())
+}
+
 const fn page_down(va: usize) -> usize {
     va & !(PAGE_SIZE - 1)
 }

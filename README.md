@@ -468,6 +468,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 9 | addr, len → 0 | `munmap` |
 | | 10 | addr, len, prot → 0 | `mprotect` |
 | | 11 | addr, len → 0; frees the pages, which read as zeros again | `madvise` |
+| | 12 | addr, len, fd, offset → 0; maps the open file's pages there (inside an mmap'd region), shared copy-on-write through the kernel's file cache | `ld.so` |
 | 5 files | 0 | path, len, data, len → 0 | `fs_write` |
 | | 1 | path, len, buf, max → file size | `fs_read`, `fs_size`, `fs_read_all` |
 | | 2 | path, len, buf, max → listing size: lines of `d`/`f`, tab, size, tab, name | `fs_list` |
@@ -631,7 +632,9 @@ Assembly (`.s`) files in `userspace/prog/` work the same way.
 
 Programs are dynamically linked: the C library is one file, `/.kos/lib/libc.dylib`, that every C, Swift and V program on the disk shares, so a fix to it reaches them all without rebuilding them (and `/bin` is a quarter the size). A `.dylib` on KOS is an ELF shared object, as on Linux; only the name is macOS's.
 
-A dynamically linked program names its interpreter, `/.kos/lib/ld.so` (`userspace/ld/`): the kernel loads the program as it always does, loads the linker below it (at `0x4000_0000`) and starts the linker instead, telling it where the program is (`DL_INFO`, like Linux's auxiliary vector). The linker loads the libraries the program needs (`DT_NEEDED`) and theirs, looking in `LD_LIBRARY_PATH`, the needing file's `DT_RUNPATH` (`$ORIGIN` is its folder), then `/.kos/lib` and `/lib`; relocates everything, binding every symbol at once; gives libraries' thread-local variables room in every thread's TLS block; runs their constructors; and jumps to the program's entry point. Each program gets its own copy of the libraries in memory.
+A dynamically linked program names its interpreter, `/.kos/lib/ld.so` (`userspace/ld/`): the kernel loads the program as it always does, loads the linker below it (at `0x4000_0000`) and starts the linker instead, telling it where the program is (`DL_INFO`, like Linux's auxiliary vector). The linker loads the libraries the program needs (`DT_NEEDED`) and theirs, looking in `LD_LIBRARY_PATH`, the needing file's `DT_RUNPATH` (`$ORIGIN` is its folder), then `/.kos/lib` and `/lib`; relocates everything, binding every symbol at once; gives libraries' thread-local variables room in every thread's TLS block; runs their constructors; and jumps to the program's entry point.
+
+Programs share their libraries' memory. The linker maps each segment of a library from the kernel's file cache (memory syscall 12) instead of copying it in: every program using `libc.dylib` maps the same physical pages, read-only, and only a page one of them writes to (relocated data, mostly) becomes its own copy, as after `fork`. The cache keeps pages by file and checks each against the file as it's mapped, so an upgraded library gets fresh pages while programs already running keep the old ones; it holds at most 32 MiB, dropping the files used longest ago. A small program like `cat` takes 33 pages (132 KB) of memory instead of 116.
 
 `dlfcn.h` loads more at run time: `dlopen` (by name, or by a path with a `/`), `dlsym` (with `RTLD_DEFAULT` and `RTLD_NEXT`), `dlclose`, `dlerror` and `dladdr`, plus `dl_iterate_phdr` in `link.h`. `RTLD_LOCAL` (the default) keeps a library's symbols out of the global scope; `RTLD_GLOBAL` puts them in. A library loaded by `dlopen` can't have thread-local variables, since every thread's block is already made by then (the program's own libraries can). `/programs/dl_demo` tries all of it, with two libraries in `/programs/lib` (`make test` runs it).
 

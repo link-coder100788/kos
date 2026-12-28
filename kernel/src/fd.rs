@@ -326,6 +326,22 @@ pub fn null() -> Fd {
 }
 
 impl Object {
+    /// For an open file that may be read: calls `f` with its absolute path
+    /// (as `perms::normalize` gives it) and its contents. None otherwise.
+    pub fn with_file_contents<R>(&self, f: impl FnOnce(&str, &[u8]) -> R) -> Option<R> {
+        match self {
+            Object::File(file) => {
+                let file = file.lock();
+                if !file.readable {
+                    return None;
+                }
+                let path = crate::filesys::perms::normalize(&file.cwd, &file.path);
+                Some(f(&path, &file.data))
+            }
+            _ => None,
+        }
+    }
+
     /// Reads into `buf`: Some(0) at the end of input, None if `wait` is
     /// false and nothing has come in yet.
     pub fn read(&self, buf: &mut [u8], wait: bool) -> Result<Option<usize>, String> {

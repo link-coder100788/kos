@@ -642,6 +642,32 @@ fn tcc_compile(source_path: &str, source: &str, program: &str) -> (i32, String) 
     run_program(TCC, &alloc::format!("-o {} {}", program, source_path), 30_000)
 }
 
+/// Programs share their libraries' pages: six copies of /bin/cat waiting
+/// on a pipe take far less memory than six copies of libc.dylib (about
+/// 100 pages) would.
+fn test_programs_share_library_pages() {
+    const N: usize = 6;
+    // Once first, so the cache has the files.
+    let (status, _) = run_program("/bin/cat.elf.b64", "/.kos/pkg/sources", 10_000);
+    assert_eq!(status, 0);
+    let (r, w) = crate::fd::pipe();
+    let (free_before, _) = crate::mm::frame::stats();
+    let ids: Vec<TaskId> = (0..N)
+        .map(|_| loader::spawn("/bin/cat.elf.b64", "", Console::Detached, Some([r.clone(), crate::fd::null(), crate::fd::null()])).expect("starting cat"))
+        .collect();
+    // Until they're all waiting for input.
+    sleep_ms(500);
+    let (free_after, _) = crate::mm::frame::stats();
+    let per_program = free_before.saturating_sub(free_after) / N;
+    log::info!("{} cats running: {} pages each", N, per_program);
+    drop(w);
+    drop(r);
+    for id in ids {
+        assert_eq!(ended_status_within(id, 5_000), Some(0));
+    }
+    assert!(per_program < 64, "each cat takes {} pages", per_program);
+}
+
 /// /bin/tcc links programs with /.kos/lib/libc.dylib by default, builds
 /// libraries with -shared, and a program it built can dlopen one and be
 /// called back by it (-rdynamic). -static still makes a static program.
@@ -2427,6 +2453,13 @@ fn test_thread_local_storage() {
 fn test_dynamic_linking() {
     let (status, printed) = run_program("/programs/dl_demo.elf.b64", "", 20_000);
     assert_eq!((status, printed.as_str()), (0, "dl ok\n"));
+    // Its libraries' pages came from the kernel's file cache, to be shared
+    // with the next program that loads them; a second run uses them.
+    let (pages, files) = crate::process::page_cache_stats();
+    assert!(pages >= 64 && files >= 3, "{} pages of {} files cached", pages, files);
+    let (status, printed) = run_program("/programs/dl_demo.elf.b64", "", 20_000);
+    assert_eq!((status, printed.as_str()), (0, "dl ok\n"));
+    assert_eq!(crate::process::page_cache_stats().1, files, "the second run cached the files again");
 }
 
 /// The disk is made of packages (make disk installs them): /bin/pkg knows
@@ -2742,6 +2775,7 @@ pub fn run() {
         &test_thread_local_storage,
         &test_dynamic_linking,
         &test_tcc_builds_dynamic_programs_and_libraries,
+        &test_programs_share_library_pages,
         &test_packages_are_installed,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,

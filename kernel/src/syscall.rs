@@ -201,8 +201,9 @@ mod memory {
     pub const MUNMAP: u64 = 9;    // (addr, len) -> 0
     pub const MPROTECT: u64 = 10; // (addr, len, prot) -> 0
     pub const DISCARD: u64 = 11;  // (addr, len) -> 0; its pages read as zeros again
+    pub const MAP_FILE: u64 = 12; // (addr, len, fd, offset) -> 0; maps the file's pages, shared copy-on-write, into an mmap'd region (see process::map_file)
 
-    const_unique!(ALLOC, ALLOC_N, ALLOC_Z, ALLOC_N_Z, MEM_FREE, MEM_TOTAL, DEALLOC, MEM_SIZE, MMAP, MUNMAP, MPROTECT, DISCARD);
+    const_unique!(ALLOC, ALLOC_N, ALLOC_Z, ALLOC_N_Z, MEM_FREE, MEM_TOTAL, DEALLOC, MEM_SIZE, MMAP, MUNMAP, MPROTECT, DISCARD, MAP_FILE);
 }
 
 /// Programs get heap memory inside their own address space, from
@@ -248,6 +249,10 @@ pub fn syscall_memory(frame: &mut SyscallContext) {
                 _ => crate::process::mmap_discard(addr, len).map(|()| 0),
             };
             frame.regs[0] = result.unwrap_or_else(fail);
+        },
+        memory::MAP_FILE => {
+            let (addr, len) = (frame.regs[0] as usize, frame.regs[1] as usize);
+            frame.regs[0] = crate::process::map_file(frame.regs[2], frame.regs[3] as usize, len, addr).map(|()| 0).unwrap_or_else(fail);
         },
         _ => { log::warn!("memory syscall: unknown sub-command {}", frame[16]); }
     }
