@@ -2,8 +2,11 @@
 # folder on this disk, a line each; the first to have a package wins.
 # Indexes must be signed by a key in /.kos/pkg/keys.
 #
+# KOS's own repository, built from main by GitHub's CI:
+#   https://link-coder100788.github.io/kos/packages
 # `make repo-serve` on the computer KOS was built on serves its packages;
-# under QEMU, KOS reaches that computer as 10.0.2.2. On a Raspberry Pi, put
-# that computer's address here instead (and run make repo-serve with
-# REPO_BIND=0.0.0.0 there).
-http://10.0.2.2:8090
+# under QEMU, KOS reaches that computer as 10.0.2.2: http://10.0.2.2:8090.
+# On a Raspberry Pi, use that computer's address instead (and run make
+# repo-serve with REPO_BIND=0.0.0.0 there).
+#
+# The sources this disk was built with (the Makefile's PKG_SOURCES):

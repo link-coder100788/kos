@@ -39,11 +39,27 @@ jobs:
       - name: Install cargo-binutils
         run: cargo install cargo-binutils
 
+      # Packages are signed with the repository's key (the KOS_PKG_KEY
+      # secret, made by kos-pkg keygen; its public half is
+      # tools/pkg/keys/github.pub), where make packages looks for it.
+      - name: Package signing key
+        env:
+          KOS_PKG_KEY: ${{ secrets.KOS_PKG_KEY }}
+        run: |
+          if [ -n "$KOS_PKG_KEY" ]; then
+            mkdir -p ~/.config/kos
+            printf '%s\n' "$KOS_PKG_KEY" > ~/.config/kos/repo.key
+            chmod 600 ~/.config/kos/repo.key
+            echo "KOS_PKG_SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No KOS_PKG_KEY secret: packages are signed with a throwaway key and not published"
+          fi
+
       - name: Build KOS.app
         run: |
           version=0.1.0
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; fi
-          make package APP_VERSION="$version"
+          make package APP_VERSION="$version" PKG_SOURCES=https://link-coder100788.github.io/kos/packages
 
       # ditto keeps the app's signatures and symlinks intact.
       - name: Zip it

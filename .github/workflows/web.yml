@@ -5,7 +5,12 @@
 # files are cached, keyed on tools/qemu's git tree and the scripts that
 # build it: it is only rebuilt when one of those changes.
 #
-# One-time setup: Settings > Pages > Source: GitHub Actions.
+# It also publishes KOS's package repository at <site>/packages, for pkg
+# update on KOS (see "Packages" in the README), signed with the
+# KOS_PKG_KEY secret.
+#
+# One-time setup: Settings > Pages > Source: GitHub Actions, and the
+# KOS_PKG_KEY secret (Settings > Secrets and variables > Actions).
 name: Web demo
 
 on:
@@ -70,9 +75,30 @@ jobs:
             build/qemu-web/qemu/qemu-system-aarch64.wasm
           key: ${{ steps.qemu-key.outputs.key }}
 
+      # Packages are signed with the repository's key (the KOS_PKG_KEY
+      # secret, made by kos-pkg keygen; its public half is
+      # tools/pkg/keys/github.pub), where make packages looks for it.
+      - name: Package signing key
+        env:
+          KOS_PKG_KEY: ${{ secrets.KOS_PKG_KEY }}
+        run: |
+          if [ -n "$KOS_PKG_KEY" ]; then
+            mkdir -p ~/.config/kos
+            printf '%s\n' "$KOS_PKG_KEY" > ~/.config/kos/repo.key
+            chmod 600 ~/.config/kos/repo.key
+            echo "KOS_PKG_SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No KOS_PKG_KEY secret: packages are signed with a throwaway key and not published"
+          fi
+
       # Uses Homebrew's QEMU for provisioning (KOS's own QEMU isn't built).
       - name: Build the demo
-        run: make web
+        run: make web PKG_SOURCES=https://link-coder100788.github.io/kos/packages
+
+      # The packages the demo's disk was made from (build/web-repo).
+      - name: Add the package repository
+        if: env.KOS_PKG_SIGNED == '1'
+        run: cp -R build/web-repo build/web/packages
 
       - name: Show what gets published
         run: ls -la build/web

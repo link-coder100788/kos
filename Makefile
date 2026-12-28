@@ -900,6 +900,9 @@ $(DISK):
 # computer's address in /.kos/pkg/sources and REPO_BIND=0.0.0.0).
 
 PKG_KEY   ?= $(HOME)/.config/kos/repo.key
+# Where the disk's pkg gets packages (/.kos/pkg/sources), space-separated.
+# CI builds use the repository it publishes on GitHub Pages.
+PKG_SOURCES ?= http://10.0.2.2:$(REPO_PORT)
 REPO      := $(BUILD)/repo
 PKG_STAGE := $(BUILD)/pkg-stage
 REPO_PORT ?= 8090
@@ -916,7 +919,10 @@ packages: user games swift tcc-disk
 	rm -rf $(PKG_STAGE)
 	mkdir -p $(PKG_STAGE)/.kos/pkg/keys
 	$(KOS_PKG) pubkey $(PKG_KEY) > $(PKG_STAGE)/.kos/pkg/keys/kos.pub
+	@# Keys every disk trusts besides its builder's: GitHub's CI (packages on Pages).
+	cp tools/pkg/keys/*.pub $(PKG_STAGE)/.kos/pkg/keys/
 	cp tools/pkg/sources $(PKG_STAGE)/.kos/pkg/sources
+	printf '%s\n' $(PKG_SOURCES) >> $(PKG_STAGE)/.kos/pkg/sources
 	$(KOS_PKG) build --spec tools/pkg/packages.spec --key $(PKG_KEY) --out $(REPO) $(DISK_DIRS)
 
 disk: packages

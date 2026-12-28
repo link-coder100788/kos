@@ -332,7 +332,12 @@ sudo pkg remove lua      remove one (-f: even if something needs it)
 sudo pkg upgrade         install every newer version, and new required packages
 ```
 
-Repositories are listed in `/.kos/pkg/sources`, a URL (`http://` or `https://`) or a folder per line. `make repo-serve` serves this computer's packages (`build/repo`) on port 8090, which KOS under QEMU reaches as `http://10.0.2.2:8090`, the default source; on a Pi, put the Mac's address there and run `make repo-serve REPO_BIND=0.0.0.0`. `pkg` fetches `http://` with a connection of its own, streaming to the disk (any size), and `https://` through the kernel's client (up to 4 MiB).
+Repositories are listed in `/.kos/pkg/sources`, a URL (`http://` or `https://`) or a folder per line; the Makefile's `PKG_SOURCES` says which a new disk gets. There are two kinds:
+
+- **This computer's:** `make repo-serve` serves the packages you built (`build/repo`) on port 8090, which KOS under QEMU reaches as `http://10.0.2.2:8090`, the default source for disks you build. On a Pi, put the Mac's address there and run `make repo-serve REPO_BIND=0.0.0.0`.
+- **KOS's, on GitHub Pages:** every push to `main` builds the packages and publishes them at `https://link-coder100788.github.io/kos/packages` (`.github/workflows/web.yml`), signed with the `KOS_PKG_KEY` secret, whose public half is `tools/pkg/keys/github.pub`. The Mac app's disks (and anything built with `PKG_SOURCES=` that URL) get their updates from there. It has no Erlang: CI doesn't build it.
+
+Every disk trusts the key it was built with and GitHub's (`tools/pkg/keys/*.pub` go in `/.kos/pkg/keys`). `pkg` fetches `http://` with a connection of its own, streaming to the disk (any size), and `https://` through the kernel's client, which stops at 4 MiB, so a bigger file comes in 2 MiB `Range` requests.
 
 What's installed is recorded in `/.kos/pkg/installed/<name>`: the package's info and every file it put on the disk with its SHA-256. That's how `pkg remove` knows what to delete, `pkg upgrade` what a new version dropped, and `pkg verify` which files were changed or damaged (`pkg install <name>` puts them back). A configuration file (like `/.kos/pkg/sources`) you changed is kept on upgrade, with the package's new one next to it as `<file>.new`, and kept on removal. A file that moves from one package to another changes owner. `required` packages (the C library, zlib, `pkg`, `sh`, the commands in `/bin`, the certificates and K-AI) are on every system: `pkg upgrade` installs one that's new, and `pkg remove` won't remove one without `-f`.
 

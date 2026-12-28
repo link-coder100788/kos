@@ -544,19 +544,52 @@ static int http_fetch(const char* url, const char* to, int redirects) {
     return fclose(f) == 0 ? 0 : -1;
 }
 
-// Fetches `name` from a source (a URL or a folder) into `to`.
-static int fetch(const char* source, const char* name, const char* to) {
+// Fetches an https:// URL with the kernel's client, which stops at 4 MiB:
+// a file of `size` bytes (0: unknown, and small) comes in 2 MiB pieces
+// (Range requests, which GitHub Pages and most servers answer). 0 on
+// success.
+static int https_fetch(const char* url, const char* to, long size) {
+    const long piece = 2L << 20;
+    FILE* f = fopen(to, "wb");
+    if (!f) return -1;
+    long at = 0;
+    do {
+        char range[64];
+        http_request_t req = {0};
+        req.url = url;
+        if (size > piece) {
+            long last = at + piece - 1 < size - 1 ? at + piece - 1 : size - 1;
+            snprintf(range, sizeof range, "Range: bytes=%ld-%ld", at, last);
+            req.headers = range;
+        }
+        http_response_t* resp = http_request(&req);
+        int ok = resp && (resp->status == 200 || resp->status == 206);
+        if (!resp) fprintf(stderr, "pkg: %s: no response\n", url);
+        else if (!ok) fprintf(stderr, "pkg: %s: HTTP %d\n", url, resp->status);
+        if (ok && resp->body_len == 0 && size > at) ok = 0;
+        if (ok) fwrite(resp->body, 1, resp->body_len, f);
+        at += ok ? (long)resp->body_len : 0;
+        // A server that ignored the range sent everything (or as much as fits).
+        int whole = ok && resp->status == 200;
+        http_free(resp);
+        if (!ok) {
+            fclose(f);
+            return -1;
+        }
+        if (whole) break;
+    } while (size > piece && at < size);
+    return fclose(f) == 0 ? 0 : -1;
+}
+
+// Fetches `name` from a source (a URL or a folder) into `to`; `size` is
+// how big it should be (0: unknown).
+static int fetch(const char* source, const char* name, const char* to, long size) {
     char* src = fmt("%s/%s", source, name);
     int r = -1;
     if (!strncmp(src, "http://", 7)) {
         r = http_fetch(src, to, 0);
     } else if (!strncmp(src, "https://", 8)) {
-        // The kernel's client: up to 4 MiB.
-        http_response_t* resp = http_get(src);
-        if (!resp) fprintf(stderr, "pkg: %s: no response\n", src);
-        else if (resp->status != 200) fprintf(stderr, "pkg: %s: HTTP %d\n", src, resp->status);
-        else r = write_all(to, resp->body, resp->body_len);
-        http_free(resp);
+        r = https_fetch(src, to, size);
     } else {
         size_t len;
         char* data = read_all(src, &len);
@@ -765,7 +798,7 @@ static char* download(const pkg* a) {
     file_hash(to, have);
     if (strcmp(have, a->sha256)) {
         printf("fetching %s %s (%ld KB)\n", a->name, a->version, (a->size + 1023) / 1024);
-        if (fetch(sources.v[a->source], a->file, to) < 0) die("can't fetch %s", a->file);
+        if (fetch(sources.v[a->source], a->file, to, a->size) < 0) die("can't fetch %s", a->file);
         file_hash(to, have);
         if (strcmp(have, a->sha256)) {
             unlink(to);
@@ -825,7 +858,7 @@ static void cmd_update(void) {
         char* ip = fmt("%s/%d.index.new", LISTS_DIR, i);
         char* sp = fmt("%s/%d.sig.new", LISTS_DIR, i);
         printf("%s\n", sources.v[i]);
-        if (fetch(sources.v[i], "index", ip) < 0 || fetch(sources.v[i], "index.sig", sp) < 0) {
+        if (fetch(sources.v[i], "index", ip, 0) < 0 || fetch(sources.v[i], "index.sig", sp, 0) < 0) {
             unlink(ip);
             unlink(sp);
             free(ip);
