@@ -1,0 +1,18 @@
+[package]
+name = "kos-pkg"
+version = "0.1.0"
+edition = "2024"
+
+# KOS's packages, from this computer: builds and signs the package
+# repository from what `make` built, and installs or upgrades packages in a
+# disk image (see src/main.rs).
+
+[dependencies]
+flate2 = "1"
+sha2 = "0.10"
+ed25519-dalek = "2"
+
+[dependencies.fatfs]
+git = "https://github.com/rafalh/rust-fatfs"
+default-features = false
+features = ["std", "alloc", "lfn"]

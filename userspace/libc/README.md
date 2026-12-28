@@ -22,7 +22,7 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 
 | Header | What's in it |
 |---|---|
-| `stdio.h` | `printf` and family (`snprintf`, `asprintf`, `dprintf`...), and `FILE` streams: `fopen`, `fread`, `fgets`, `fprintf`, `fseek`..., and the `scanf` family (`sscanf`, `fscanf`...) |
+| `stdio.h` | `printf` and family (`snprintf`, `asprintf`, `vasprintf`, `dprintf`...), and `FILE` streams: `fopen`, `fread`, `fgets`, `fprintf`, `fseek`..., and the `scanf` family (`sscanf`, `fscanf`...) |
 | `stdlib.h` | `malloc`/`calloc`/`realloc`/`free`, `strtol`/`strtod`/`atoi`, `qsort`/`bsearch`, `rand`, `getenv`/`setenv`/`putenv`, `exit`/`atexit`/`abort` |
 | `string.h`, `strings.h` | String and memory functions: `memcpy`, `strlen`, `strcmp`, `strstr`, `strtok_r`, `strdup`, `strerror`... |
 | `ctype.h` | `isdigit`, `isalpha`, `toupper`..., for ASCII |

@@ -41,7 +41,7 @@ On Linux, install `qemu-system-aarch64` (often in a `qemu-system-arm` package), 
 
 `make package` builds `build/KOS.app`: KOS, a fresh disk and KOS's own QEMU (built first if need be, with `kos-hlslc` for HLSL shaders) in one app you can double-click, or copy to `/Applications` (or to another Apple silicon Mac, which then needs neither Homebrew nor QEMU). QEMU comes with every library it needs that macOS doesn't have, all signed ad hoc; `QEMU_BIN=...` packages another QEMU instead (without the GPU device). `tools/package_app.py` does the work, and `tools/make_icon.py` draws the icon ("KOS" in the system's pixel font on the desktop's colors; `--png icon.png` writes just the picture).
 
-The app keeps its disk and settings in `~/Library/Application Support/KOS/`, so what you do in KOS survives rebuilding the app. When a rebuilt app brings a newer disk (new programs), it asks before replacing yours, and keeps the old one as `disk.img.old`. `kos.conf` there holds the settings, read at each start: `ACCEL`, `SMP`, `MEM`, `DISPLAY_DEV`, `LOG`, `FULL_SCREEN=1`, and `FWD`, which by default forwards `localhost:2222` to KOS's port 22 for `sshd`. The serial console is in QEMU's View menu, and QEMU's own messages go to `qemu.log` there. Opening the app while KOS is running only says so, since both would need the same disk.
+The app keeps its disk and settings in `~/Library/Application Support/KOS/`, so what you do in KOS survives rebuilding the app. When a rebuilt app brings newer packages (new or updated programs), it upgrades your disk's packages in place with the `kos-pkg` inside it (see [Packages](#packages)), after copying the disk to `disk.img.old`: your files, accounts and settings stay. If the upgrade fails, the old disk is put back and `update.log` says why. `kos.conf` there holds the settings, read at each start: `ACCEL`, `SMP`, `MEM`, `DISPLAY_DEV`, `LOG`, `FULL_SCREEN=1`, and `FWD`, which by default forwards `localhost:2222` to KOS's port 22 for `sshd`. The serial console is in QEMU's View menu, and QEMU's own messages go to `qemu.log` there. Opening the app while KOS is running only says so, since both would need the same disk.
 
 ## Running
 
@@ -50,7 +50,8 @@ make run-gui    # the desktop in a QEMU window, plus the serial console in this 
 make run        # serial console only, no display
 make qemu       # build KOS's own QEMU (with GPU drawing for gl.h) into build/qemu/
 make test       # run the in-kernel test suite; exits 0 if every test passed
-make disk       # rebuild disk.img from scratch (discards changes made from inside KOS)
+make disk       # rebuild disk.img from scratch, from packages (discards changes made from inside KOS)
+make update     # upgrade disk.img's packages in place, keeping everything else on it
 make user       # just build the userspace programs into build/user/
 make kai        # retrain K-AI and put the new model on disk.img (see "K-AI" below)
 make            # just build build/kos.bin
@@ -301,7 +302,7 @@ Accounts and permissions live in `/.kos/` (KOS's `/etc`, and only root can read 
 
 ### The disk
 
-`disk.img` is a FAT image attached as a virtio-blk device. `make disk` builds it with `tools/mkdisk` from:
+`disk.img` is a FAT image attached as a virtio-blk device. Everything on a fresh one comes in packages (see [Packages](#packages)): `make disk` makes an empty image with `tools/mkdisk` and installs every package into it. Between them, the packages have:
 
 - everything in `disk/` (K sources in `k/`, sounds in `sounds/`, images in `images/`, sample files);
 - the dynamic linker and the C library, as `/.kos/lib/ld.so` and `/.kos/lib/libc.dylib` (see [Libraries and dynamic linking](#libraries-and-dynamic-linking));
@@ -312,7 +313,32 @@ Accounts and permissions live in `/.kos/` (KOS's `/etc`, and only root can read 
 - `tcc`, as `bin/tcc.elf.b64`, with the libc's headers in `/.kos/include` and its libraries in `/.kos/lib/tcc`; and
 - after `make otp`, Erlang (and Elixir) in `/otp`, with `bin/erl.elf` (and `elixir.elf`, `iex.elf`).
 
-`make run` / `make run-gui` create it if it's missing but never overwrite it, so files you write from inside KOS persist until the next `make disk`.
+`make run` / `make run-gui` create it if it's missing but never overwrite it, so files you write from inside KOS persist until the next `make disk`. To get new or changed programs onto the disk you have without losing anything, run `make update` (with KOS not running), or `pkg upgrade` inside KOS.
+
+### Packages
+
+Software on KOS comes in packages, which `pkg` installs, removes and upgrades on a running system. A package is a `.kpkg` file, a gzip'd tar with a `.PKGINFO` (its name, version, description, the packages it needs, and its configuration files). Packages come from repositories: a repository is a folder of `.kpkg` files with an `index` that lists each one with its SHA-256, and `index.sig`, the index's Ed25519 signature. `pkg` only believes an index signed by a key in `/.kos/pkg/keys`, and only installs a package whose SHA-256 is the one the signed index gives, so a download that was tampered with or cut short is refused.
+
+```
+pkg list [-i | -u]       what's available (-i installed, -u upgradable)
+pkg search <text>        packages whose name or description has text
+pkg info <name>          version, size, what it needs and what needs it
+pkg files <name>         what an installed package put on the disk
+pkg owner <path>         which package a file is from (pkg owner ls works)
+pkg verify [name]...     check installed files against their SHA-256s
+sudo pkg update          fetch each repository's index
+sudo pkg install lua     install a package and what it needs (or a .kpkg file)
+sudo pkg remove lua      remove one (-f: even if something needs it)
+sudo pkg upgrade         install every newer version, and new required packages
+```
+
+Repositories are listed in `/.kos/pkg/sources`, a URL (`http://` or `https://`) or a folder per line. `make repo-serve` serves this computer's packages (`build/repo`) on port 8090, which KOS under QEMU reaches as `http://10.0.2.2:8090`, the default source; on a Pi, put the Mac's address there and run `make repo-serve REPO_BIND=0.0.0.0`. `pkg` fetches `http://` with a connection of its own, streaming to the disk (any size), and `https://` through the kernel's client (up to 4 MiB).
+
+What's installed is recorded in `/.kos/pkg/installed/<name>`: the package's info and every file it put on the disk with its SHA-256. That's how `pkg remove` knows what to delete, `pkg upgrade` what a new version dropped, and `pkg verify` which files were changed or damaged (`pkg install <name>` puts them back). A configuration file (like `/.kos/pkg/sources`) you changed is kept on upgrade, with the package's new one next to it as `<file>.new`, and kept on removal. A file that moves from one package to another changes owner. `required` packages (the C library, zlib, `pkg`, `sh`, the commands in `/bin`, the certificates and K-AI) are on every system: `pkg upgrade` installs one that's new, and `pkg remove` won't remove one without `-f`.
+
+Packages are built on the Mac by `tools/pkg` (`kos-pkg`). `tools/pkg/packages.spec` says which package each file `make` lays out for the disk goes in; every file must be in one, so a new program needs its package (`bin/*.elf.b64` already catches new commands). `make packages` builds them all into `build/repo`, signs the index with the key in `~/.config/kos/repo.key` (`PKG_KEY`; made the first time, and its public half goes in the `pkg` package), and gives each package the spec's version plus a hash of its contents, so the version changes exactly when they do and an unchanged package is never reinstalled. `kos-pkg` also installs and upgrades packages in a disk image directly, without KOS running: that's what `make disk` and `make update` do, and the Mac app on an update. A disk from before packages is adopted the first time: every package it has files of is installed over them, and recorded.
+
+The kernel isn't a package: QEMU loads it from `build/kos.bin`, the Mac app from inside itself, and the Pi from its SD card's boot partition, which KOS doesn't write to.
 
 ## Logging and debugging
 
@@ -830,6 +856,8 @@ A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd
 
 `ports/` holds software from elsewhere, built unchanged against KOS's C library, as the yardstick for how much of POSIX and standard C it has. Each folder's `KOS.md` says where it came from. The first is Lua 5.4.7 (`ports/lua/`): `lua script.lua` runs a script. Strings, tables, coroutines, `io` files, `os.time`/`os.date` and the whole `math` library work; `os.execute` doesn't yet, since KOS has no shell that runs a command line without a window.
 
+zlib 1.3.1 (`ports/zlib/`) is the second library after the C library: `/.kos/lib/libz.dylib`, with `zlib.h` in `/.kos/include`. `pkg` uses it to unpack packages; link it with `build/libz.dylib` (see `CMD_LIBS_<name>` in the Makefile).
+
 Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `erl` starts Erlang's shell, and `erl -noshell -eval io:format("hi~n"),halt().` runs Erlang code. With Elixir installed on the Mac too, `make otp` adds Elixir 1.20: `elixir -e IO.puts(1+1)` and `iex`. Under emulation, Erlang takes about 0.25s and Elixir 0.6s.
 
 ### In Swift
@@ -931,7 +959,7 @@ userspace/
   libc/                the C library: syscalls (sys.h), printf (print/print.h), canvases (canvas.h), maths (math.h), OpenGL (gl.h); libc.a and libc.dylib
   ld/                  the dynamic linker, /.kos/lib/ld.so: loads libraries, relocates, dlopen
   prog/                programs; every .c / .s file here is built and put on the disk (lib/: their libraries)
-  cmd/                 system commands, in /bin
+  cmd/                 system commands, in /bin (pkg/: the package manager)
   swift/               Swift programs, one per folder, in /bin
   frameworks/          Swift frameworks (KOSFoundation) and the C library as a Swift module (KOSC)
   tcc/                 test programs built by tcc (make tcc-progs)
@@ -939,9 +967,11 @@ userspace/
 games/                 games, one per folder, in /games (C, or Rust with a Cargo.toml)
 ports/dash/            dash 0.5.12, unchanged, as /bin/sh (system, popen, sh -c)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
+ports/zlib/            zlib 1.3.1, unchanged, as /.kos/lib/libz.dylib
 ports/otp/             Erlang/OTP 29.2: build script, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)
+tools/pkg/             kos-pkg: builds and signs the package repository, installs packages into disk images; packages.spec
 tools/assistant/       K-AI's training: intents, data generator, model, tests, export
 tools/digitclass/      training for Paint's handwritten-digit reader
 tools/kos-cc/          builds KOS programs from anywhere on the Mac

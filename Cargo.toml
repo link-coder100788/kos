@@ -8,6 +8,7 @@ members = [
     "kernel/crates/k",
     "bootloader",
     "tools/mkdisk",
+    "tools/pkg",
     "tools/kos-cc",
     "tools/kos-wavtomml", "games/voxel", "tools/kos-backtracer",
 ]

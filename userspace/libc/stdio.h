@@ -49,6 +49,7 @@ int vsprintf(char* buf, const char* format, va_list args);
 // Formats into fresh memory, NUL-terminated, into *out (free() it).
 // Returns the length, or -1 if memory ran out.
 int asprintf(char** out, const char* format, ...) __attribute__((format(printf, 2, 3)));
+int vasprintf(char** out, const char* format, va_list args);
 
 // Writes s and a newline to stdout. Returns 0.
 int puts(const char* s);

@@ -361,19 +361,25 @@ int sprintf(char* buf, const char* format_str, ...) {
     return n;
 }
 
-int asprintf(char** out, const char* format_str, ...) {
-    va_list args, again;
-    va_start(args, format_str);
+int vasprintf(char** out, const char* format_str, va_list args) {
+    va_list again;
     va_copy(again, args);
     int n = vsnprintf(NULL, 0, format_str, args);
-    va_end(args);
-    *out = alloc(n + 1);
+    *out = n < 0 ? NULL : alloc(n + 1);
     if (!*out) {
         va_end(again);
         return -1;
     }
     vsnprintf(*out, n + 1, format_str, again);
     va_end(again);
+    return n;
+}
+
+int asprintf(char** out, const char* format_str, ...) {
+    va_list args;
+    va_start(args, format_str);
+    int n = vasprintf(out, format_str, args);
+    va_end(args);
     return n;
 }
 

@@ -2376,6 +2376,15 @@ fn test_dynamic_linking() {
     assert_eq!((status, printed.as_str()), (0, "dl ok\n"));
 }
 
+/// The disk is made of packages (make disk installs them): /bin/pkg knows
+/// what each file is from, and the files are what the packages had.
+fn test_packages_are_installed() {
+    let (status, printed) = run_program("/bin/pkg.elf.b64", "owner /bin/ls.elf.b64", 10_000);
+    assert_eq!((status, printed.as_str()), (0, "/bin/ls.elf.b64: base\n"));
+    let (status, printed) = run_program("/bin/pkg.elf.b64", "verify libc zlib", 20_000);
+    assert_eq!((status, printed.as_str()), (0, "5 files checked, 0 missing or damaged\n"));
+}
+
 /// A program clang built that starts at main() (/bin/echo) gets its
 /// arguments and exits with what main returns.
 fn test_programs_can_start_at_main() {
@@ -2679,6 +2688,7 @@ pub fn run() {
         &test_regex,
         &test_thread_local_storage,
         &test_dynamic_linking,
+        &test_packages_are_installed,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,
         &test_lua_runs_a_script,

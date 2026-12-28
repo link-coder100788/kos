@@ -3,6 +3,7 @@
 
     tools/package_app.py --qemu <qemu-system-aarch64> [--hlslc build/qemu/kos-hlslc]
                          --kos build/kos.bin --disk disk.img --out build/KOS.app
+                         [--repo build/repo --kos-pkg target/release/kos-pkg]
 
 The app holds:
 
@@ -10,10 +11,14 @@ The app holds:
     Contents/MacOS/qemu-system-aarch64  QEMU, re-signed with its entitlements
     Contents/MacOS/kos-hlslc            with --hlslc (for KOS's own QEMU): the
                                         HLSL compiler its kos-gl device runs
+    Contents/MacOS/kos-pkg              with --kos-pkg: installs packages into a
+                                        disk image (tools/pkg)
     Contents/Frameworks/*.dylib         every library QEMU needs that macOS
                                         doesn't have, pointed at each other
     Contents/Resources/kos.bin          the bootloader with the kernel
     Contents/Resources/disk.img         a fresh disk, copied out on first run
+    Contents/Resources/repo/            with --repo: the packages that disk was
+                                        made from, which update an older one
     Contents/Resources/KOS.icns         the icon, drawn by tools/make_icon.py
 
 QEMU's libraries come from wherever it was installed (Homebrew, usually):
@@ -24,7 +29,9 @@ keeping its com.apple.security.hypervisor entitlement for ACCEL=hvf.
 
 The launcher keeps the disk (and the settings, kos.conf) in
 ~/Library/Application Support/KOS, so what you do in KOS outlives the app
-being rebuilt. Its QEMU flags follow the Makefile's QEMU variable, plus
+being rebuilt. When a rebuilt app brings newer packages, the launcher
+upgrades that disk's packages in place (kos-pkg upgrade), after copying it
+to disk.img.old: your files, accounts and settings stay. Its QEMU flags follow the Makefile's QEMU variable, plus
 the kos-gl device (for gl.h) when kos-hlslc is there, which means the QEMU
 is KOS's own.
 """
@@ -192,23 +199,35 @@ fi
 ACCEL=tcg SMP=5 MEM=512M FWD="" DISPLAY_DEV=virtio-gpu FULL_SCREEN=0 LOG=
 . "$data/kos.conf"
 
+# QEMU locks the disk, so a second KOS would only fail (and the disk
+# mustn't be upgraded under it).
+if [ -f "$disk" ] && lsof -t "$disk" >/dev/null 2>&1; then
+    alert "KOS is already running (its disk is in use)."
+    exit 0
+fi
+
 # The disk lives here, out of the app, so it outlives a rebuilt app. A
-# rebuilt app may bring a newer disk (new programs): offer to switch.
+# rebuilt app may bring newer packages (new or updated programs): they're
+# installed into the disk in place, keeping everything else on it.
 packaged_id="$(cat "$resources/disk.id")"
 if [ ! -f "$disk" ]; then
     cp "$resources/disk.img" "$disk" && echo "$packaged_id" > "$data/disk.id"
 elif [ "$(cat "$data/disk.id" 2>/dev/null)" != "$packaged_id" ]; then
-    answer="$(osascript -e 'display dialog "This copy of KOS comes with a newer disk (new or updated programs). Use it? Your current disk is kept as disk.img.old, in ~/Library/Application Support/KOS." buttons {"Keep My Disk", "Use the New Disk"} default button "Keep My Disk" with title "KOS"' -e 'button returned of result' 2>/dev/null)"
-    if [ "$answer" = "Use the New Disk" ]; then
-        mv "$disk" "$disk.old" && cp "$resources/disk.img" "$disk"
+    if [ -x "$here/kos-pkg" ] && [ -d "$resources/repo" ]; then
+        cp "$disk" "$disk.old"
+        if "$here/kos-pkg" upgrade --image "$disk" --repo "$resources/repo" > "$data/update.log" 2>&1; then
+            echo "$packaged_id" > "$data/disk.id"
+        else
+            mv "$disk.old" "$disk"
+            alert "KOS couldn't update its disk to this version's programs, so it starts with the ones it had. What went wrong is in update.log, in ~/Library/Application Support/KOS."
+        fi
+    else
+        answer="$(osascript -e 'display dialog "This copy of KOS comes with a newer disk (new or updated programs). Use it? Your current disk is kept as disk.img.old, in ~/Library/Application Support/KOS." buttons {"Keep My Disk", "Use the New Disk"} default button "Keep My Disk" with title "KOS"' -e 'button returned of result' 2>/dev/null)"
+        if [ "$answer" = "Use the New Disk" ]; then
+            mv "$disk" "$disk.old" && cp "$resources/disk.img" "$disk"
+        fi
+        echo "$packaged_id" > "$data/disk.id"
     fi
-    echo "$packaged_id" > "$data/disk.id"
-fi
-
-# QEMU locks the disk, so a second KOS would only fail.
-if lsof -t "$disk" >/dev/null 2>&1; then
-    alert "KOS is already running (its disk is in use)."
-    exit 0
 fi
 
 cpu=max
@@ -275,6 +294,8 @@ def main():
     parser.add_argument("--kos", required=True, help="build/kos.bin")
     parser.add_argument("--disk", required=True, help="the disk image to start from")
     parser.add_argument("--out", required=True, help="the .app to make (replaced if it exists)")
+    parser.add_argument("--repo", help="the package repository the disk was made from (build/repo)")
+    parser.add_argument("--kos-pkg", help="tools/pkg's kos-pkg, built for this Mac (target/release/kos-pkg)")
     parser.add_argument("--version", default="0.1.0")
     args = parser.parse_args()
 
@@ -282,9 +303,11 @@ def main():
     qemu = os.path.realpath(qemu)
     if not os.path.isfile(qemu):
         sys.exit(f"package: no QEMU at {args.qemu} (brew install qemu, or pass QEMU_BIN=...)")
-    for path in (args.kos, args.disk) + ((args.hlslc,) if args.hlslc else ()):
+    for path in (args.kos, args.disk) + ((args.hlslc,) if args.hlslc else ()) + ((args.kos_pkg,) if args.kos_pkg else ()):
         if not os.path.isfile(path):
             sys.exit(f"package: {path} is missing")
+    if bool(args.repo) != bool(args.kos_pkg):
+        sys.exit("package: --repo and --kos-pkg go together")
 
     app = args.out
     if os.path.exists(app):
@@ -314,6 +337,16 @@ def main():
         shutil.copy2(args.hlslc, bundled_hlslc)
         os.chmod(bundled_hlslc, 0o755)
 
+    bundled_kos_pkg = None
+    if args.kos_pkg:
+        others = [d for d in dependencies(args.kos_pkg) if not is_system(d)]
+        if others:
+            sys.exit(f"package: {args.kos_pkg} needs {', '.join(others)}")
+        bundled_kos_pkg = os.path.join(macos, "kos-pkg")
+        shutil.copy2(args.kos_pkg, bundled_kos_pkg)
+        os.chmod(bundled_kos_pkg, 0o755)
+        shutil.copytree(args.repo, os.path.join(resources, "repo"))
+
     shutil.copy2(args.kos, os.path.join(resources, "kos.bin"))
     shutil.copy2(args.disk, os.path.join(resources, "disk.img"))
     with open(os.path.join(resources, "disk.id"), "w") as f:
@@ -335,6 +368,8 @@ def main():
         os.remove(ent)
     if bundled_hlslc:
         sign(bundled_hlslc)
+    if bundled_kos_pkg:
+        sign(bundled_kos_pkg)
     sign(app)
 
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(app) for f in fs)

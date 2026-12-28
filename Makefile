@@ -15,6 +15,7 @@
 #                   if every test passed (the log is in build/test.log)
 #   make user       build the userspace example programs into build/user/
 #   make libc       build the C library into a static library, build/libc.a
+#   make syslibs    build libc.dylib, libz.dylib and the dynamic linker (ld.so)
 #   make games      build every game in games/ into build/user/games/
 #   make tcc-libs   build the libraries programs compiled by tcc link with
 #                   (build/tcc-libs/libkos.a and libtcc1.a)
@@ -22,10 +23,17 @@
 #   make tcc-kos    build tcc itself for KOS: build/tcc-libs/bin/tcc.elf
 #   make tcc-disk   lay out tcc's files for the disk (/bin/tcc, /.kos/include,
 #                   /.kos/lib/tcc) in build/tcc-libs/disk; `make disk` does this
-#   make disk       (re)build disk.img from disk/ + the userspace programs
-#                   (into /programs), the system commands (into /bin), the
-#                   games (into /games), tcc and Erlang if it's built,
-#                   discarding anything written to it from inside KOS
+#   make packages   build everything for the disk into signed packages, in
+#                   the repository build/repo (tools/pkg/packages.spec)
+#   make disk       (re)build disk.img by installing every package into an
+#                   empty image: disk/, the libraries, the userspace programs
+#                   (/programs), the system commands (/bin), the games
+#                   (/games), tcc and Erlang if it's built, discarding
+#                   anything written to it from inside KOS
+#   make update     upgrade the packages on disk.img in place, keeping
+#                   everything else on it (files, accounts, settings)
+#   make repo-serve serve build/repo over HTTP for pkg update / upgrade in
+#                   KOS (REPO_PORT, REPO_BIND)
 #   make otp        cross-build Erlang/OTP's runtime for KOS and lay out /otp
 #                   and /bin/erl for the disk (heavy the first time: see
 #                   ports/otp/KOS.md); make clean-otp removes it
@@ -136,7 +144,7 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc syslibs otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc syslibs packages update repo-serve otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
 
 all: kos
 
@@ -217,8 +225,10 @@ package:
 	@mkdir -p $(PACKAGE_DIR)
 	rm -f $(PACKAGE_DIR)/disk.img
 	$(MAKE) disk DISK=$(PACKAGE_DIR)/disk.img
+	cargo build -q --release -p kos-pkg
 	python3 tools/package_app.py --qemu "$(PACKAGE_QEMU)" $(if $(filter $(KOS_QEMU),$(PACKAGE_QEMU)),--hlslc $(HLSLC)) \
-		--kos $(KOS_BIN) --disk $(PACKAGE_DIR)/disk.img --out $(BUILD)/KOS.app --version $(APP_VERSION)
+		--kos $(KOS_BIN) --disk $(PACKAGE_DIR)/disk.img --repo $(REPO) --kos-pkg target/release/kos-pkg \
+		--out $(BUILD)/KOS.app --version $(APP_VERSION)
 	@echo "make package: open $(BUILD)/KOS.app, or copy it to /Applications"
 
 # ---- KOS's QEMU -----------------------------------------------------------------
@@ -277,7 +287,7 @@ web:
 	@test -e $(QEMU_WEB)/qemu-system-aarch64.wasm || { echo "make web: run make qemu-web first"; exit 1; }
 	$(MAKE) kos FEATURES="$(FEATURES) web"
 	@mkdir -p $(WEB_DIR)
-	$(MAKE) disk DISK=$(WEB_DIR)/disk.img OTP_DISK=
+	$(MAKE) disk DISK=$(WEB_DIR)/disk.img OTP_DISK= REPO=$(BUILD)/web-repo
 	python3 tools/web/provision.py $(QEMU_BIN) $(KOS_BIN) $(WEB_DIR)/disk.img $(WEB_ROOT_PASSWORD) guest guest
 	cp $(KOS_BIN) $(WEB_DIR)/kos.bin
 	cp $(QEMU_WEB)/qemu-system-aarch64.js $(QEMU_WEB)/qemu-system-aarch64.wasm $(WEB_DIR)/
@@ -335,9 +345,13 @@ LD_SO         := $(BUILD)/ld.so
 LD_SRC        := $(wildcard userspace/ld/*.c userspace/ld/*.s)
 # What a dynamically linked program links, after its own files.
 USER_LIBC     := $(CRT1) $(LIBC_DYLIB)
+# zlib (ports/zlib), unchanged, as a library too: /.kos/lib/libz.dylib,
+# with its headers in /.kos/include. pkg uses it.
+ZLIB_DYLIB    := $(BUILD)/libz.dylib
 # Laid out as on the disk (stripped).
 SYSLIB_DISK   := $(USER_OUT)/disk/.kos/lib
-SYSLIBS       := $(SYSLIB_DISK)/libc.dylib $(SYSLIB_DISK)/ld.so
+SYSLIBS       := $(SYSLIB_DISK)/libc.dylib $(SYSLIB_DISK)/ld.so $(SYSLIB_DISK)/libz.dylib \
+	$(USER_OUT)/disk/.kos/include/zlib.h $(USER_OUT)/disk/.kos/include/zconf.h
 # Every .c / .s file in userspace/prog is a program. C programs link the libc,
 # build/libc.a (made further down), so they only get the parts they use.
 USER_SRC    := $(wildcard userspace/prog/*.c userspace/prog/*.s)
@@ -437,6 +451,19 @@ $(LD_SO): $(LD_SRC) $(LIBC_A) $(LIBC_H)
 $(SYSLIB_DISK)/%: $(BUILD)/%
 	@mkdir -p $(@D)
 	rust-objcopy --strip-debug $< $@
+
+ZLIB_OBJS := $(patsubst ports/zlib/src/%.c,$(BUILD)/zlib/%.o,$(wildcard ports/zlib/src/*.c))
+
+$(BUILD)/zlib/%.o: ports/zlib/src/%.c $(wildcard ports/zlib/src/*.h) $(LIBC_H)
+	@mkdir -p $(@D)
+	clang -target aarch64-none-elf -fPIC $(USER_CFLAGS) -O2 -DHAVE_UNISTD_H -DHAVE_STDARG_H -c $< -o $@
+
+$(ZLIB_DYLIB): $(ZLIB_OBJS) $(LIBC_DYLIB)
+	$(DYLIB_CC) -Wl,-soname,libz.dylib -Wl,-z,defs -o $@ $^
+
+$(USER_OUT)/disk/.kos/include/%.h: ports/zlib/src/%.h
+	@mkdir -p $(@D)
+	cp $< $@
 
 syslibs: $(SYSLIBS)
 
@@ -692,7 +719,11 @@ CMD_LANG_.ex := elixir
 CMD_LANG_.gleam := gleam
 
 CMD_DEPS_c   := $(USER_LIBC) $(LIBC_H)
-CMD_BUILD_c   = $(DYN_CC) $(USER_CFLAGS) -o $@ $(filter %.c %.s %.S,$^) $(USER_LIBC)
+CMD_BUILD_c   = $(DYN_CC) $(USER_CFLAGS) $(CMD_CFLAGS_$(basename $(@F))) -o $@ $(filter %.c %.s %.S,$^) $(CMD_LIBS_$(basename $(@F))) $(USER_LIBC)
+# A C command that links libraries besides the C library names them in
+# CMD_LIBS_<name> (and the flags their headers need in CMD_CFLAGS_<name>).
+CMD_LIBS_pkg   := $(ZLIB_DYLIB)
+CMD_CFLAGS_pkg := -I ports/zlib/src
 
 CMD_DEPS_swift := $(FW_LIBS) $(USER_LIBC)
 define CMD_BUILD_swift
@@ -761,7 +792,7 @@ CMD_PROGS    := $(patsubst %,$(CMD_OUT)/%.elf,$(CMD_NAMES))
 CMD_B64      := $(patsubst $(CMD_OUT)/%,$(CMD_OUT)/disk/bin/%.b64,$(CMD_PROGS))
 
 define CMD_RULE
-$(CMD_OUT)/$(1).elf: $(call CMD_SRCS_OF,$(1)) $$(CMD_DEPS_$(2)) | $(CMD_OUT)
+$(CMD_OUT)/$(1).elf: $(call CMD_SRCS_OF,$(1)) $$(CMD_DEPS_$(2)) $$(CMD_LIBS_$(1)) | $(CMD_OUT)
 	$$(CMD_BUILD_$(2))
 endef
 $(foreach n,$(CMD_NAMES),$(eval $(call CMD_RULE,$(n),$(call CMD_LANG_OF,$(n)))))
@@ -853,11 +884,49 @@ DISK_MIB := $(if $(wildcard $(OTP_DISK)),128,64)
 $(DISK):
 	$(MAKE) disk
 
-disk: user games swift tcc-disk
+# ---- packages -------------------------------------------------------------
+# Everything on the disk comes in packages (tools/pkg/packages.spec says
+# which file goes in which), which /bin/pkg installs, removes and upgrades
+# on a running KOS (see "Packages" in the README). make packages builds
+# them into a repository, build/repo, signed with PKG_KEY (made the first
+# time; keep it: KOS disks built with it only trust packages it signed).
+# make disk installs every package into a fresh image; make update
+# upgrades the packages on the one you have, in place, leaving everything
+# else on it (your files, accounts, settings) alone. make repo-serve
+# serves build/repo over HTTP for pkg update / pkg upgrade inside KOS,
+# which reaches this computer at 10.0.2.2 under QEMU (on a Pi, put this
+# computer's address in /.kos/pkg/sources and REPO_BIND=0.0.0.0).
+
+PKG_KEY   ?= $(HOME)/.config/kos/repo.key
+REPO      := $(BUILD)/repo
+PKG_STAGE := $(BUILD)/pkg-stage
+REPO_PORT ?= 8090
+REPO_BIND ?= 127.0.0.1
+KOS_PKG   := cargo run -q --release -p kos-pkg --
+# What goes on the disk, laid out as it is there; later folders win.
+DISK_DIRS  = disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK) $(wildcard $(OTP_DISK)) $(PKG_STAGE)
+
+packages: user games swift tcc-disk
 	@# Leave out programs whose sources were deleted.
 	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(CMD_BEAMS) $(GAME_ELFS) $(SWIFT_B64) $(PROG_LIBS_DISK) $(USER_OUT)/disk/programs/lib,$(wildcard $(USER_OUT)/disk/programs/* $(USER_OUT)/disk/programs/lib/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
 	@mkdir -p $(SWIFT_OUT)/disk
-	cargo run -q --release -p kos-mkdisk -- $(DISK) $(DISK_MIB) disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)/disk $(TCC_DISK) $(wildcard $(OTP_DISK))
+	$(KOS_PKG) keygen $(PKG_KEY)
+	rm -rf $(PKG_STAGE)
+	mkdir -p $(PKG_STAGE)/.kos/pkg/keys
+	$(KOS_PKG) pubkey $(PKG_KEY) > $(PKG_STAGE)/.kos/pkg/keys/kos.pub
+	cp tools/pkg/sources $(PKG_STAGE)/.kos/pkg/sources
+	$(KOS_PKG) build --spec tools/pkg/packages.spec --key $(PKG_KEY) --out $(REPO) $(DISK_DIRS)
+
+disk: packages
+	cargo run -q --release -p kos-mkdisk -- $(DISK) $(DISK_MIB)
+	$(KOS_PKG) install --image $(DISK) --repo $(REPO) --all
+
+update: packages | $(DISK)
+	$(KOS_PKG) upgrade --image $(DISK) --repo $(REPO)
+
+repo-serve: packages
+	@echo "serving $(REPO) on http://$(REPO_BIND):$(REPO_PORT) (KOS under QEMU: http://10.0.2.2:$(REPO_PORT))"
+	python3 -m http.server $(REPO_PORT) --bind $(REPO_BIND) --directory $(REPO)
 
 # ---- Erlang/OTP -----------------------------------------------------------
 # Cross-builds BEAM, Erlang's runtime, for KOS and lays out /otp and
