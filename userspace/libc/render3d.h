@@ -1,6 +1,9 @@
 #ifndef C_RENDER3D_H
 #define C_RENDER3D_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // A software 3D renderer for canvases, for games: flat-shaded polygons
 // with a depth buffer, a camera, a sun, fog and a sky, drawn at a low
 // resolution and scaled up into the canvas for chunky retro pixels. You
@@ -43,8 +46,12 @@
 // See userspace/prog/demo3d.c for a scene with every kind of shape, and
 // games/powder/ for a game built on it.
 
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include "canvas.h"
+__KOS_BEGIN_C
 
 // ---- vectors ----------------------------------------------------------------------
 
@@ -219,4 +226,5 @@ void r3d_heightfield(r3d_t* r, float x0, float z0, int cols, int rows, float cel
 // `cell` from (x0, z0), anywhere you like.
 float r3d_heightfield_at(float x0, float z0, float cell, float (*height)(float x, float z), float x, float z);
 
+__KOS_END_C
 #endif //C_RENDER3D_H

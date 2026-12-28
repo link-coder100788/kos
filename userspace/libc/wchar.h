@@ -1,12 +1,19 @@
 #ifndef C_WCHAR_H
 #define C_WCHAR_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Wide characters (wchar.c). KOS's text is UTF-8 (langinfo.h's CODESET),
 // so the multibyte functions convert between UTF-8 and wchar_t, which
 // holds one Unicode code point.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include <stdarg.h>
+__KOS_BEGIN_C
 
 #ifndef __WINT_TYPE__
 #define __WINT_TYPE__ int
@@ -61,4 +68,5 @@ size_t wcsrtombs(char* to, const wchar_t** from, size_t n, mbstate_t* state);
 wint_t btowc(int c);
 int wctob(wint_t c);
 
+__KOS_END_C
 #endif //C_WCHAR_H

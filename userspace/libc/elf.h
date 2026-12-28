@@ -1,10 +1,15 @@
 #ifndef C_ELF_H
 #define C_ELF_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // ELF's 64-bit structures and constants, for programs that read ELF files
 // or walk their own (link.h's dl_iterate_phdr). KOS runs AArch64 ELF.
 
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
 
 typedef uint64_t Elf64_Addr;
 typedef uint64_t Elf64_Off;
@@ -129,4 +134,5 @@ typedef struct {
 #define ELF64_R_SYM(i) ((i) >> 32)
 #define ELF64_R_TYPE(i) ((i) & 0xffffffff)
 
+__KOS_END_C
 #endif // C_ELF_H

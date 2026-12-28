@@ -1,6 +1,9 @@
 #ifndef C_DLFCN_H
 #define C_DLFCN_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Dynamic loading (posix.c), done by the dynamic linker, /.kos/lib/ld.so.
 // Libraries are ELF shared objects named lib<name>.dylib, found by name in
 // LD_LIBRARY_PATH, then /.kos/lib and /lib, or by a path with a '/'.
@@ -34,4 +37,5 @@ int dlclose(void* handle);
 char* dlerror(void);
 int dladdr(const void* addr, Dl_info* info);
 
+__KOS_END_C
 #endif //C_DLFCN_H

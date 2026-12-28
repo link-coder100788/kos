@@ -1,6 +1,9 @@
 #ifndef C_SIGNAL_H
 #define C_SIGNAL_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Signals (posix.c). The kernel delivers them: a program's handler runs
 // the next time it would go back to running its own code, on its stack.
 // They come from kill() and raise(), Ctrl+C (SIGINT, if the foreground
@@ -17,7 +20,9 @@
 // signals for faults: a bad address or a write to a closed pipe (EPIPE)
 // never sends SIGSEGV or SIGPIPE.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 typedef int sig_atomic_t;
 typedef void (*sighandler_t)(int);
@@ -168,4 +173,5 @@ int sigismember(const sigset_t* set, int sig);
 char* strsignal(int sig);
 void psignal(int sig, const char* prefix);
 
+__KOS_END_C
 #endif //C_SIGNAL_H

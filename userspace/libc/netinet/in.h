@@ -1,11 +1,18 @@
 #ifndef C_NETINET_IN_H
 #define C_NETINET_IN_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // Internet addresses (socket.c). Addresses and ports in these structs are
 // in network byte order (big-endian): use htons, htonl and friends.
 
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include "../sys/socket.h"
+__KOS_BEGIN_C
 
 typedef uint16_t in_port_t;
 typedef uint32_t in_addr_t;
@@ -125,4 +132,5 @@ uint16_t ntohs(uint16_t x);
 uint32_t htonl(uint32_t x);
 uint32_t ntohl(uint32_t x);
 
+__KOS_END_C
 #endif //C_NETINET_IN_H

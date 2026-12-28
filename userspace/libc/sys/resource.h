@@ -1,12 +1,19 @@
 #ifndef C_SYS_RESOURCE_H
 #define C_SYS_RESOURCE_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // Limits and usage (posix.c). The limits are what KOS has fixed: 64 open
 // files, an 8 MiB stack; everything else is unlimited. setrlimit accepts
 // lower limits and remembers them, but KOS doesn't enforce them.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
+__KOS_END_C
 #include "sys/time.h"
+__KOS_BEGIN_C
 
 typedef unsigned long rlim_t;
 
@@ -54,4 +61,5 @@ int getrusage(int who, struct rusage* usage);
 int getpriority(int which, id_t who);
 int setpriority(int which, id_t who, int prio);
 
+__KOS_END_C
 #endif //C_SYS_RESOURCE_H

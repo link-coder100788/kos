@@ -1,6 +1,9 @@
 #ifndef C_LANGINFO_H
 #define C_LANGINFO_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // The locale's details (posix.c): KOS only has "C", in UTF-8.
 
 typedef int nl_item;
@@ -16,4 +19,5 @@ typedef int nl_item;
 // for the date ones, and "" for anything else.
 char* nl_langinfo(nl_item item);
 
+__KOS_END_C
 #endif //C_LANGINFO_H

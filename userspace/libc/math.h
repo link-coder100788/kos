@@ -1,6 +1,9 @@
 #ifndef C_MATH_H
 #define C_MATH_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Maths functions, written from scratch (there's no libm): see math.c for
 // how each one works. Accuracy is close to a full double (about 15-16
 // significant digits) for ordinary arguments. sin and cos lose accuracy
@@ -114,8 +117,16 @@ double fmax(double a, double b);
 #define HUGE_VAL ((double)INFINITY)
 #define HUGE_VALF ((float)INFINITY)
 #define HUGE_VALL ((long double)INFINITY)
+// What fpclassify says x is.
+#define FP_NAN 0
+#define FP_INFINITE 1
+#define FP_ZERO 2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL 4
+
+#ifndef __cplusplus
 // Whether x is NaN / infinite / neither, and whether its sign bit is set
-// (true for -0.0 too).
+// (true for -0.0 too). (C++ has its own, in <cmath>.)
 static inline int isnan(double x) { return x != x; }
 static inline int isinf(double x) { return x == INFINITY || x == -INFINITY; }
 static inline int isfinite(double x) { return !isnan(x) && !isinf(x); }
@@ -123,5 +134,15 @@ static inline int signbit(double x) {
     union { double d; unsigned long long u; } b = { x };
     return (int)(b.u >> 63);
 }
+// Which of the FP_ classes x is in, and whether it's a normal number.
+static inline int fpclassify(double x) {
+    if (isnan(x)) return FP_NAN;
+    if (isinf(x)) return FP_INFINITE;
+    if (x == 0) return FP_ZERO;
+    return (x < 0 ? -x : x) < 2.2250738585072014e-308 ? FP_SUBNORMAL : FP_NORMAL;
+}
+static inline int isnormal(double x) { return fpclassify(x) == FP_NORMAL; }
+#endif
 
+__KOS_END_C
 #endif //C_MATH_H

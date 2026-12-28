@@ -1,11 +1,20 @@
 #ifndef C_SYS_SELECT_H
 #define C_SYS_SELECT_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // select (posix.c), done with poll.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
+__KOS_END_C
 #include "sys/time.h"
+__KOS_BEGIN_C
+__KOS_END_C
 #include "signal.h"
+__KOS_BEGIN_C
 
 #define FD_SETSIZE 1024
 
@@ -26,4 +35,5 @@ int select(int n, fd_set* read, fd_set* write, fd_set* except, struct timeval* t
 // select with a timespec, and sigmask blocked while it waits.
 int pselect(int n, fd_set* read, fd_set* write, fd_set* except, const struct timespec* timeout, const sigset_t* sigmask);
 
+__KOS_END_C
 #endif //C_SYS_SELECT_H

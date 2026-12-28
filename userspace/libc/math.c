@@ -562,4 +562,33 @@ double __trunctfdf2(long double x) {
     b.u = sign << 63 | (exp ? ((uint64_t)(exp - 1) << 52) + out : out);
     return b.d;
 }
+
+// Comparing long doubles: < 0, 0 or > 0 as a is less, equal or greater
+// (C++'s <charconv> and <cmath> use them). A NaN compares unordered: what
+// each returns then is what its comparison wants to see as false.
+static int quad_nan(quad_t q) {
+    return ((q.u.hi >> 48) & 0x7fff) == 0x7fff && ((q.u.hi & 0xffffffffffffULL) || q.u.lo);
+}
+
+static int quad_cmp(long double a, long double b, int unordered) {
+    quad_t x = { .q = a }, y = { .q = b };
+    if (quad_nan(x) || quad_nan(y)) return unordered;
+    int xs = x.u.hi >> 63, ys = y.u.hi >> 63;
+    uint64_t xh = x.u.hi & ~(1ULL << 63), yh = y.u.hi & ~(1ULL << 63);
+    if (!xh && !x.u.lo && !yh && !y.u.lo) return 0;  // +0 == -0
+    if (xs != ys) return xs ? -1 : 1;
+    int mag = xh != yh ? (xh < yh ? -1 : 1) : x.u.lo != y.u.lo ? (x.u.lo < y.u.lo ? -1 : 1) : 0;
+    return xs ? -mag : mag;
+}
+
+int __lttf2(long double a, long double b) { return quad_cmp(a, b, 1); }
+int __letf2(long double a, long double b) { return quad_cmp(a, b, 1); }
+int __gttf2(long double a, long double b) { return quad_cmp(a, b, -1); }
+int __getf2(long double a, long double b) { return quad_cmp(a, b, -1); }
+int __eqtf2(long double a, long double b) { return quad_cmp(a, b, 1); }
+int __netf2(long double a, long double b) { return quad_cmp(a, b, 1); }
+int __unordtf2(long double a, long double b) {
+    quad_t x = { .q = a }, y = { .q = b };
+    return quad_nan(x) || quad_nan(y);
+}
 #endif

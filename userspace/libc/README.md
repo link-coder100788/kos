@@ -12,7 +12,7 @@ The headers are the reference: every function is documented where it's declared,
 | Anywhere on your computer | `cargo run --release -p kos-cc -- game.c` (see the main README), or link `build/libc.a` (`make libc`) with `-I userspace/libc`. |
 | Inside KOS | `tcc -o prog prog.c`, then `run prog` (dynamically linked with `/.kos/lib/libc.dylib`; `-static` links the library in, `-shared` makes a library). |
 
-`userspace/libc` is on the include path, so headers are `#include "stdio.h"` or `#include <stdio.h>`. clang's own `<stddef.h>`, `<stdarg.h>`, `<stdbool.h>`, `<float.h>` and `<stdatomic.h>` work alongside it.
+`userspace/libc` is on the include path, so headers are `#include "stdio.h"` or `#include <stdio.h>`. Every header can be included from C++ too: its declarations have C linkage (`__kos_c.h`). clang's own `<stddef.h>`, `<stdarg.h>`, `<stdbool.h>`, `<float.h>` and `<stdatomic.h>` work alongside it.
 
 A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, and `exit()`s with what it returns), or at a `void _start(void)` of its own, which must call `exit()`. KOS doesn't pass a program its own name, so `argv[0]` is `"program"`. Arguments are split at spaces, without quoting.
 

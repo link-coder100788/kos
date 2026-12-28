@@ -1,13 +1,18 @@
 #ifndef C_UNISTD_H
 #define C_UNISTD_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // File descriptors (see fcntl.h for open), folders, and the process.
 // Descriptors 0, 1 and 2 are stdin, stdout and stderr: the console, or the
 // pipes and files whoever started the program gave it. Calls that fail
 // return -1 (NULL for getcwd) and set errno (errno.h); sys.h's fd_* calls
 // are the same thing without errno.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
@@ -220,4 +225,15 @@ int execl(const char* path, const char* arg0, ...);
 int execlp(const char* file, const char* arg0, ...);
 int execle(const char* path, const char* arg0, ...);
 
+// What KOS has of POSIX's options (for software that checks).
+#define _POSIX_VERSION 200809L
+#define _POSIX_THREADS 200809L
+#define _POSIX_TIMERS 200809L
+#define _POSIX_MONOTONIC_CLOCK 200809L
+
+// Fills buf with n (at most 256) random bytes from the kernel's
+// generator (locale.c, with the other odds and ends).
+int getentropy(void* buf, size_t n);
+
+__KOS_END_C
 #endif //C_UNISTD_H

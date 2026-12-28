@@ -1,14 +1,21 @@
 #ifndef C_NET_H
 #define C_NET_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // The network: HTTP and HTTPS requests, ping, plain TCP connections and
 // UDP sockets.
 // Host names are looked up for you. Everything here waits until it's
 // done (or has failed, after about 15 seconds); on failure it returns -1
 // or NULL, and last_error() (sys.h) says why.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
 
 // ---- HTTP ----------------------------------------------------------------------
 // Redirects are followed. HTTPS is encrypted but the server's certificate
@@ -145,4 +152,5 @@ long udp_try_recv(long sock, void* buf, size_t max, udp_from_t* from);
 // Closes the socket, freeing its port; datagrams waiting are dropped.
 void udp_close(long sock);
 
+__KOS_END_C
 #endif //C_NET_H

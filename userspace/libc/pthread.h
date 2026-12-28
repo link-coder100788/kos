@@ -1,6 +1,9 @@
 #ifndef C_PTHREAD_H
 #define C_PTHREAD_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // POSIX threads (pthread.c). Each thread is a kernel task in the program's
 // address space, sharing its memory, files and signal handlers; the
 // kernel spreads them over the cores that run programs (two under QEMU).
@@ -20,10 +23,18 @@
 // (pthread_cancel only sets a flag), process-shared and robust mutexes,
 // priority scheduling, and fork.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
+__KOS_END_C
 #include "time.h"
+__KOS_BEGIN_C
+__KOS_END_C
 #include "sched.h"
+__KOS_BEGIN_C
+__KOS_END_C
 #include "signal.h"
+__KOS_BEGIN_C
 
 // ---- types --------------------------------------------------------------------------
 
@@ -292,4 +303,5 @@ int pthread_barrier_wait(pthread_barrier_t* b);
 int pthread_barrierattr_init(pthread_barrierattr_t* attr);
 int pthread_barrierattr_destroy(pthread_barrierattr_t* attr);
 
+__KOS_END_C
 #endif //C_PTHREAD_H

@@ -1,10 +1,15 @@
 #ifndef C_TIME_H
 #define C_TIME_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Dates and times, from the machine's clock. uptime_ms() (in sys.h) is
 // better for timing things.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
 
 #ifndef C_TIME_T
 #define C_TIME_T
@@ -134,4 +139,11 @@ extern int daylight;
 // Reads nothing (KOS's time zone is a fixed offset): sets tzname.
 void tzset(void);
 
+// strftime, given a locale (every one is "C": see locale.h; locale.c).
+__KOS_END_C
+#include "__locale_t.h"
+__KOS_BEGIN_C
+size_t strftime_l(char* buf, size_t size, const char* format, const struct tm* tm, locale_t l);
+
+__KOS_END_C
 #endif //C_TIME_H

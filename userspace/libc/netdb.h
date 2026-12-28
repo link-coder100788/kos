@@ -1,10 +1,15 @@
 #ifndef C_NETDB_H
 #define C_NETDB_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Looking up hosts (socket.c), through the kernel's DNS resolver: IPv4
 // only. Services are only numbers, and a few well-known names.
 
+__KOS_END_C
 #include "netinet/in.h"
+__KOS_BEGIN_C
 
 struct addrinfo {
     int ai_flags;
@@ -90,4 +95,5 @@ struct servent* getservbyport(int port, const char* proto);
 struct protoent* getprotobyname(const char* name);
 struct protoent* getprotobynumber(int proto);
 
+__KOS_END_C
 #endif //C_NETDB_H

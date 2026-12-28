@@ -1,9 +1,14 @@
 #ifndef C_SYS_UIO_H
 #define C_SYS_UIO_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // Reading and writing several buffers at once (posix.c).
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 #define IOV_MAX 1024
 
@@ -17,4 +22,5 @@ struct iovec {
 ssize_t readv(int fd, const struct iovec* iov, int n);
 ssize_t writev(int fd, const struct iovec* iov, int n);
 
+__KOS_END_C
 #endif //C_SYS_UIO_H

@@ -1,6 +1,9 @@
 #ifndef C_SYS_STAT_H
 #define C_SYS_STAT_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // What a file is: stat(), fstat(), and mkdir() and chmod() with modes.
 //
 // KOS's permissions are simpler than Unix's (see `chmod` in the README): an
@@ -10,7 +13,17 @@
 // for group and others alike from the two flags. KOS doesn't keep file
 // times yet, so the st_*time fields are 0.
 
+__KOS_END_C
 #include "types.h"
+__KOS_BEGIN_C
+
+#ifndef C_TIMESPEC
+#define C_TIMESPEC
+struct timespec {
+    time_t tv_sec;
+    long tv_nsec;
+};
+#endif
 
 struct stat {
     dev_t st_dev;
@@ -23,10 +36,13 @@ struct stat {
     off_t st_size;
     blksize_t st_blksize;
     blkcnt_t st_blocks;
-    time_t st_atime;
-    time_t st_mtime;
-    time_t st_ctime;
+    struct timespec st_atim;
+    struct timespec st_mtim;
+    struct timespec st_ctim;
 };
+#define st_atime st_atim.tv_sec
+#define st_mtime st_mtim.tv_sec
+#define st_ctime st_ctim.tv_sec
 
 #define S_IFMT 0170000
 #define S_IFIFO 0010000
@@ -71,6 +87,8 @@ int lstat(const char* path, struct stat* st);
 // this program's unsaved writes. The console and /dev/null-like
 // descriptors are S_IFCHR, pipes S_IFIFO; st_uid is whoever opened it.
 int fstat(int fd, struct stat* st);
+// chmod of an open file.
+int fchmod(int fd, mode_t mode);
 // Makes a folder. 0, or -1 (EEXIST if something's there, ENOENT if its
 // parent isn't). The mode is ignored: a new folder gets KOS's usual
 // permissions.
@@ -85,4 +103,5 @@ mode_t umask(mode_t mask);
 // mkfifo fails with ENOTSUP.
 int mkfifo(const char* path, mode_t mode);
 
+__KOS_END_C
 #endif //C_SYS_STAT_H

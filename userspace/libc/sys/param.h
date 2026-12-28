@@ -1,9 +1,14 @@
 #ifndef C_SYS_PARAM_H
 #define C_SYS_PARAM_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // BSD's system constants.
 
+__KOS_END_C
 #include "../limits.h"
+__KOS_BEGIN_C
 
 #define MAXPATHLEN PATH_MAX
 #define MAXHOSTNAMELEN 64
@@ -18,4 +23,5 @@
 #define howmany(x, y) (((x) + ((y) - 1)) / (y))
 #define roundup(x, y) (howmany(x, y) * (y))
 
+__KOS_END_C
 #endif //C_SYS_PARAM_H

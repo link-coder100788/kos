@@ -1,6 +1,9 @@
 #ifndef C_LIMITS_H
 #define C_LIMITS_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // The ranges of the integer types (int is 32 bits; long and pointers 64).
 
 #define CHAR_BIT 8
@@ -38,4 +41,5 @@
 #define CHARCLASS_NAME_MAX 14
 #define SSIZE_MAX LONG_MAX
 
+__KOS_END_C
 #endif //C_LIMITS_H

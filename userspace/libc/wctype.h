@@ -1,12 +1,17 @@
 #ifndef C_WCTYPE_H
 #define C_WCTYPE_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Wide character classes (wctype.c). ASCII is classified exactly. Above
 // it, KOS has no Unicode tables: the Unicode spaces are spaces, other
 // printable characters count as letters (so words in any script match
 // [[:alpha:]] and \w), and case maps only within Latin-1.
 
+__KOS_END_C
 #include "wchar.h"
+__KOS_BEGIN_C
 
 typedef unsigned long wctype_t;
 typedef const int* wctrans_t;
@@ -32,4 +37,5 @@ int iswctype(wint_t c, wctype_t type);
 wctrans_t wctrans(const char* name);
 wint_t towctrans(wint_t c, wctrans_t t);
 
+__KOS_END_C
 #endif //C_WCTYPE_H

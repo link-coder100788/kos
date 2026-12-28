@@ -198,6 +198,7 @@ struct lconv* localeconv(void) {
     static struct lconv c = {
         ".", "", "", "", "", "", "", "", "", "",
         127, 127, 127, 127, 127, 127, 127, 127,
+        127, 127, 127, 127, 127, 127,
     };
     return &c;
 }

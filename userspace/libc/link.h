@@ -1,12 +1,24 @@
 #ifndef C_LINK_H
 #define C_LINK_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // The loaded objects of a dynamically linked program (posix.c): the
 // program, then each library in load order. A static program has none.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include "elf.h"
+__KOS_BEGIN_C
+
+// ElfW(Phdr) is Elf64_Phdr: KOS is 64-bit only.
+#define ElfW(type) Elf64_##type
 
 struct dl_phdr_info {
     Elf64_Addr dlpi_addr;          // what its addresses are relative to
@@ -21,4 +33,5 @@ struct dl_phdr_info {
 // Calls fn for each loaded object until it returns non-zero; returns that.
 int dl_iterate_phdr(int (*fn)(struct dl_phdr_info* info, size_t size, void* data), void* data);
 
+__KOS_END_C
 #endif // C_LINK_H

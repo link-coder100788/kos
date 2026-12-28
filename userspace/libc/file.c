@@ -16,6 +16,8 @@
 #include "fcntl.h"
 #include "unistd.h"
 #include "sys/stat.h"
+#include "sys/statvfs.h"
+#include "sys/time.h"
 #include "dirent.h"
 #include "utime.h"
 #include <stdarg.h>
@@ -406,6 +408,24 @@ size_t fwrite(const void* buf, size_t size, size_t n, FILE* f) {
     return n;
 }
 
+#undef getc
+#undef putc
+int getc(FILE* f) {
+    return fgetc(f);
+}
+
+int putc(int c, FILE* f) {
+    return fputc(c, f);
+}
+
+int fseeko(FILE* f, off_t offset, int whence) {
+    return fseek(f, (long)offset, whence);
+}
+
+off_t ftello(FILE* f) {
+    return (off_t)ftell(f);
+}
+
 int fgetc(FILE* f) {
     unsigned char c;
     return fread(&c, 1, 1, f) == 1 ? c : EOF;
@@ -547,6 +567,28 @@ int utime(const char* path, const struct utimbuf* times) {
     return -1;
 }
 
+int utimes(const char* path, const struct timeval times[2]) {
+    (void)times;
+    struct stat st;
+    if (stat(path, &st) < 0) return -1;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int statvfs(const char* path, struct statvfs* st) {
+    (void)st;
+    struct stat s;
+    if (stat(path, &s) < 0) return -1;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int fstatvfs(int fd, struct statvfs* st) {
+    (void)fd, (void)st;
+    errno = ENOTSUP;
+    return -1;
+}
+
 int lstat(const char* path, struct stat* st) {
     return stat(path, st);
 }
@@ -570,6 +612,19 @@ int mkdir(const char* path, mode_t mode) {
 
 int chmod(const char* path, mode_t mode) {
     return fs_chmod(path, (mode & (S_IROTH | S_IRGRP)) != 0, (mode & (S_IWOTH | S_IWGRP)) != 0) < 0 ? failed() : 0;
+}
+
+// chmod of the file fd is open on (the kernel knows its path).
+int fchmod(int fd, mode_t mode) {
+    char path[512];
+    long n = (long)KOS_SVC(0x11, 31, fd, path, sizeof path - 1, 0, 0);
+    if (n < 0) return failed();
+    if (n >= (long)sizeof path) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    path[n] = 0;
+    return chmod(path, mode);
 }
 
 mode_t umask(mode_t mask) {

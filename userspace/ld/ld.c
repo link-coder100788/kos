@@ -823,7 +823,7 @@ static int relocate_table(struct dso* d, Rela* r, size_t size) {
                 set_error(d->path, ": thread-local symbol in an object without TLS: ", name);
                 return 0;
             }
-            *slot = def ? def->tls_offset + sym->st_value + addend : 0;
+            *slot = def ? def->tls_offset + (sym ? sym->st_value : 0) + addend : 0;
             break;
         case R_AARCH64_TLSDESC:
             if (def && !def->tls_id) {
@@ -831,7 +831,8 @@ static int relocate_table(struct dso* d, Rela* r, size_t size) {
                 return 0;
             }
             slot[0] = (uint64_t)_dl_tlsdesc_static;
-            slot[1] = def ? def->tls_offset + sym->st_value + addend : 0;
+            // No symbol: the object's own TLS, at the addend.
+            slot[1] = def ? def->tls_offset + (sym ? sym->st_value : 0) + addend : 0;
             break;
         default: {
             char num[12];

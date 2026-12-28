@@ -1,9 +1,14 @@
 #ifndef C_SYS_TYPES_H
 #define C_SYS_TYPES_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // POSIX's types for sizes, offsets and ids.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
 
 #ifndef C_TIME_T
 #define C_TIME_T
@@ -30,4 +35,5 @@ typedef unsigned short u_short;
 typedef unsigned int u_int;
 typedef unsigned long u_long;
 
+__KOS_END_C
 #endif //C_SYS_TYPES_H

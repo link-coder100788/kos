@@ -1,6 +1,9 @@
 #ifndef C_SYS_IOCTL_H
 #define C_SYS_IOCTL_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // ioctl (posix.c): only what programs most often ask.
 //   TIOCGWINSZ / TIOCSWINSZ  a terminal's size (the console's is 80 x 25)
 //   TIOCSCTTY   make a pty the calling session leader's controlling terminal
@@ -32,4 +35,5 @@ struct winsize {
 
 int ioctl(int fd, unsigned long request, ...);
 
+__KOS_END_C
 #endif //C_SYS_IOCTL_H

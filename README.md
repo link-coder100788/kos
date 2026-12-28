@@ -868,6 +868,12 @@ zlib 1.3.1 (`ports/zlib/`) is the second library after the C library: `/.kos/lib
 
 Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `erl` starts Erlang's shell, and `erl -noshell -eval io:format("hi~n"),halt().` runs Erlang code. With Elixir installed on the Mac too, `make otp` adds Elixir 1.20: `elixir -e IO.puts(1+1)` and `iex`. Under emulation, Erlang takes about 0.25s and Elixir 0.6s.
 
+### In C++
+
+A `.cpp` file in `userspace/prog/` (a program) or `userspace/cmd/` (a command) is C++23, with the whole standard library: LLVM's libc++, libc++abi and libunwind (`ports/libcxx`), as `/.kos/lib/libc++.dylib`, `libc++abi.dylib` and `libunwind.dylib`. Exceptions, RTTI, static constructors and destructors, thread-safe statics, `std::thread` and the rest of `<mutex>`/`<condition_variable>`, iostreams and `<fstream>`, `std::format`, `<regex>`, `<filesystem>`, `<chrono>` and `std::random_device` all work; `/programs/cxx_demo` tries them (`make test` runs it). Wide characters (`std::wstring`, `std::wcout`) aren't there yet, since KOS's C library has little of `wchar.h`. Only the "C" locale exists.
+
+To build C++ for KOS elsewhere, compile against `build/cxx/include` (made by `make cxx`) like the Makefile's `USER_CXX`, and link `USER_CXXLIBS`. KOS has no C++ compiler of its own (`tcc` is C only). `ports/libcxx/KOS.md` says what the C library and kernel gained for it.
+
 ### In Swift
 
 Programs can be written in Swift, with [Embedded Swift](https://www.swift.org/documentation/embedded/) (Swift without its runtime, for machines with no OS underneath). That needs the swift.org toolchain (`swiftly install latest`): Xcode's has no Embedded standard library for KOS's target. Without it, `make disk` leaves the Swift programs out.
@@ -976,6 +982,7 @@ games/                 games, one per folder, in /games (C, or Rust with a Cargo
 ports/dash/            dash 0.5.12, unchanged, as /bin/sh (system, popen, sh -c)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
 ports/zlib/            zlib 1.3.1, unchanged, as /.kos/lib/libz.dylib
+ports/libcxx/          LLVM 21's libc++, libc++abi and libunwind, as /.kos/lib/libc++.dylib and friends
 ports/otp/             Erlang/OTP 29.2: build script, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)

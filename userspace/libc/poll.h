@@ -1,6 +1,9 @@
 #ifndef C_POLL_H
 #define C_POLL_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Waiting for descriptors to be ready (posix.c): pipes, sockets, files
 // (always ready), and the console (always ready: reading it waits for a
 // line).
@@ -30,4 +33,5 @@ struct pollfd {
 // EINVAL for more than 1024.
 int poll(struct pollfd* fds, nfds_t n, int timeout);
 
+__KOS_END_C
 #endif //C_POLL_H

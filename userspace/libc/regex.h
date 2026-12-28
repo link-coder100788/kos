@@ -1,13 +1,18 @@
 #ifndef _REGEX_H
 #define _REGEX_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // POSIX regular expressions: musl's (regex/, which has the details).
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 typedef ssize_t regoff_t;
 
@@ -58,4 +63,5 @@ size_t regerror(int, const regex_t *__restrict, char *__restrict, size_t);
 }
 #endif
 
+__KOS_END_C
 #endif

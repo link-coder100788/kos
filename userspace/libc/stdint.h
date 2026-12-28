@@ -1,6 +1,9 @@
 #ifndef C_STDINT_H
 #define C_STDINT_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Fixed-size integer types (tcc doesn't bring a stdint.h).
 
 typedef signed char int8_t;
@@ -69,4 +72,5 @@ typedef unsigned long uintmax_t;
 #define INTMAX_C(c) c##L
 #define UINTMAX_C(c) c##UL
 
+__KOS_END_C
 #endif //C_STDINT_H

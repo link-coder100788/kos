@@ -1,6 +1,9 @@
 #ifndef C_SETJMP_H
 #define C_SETJMP_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // setjmp(j) returns 0, and longjmp(j, v) later returns from that setjmp a
 // second time, with v (1 if v is 0). The function that called setjmp must
 // not have returned yet. See setjmp.s.
@@ -16,4 +19,5 @@ int setjmp(jmp_buf j);
 // 0). Never returns.
 __attribute__((noreturn)) void longjmp(jmp_buf j, int v);
 
+__KOS_END_C
 #endif //C_SETJMP_H

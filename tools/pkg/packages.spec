@@ -18,6 +18,13 @@ depends libc
 required yes
 files .kos/lib/libz.dylib .kos/include/zlib.h .kos/include/zconf.h
 
+package libc++
+version 21.1.8
+description C++'s runtime: libc++, libc++abi and libunwind (LLVM's)
+depends libc
+required yes
+files .kos/lib/libc++.dylib .kos/lib/libc++abi.dylib .kos/lib/libunwind.dylib
+
 package pkg
 version 1.0
 description The package manager, its sources and trusted keys

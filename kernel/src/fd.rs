@@ -64,6 +64,9 @@ pub const O_APPEND: u64 = 0o2000;
 pub enum Object {
     Console,
     Null,
+    /// /dev/urandom (and /dev/random): reads give the kernel's random
+    /// bytes (ChaCha20, see `rand`); writes are thrown away.
+    Random,
     File(IrqMutex<OpenFile>),
     PipeRead(Arc<Pipe>),
     PipeWrite(Arc<Pipe>),
@@ -161,8 +164,10 @@ fn fs_error(response: FsResponse) -> String {
 pub fn open(cwd: String, path: &str, flags: u64) -> Result<Fd, String> {
     // /dev/null isn't on the disk, but Unix software expects it (erts
     // opens it until it gets one, to make sure fds 0-2 exist).
-    if crate::filesys::perms::normalize(&cwd, path) == "/dev/null" {
-        return Ok(null());
+    match crate::filesys::perms::normalize(&cwd, path).as_str() {
+        "/dev/null" => return Ok(null()),
+        "/dev/urandom" | "/dev/random" => return Ok(Arc::new(Object::Random)),
+        _ => {}
     }
     let access = flags & O_ACCMODE;
     let (readable, writable) = (access != O_WRONLY, access != O_RDONLY);
@@ -326,6 +331,17 @@ pub fn null() -> Fd {
 }
 
 impl Object {
+    /// An open file's absolute path (case as it was opened with).
+    pub fn file_path(&self) -> Option<String> {
+        match self {
+            Object::File(file) => {
+                let file = file.lock();
+                Some(crate::filesys::perms::absolute(&file.cwd, &file.path))
+            }
+            _ => None,
+        }
+    }
+
     /// For an open file that may be read: calls `f` with its absolute path
     /// (as `perms::normalize` gives it) and its contents. None otherwise.
     pub fn with_file_contents<R>(&self, f: impl FnOnce(&str, &[u8]) -> R) -> Option<R> {
@@ -350,6 +366,10 @@ impl Object {
         }
         match self {
             Object::Null => Ok(Some(0)),
+            Object::Random => {
+                crate::rand::fill(buf);
+                Ok(Some(buf.len()))
+            }
             Object::Console => {
                 if crate::process::console() != Some(Console::Foreground) {
                     return Ok(Some(0));
@@ -425,7 +445,7 @@ impl Object {
     /// program is killed.
     pub fn write(&self, data: &[u8], wait: bool) -> Result<Option<usize>, String> {
         match self {
-            Object::Null => Ok(Some(data.len())),
+            Object::Null | Object::Random => Ok(Some(data.len())),
             Object::Console => {
                 crate::drivers::uart::console_write(data);
                 Ok(Some(data.len()))
@@ -510,7 +530,7 @@ impl Object {
             }
         }
         match self {
-            Object::Null | Object::File(_) => POLLIN | POLLOUT,
+            Object::Null | Object::Random | Object::File(_) => POLLIN | POLLOUT,
             Object::Console => {
                 // Only the foreground program gets input; for anyone else
                 // the console is at its end, which reads at once. A line
@@ -591,7 +611,7 @@ impl Object {
         use crate::syscall::{STAT_CONSOLE, STAT_FILE, STAT_NULL, STAT_PIPE};
         match self {
             Object::Console | Object::PtyMaster(_) | Object::PtySlave(_) => (STAT_CONSOLE, 0, scheduler::current_uid()),
-            Object::Null => (STAT_NULL, 0, scheduler::current_uid()),
+            Object::Null | Object::Random => (STAT_NULL, 0, scheduler::current_uid()),
             Object::File(file) => {
                 let f = file.lock();
                 (STAT_FILE, f.data.len() as u64, f.uid)
@@ -667,7 +687,7 @@ impl Drop for Object {
             },
             Object::PtyMaster(pty) => pty.master_closed(),
             Object::PtySlave(pty) => pty.slave_closed(),
-            Object::Console | Object::Null => {}
+            Object::Console | Object::Null | Object::Random => {}
         }
     }
 }

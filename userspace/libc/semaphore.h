@@ -1,11 +1,16 @@
 #ifndef C_SEMAPHORE_H
 #define C_SEMAPHORE_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Counting semaphores between the threads of a program (pthread.c), on
 // the kernel's futex. Named semaphores (sem_open) and ones shared between
 // programs aren't supported.
 
+__KOS_END_C
 #include "time.h"
+__KOS_BEGIN_C
 
 typedef struct {
     volatile int value;
@@ -33,4 +38,5 @@ sem_t* sem_open(const char* name, int flags, ...);
 int sem_close(sem_t* s);
 int sem_unlink(const char* name);
 
+__KOS_END_C
 #endif //C_SEMAPHORE_H

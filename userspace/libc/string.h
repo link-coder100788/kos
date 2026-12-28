@@ -1,11 +1,16 @@
 #ifndef C_STRING_H
 #define C_STRING_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // The usual C string and memory functions. Strings are NUL-terminated;
 // comparisons are by unsigned byte value (KOS has only the "C" locale).
 // None of these allocate except strdup and strndup, and none set errno.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
 
 // ---- memory ------------------------------------------------------------------
 
@@ -63,6 +68,18 @@ int strcasecmp(const char* a, const char* b);
 int strncasecmp(const char* a, const char* b, size_t n);
 // strcmp: KOS has only the "C" locale.
 int strcoll(const char* a, const char* b);
+// Transforms `from` so strcmp of the results orders as strcoll would:
+// in the "C" locale, a copy (at most n bytes). Returns its length.
+size_t strxfrm(char* to, const char* from, size_t n);
+// The same, given a locale (every one is "C": see locale.h; locale.c).
+__KOS_END_C
+#include "__locale_t.h"
+__KOS_BEGIN_C
+int strcoll_l(const char* a, const char* b, locale_t l);
+size_t strxfrm_l(char* to, const char* from, size_t n, locale_t l);
+// strerror's text for e into buf (POSIX's version: 0, or ERANGE if it
+// didn't fit).
+int strerror_r(int e, char* buf, size_t n);
 
 // ---- searching ---------------------------------------------------------------
 
@@ -99,4 +116,5 @@ char* strerror(int e);
 // memset(dst, 0, n). (strings.h, BSD's name for this header, includes it.)
 void bzero(void* dst, size_t n);
 
+__KOS_END_C
 #endif //C_STRING_H

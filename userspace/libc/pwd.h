@@ -1,11 +1,16 @@
 #ifndef C_PWD_H
 #define C_PWD_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // User accounts (posix.c), from KOS's own: root is uid 0, everyone else
 // 1000 and up. Home is /home/<name> (/ for root), the shell /bin/ksh, and
 // there are no passwords to read here (pw_passwd is "x").
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 struct passwd {
     char* pw_name;
@@ -29,4 +34,5 @@ struct passwd* getpwent(void);
 void setpwent(void);
 void endpwent(void);
 
+__KOS_END_C
 #endif //C_PWD_H

@@ -1,6 +1,9 @@
 #ifndef C_SYS_SOCKET_H
 #define C_SYS_SOCKET_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // BSD sockets (socket.c): TCP and UDP over IPv4, as file descriptors, so
 // read, write, close, poll and fcntl's O_NONBLOCK work on them too. A
 // socket binds to a port on this machine (the address is ignored), and
@@ -8,8 +11,12 @@
 // socket. No IPv6, Unix-domain or raw sockets, and socket options are
 // accepted but do nothing.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
+__KOS_END_C
 #include "sys/uio.h"
+__KOS_BEGIN_C
 
 typedef unsigned int socklen_t;
 typedef unsigned short sa_family_t;
@@ -154,4 +161,5 @@ int getsockopt(int fd, int level, int name, void* value, socklen_t* len);
 // Unix sockets (bind to a path) aren't on KOS: socket(AF_UNIX) fails.
 int socketpair(int domain, int type, int protocol, int fds[2]);
 
+__KOS_END_C
 #endif //C_SYS_SOCKET_H

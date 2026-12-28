@@ -1,6 +1,9 @@
 #ifndef C_GL_H
 #define C_GL_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // OpenGL for canvases, drawn by the Mac's GPU, with GLSL and HLSL shaders.
 //
 // It's the classic OpenGL 1.x API (glBegin/glEnd, vertex arrays, the
@@ -88,9 +91,15 @@
 // the texture matrix. Up to 4 lights (GL_LIGHT0-3), Gouraud-shaded,
 // without attenuation or spotlights; glTexEnv is always GL_MODULATE.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include "canvas.h"
+__KOS_BEGIN_C
 
 typedef unsigned int GLenum;
 typedef unsigned int GLbitfield;
@@ -642,4 +651,5 @@ void glUniform1iv(GLint location, GLsizei count, const GLint* v);
 void glUniformMatrix3fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat* m);
 void glUniformMatrix4fv(GLint location, GLsizei count, GLboolean transpose, const GLfloat* m);
 
+__KOS_END_C
 #endif //C_GL_H

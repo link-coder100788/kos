@@ -2,22 +2,79 @@
 #include "syscall.h"
 #include "sys/mman.h"
 
-// What atexit() registered, run by exit() last first.
-static void (*at_exit[32])(void);
-static int at_exit_count;
+// What atexit() and __cxa_atexit() registered (C++'s destructors for its
+// static objects), run by exit() last first: blocks of 32, the newest
+// first, so there's no limit.
+struct at_exit_fn {
+    void (*fn)(void*);
+    void* arg;
+    void* dso;
+    int plain;  // atexit's: called without the argument
+};
+struct at_exit_block {
+    struct at_exit_block* older;
+    int count;
+    struct at_exit_fn fns[32];
+};
+static struct at_exit_block first_block;
+static struct at_exit_block* at_exit_list = &first_block;
 
 void __kos_lock(void);
 void __kos_unlock(void);
 
-int atexit(void (*f)(void)) {
+static int add_at_exit(void (*fn)(void*), void* arg, void* dso, int plain) {
     __kos_lock();
-    int r = -1;
-    if (at_exit_count < 32) {
-        at_exit[at_exit_count++] = f;
-        r = 0;
+    if (at_exit_list->count == 32) {
+        struct at_exit_block* b = alloc(sizeof *b);
+        if (!b) {
+            __kos_unlock();
+            return -1;
+        }
+        b->older = at_exit_list;
+        b->count = 0;
+        at_exit_list = b;
     }
+    at_exit_list->fns[at_exit_list->count++] = (struct at_exit_fn){fn, arg, dso, plain};
     __kos_unlock();
-    return r;
+    return 0;
+}
+
+int atexit(void (*f)(void)) {
+    return add_at_exit((void (*)(void*))f, 0, 0, 1);
+}
+
+// Itanium C++ ABI: what the compiler registers for a static object's
+// destructor. `dso` is __dso_handle; KOS runs them all at exit (dlclose
+// doesn't run a library's early).
+int __cxa_atexit(void (*fn)(void*), void* arg, void* dso) {
+    return add_at_exit(fn, arg, dso, 0);
+}
+
+// The one handle every object file and library shares (the compiler
+// refers to it in __cxa_atexit calls).
+void* __dso_handle = &__dso_handle;
+
+// Runs (and forgets) what's registered, last first: all of it for NULL,
+// else only `dso`'s.
+void __cxa_finalize(void* dso) {
+    for (;;) {
+        __kos_lock();
+        struct at_exit_fn f = {0};
+        int found = 0;
+        for (struct at_exit_block* b = at_exit_list; b && !found; b = b->older) {
+            for (int i = b->count - 1; i >= 0; i--) {
+                if (!b->fns[i].fn || (dso && b->fns[i].dso != dso)) continue;
+                f = b->fns[i];
+                b->fns[i].fn = 0;
+                found = 1;
+                break;
+            }
+        }
+        __kos_unlock();
+        if (!found) return;
+        if (f.plain) ((void (*)(void))f.fn)();
+        else f.fn(f.arg);
+    }
 }
 
 __attribute__((noreturn)) void _Exit(int status) {
@@ -26,7 +83,7 @@ __attribute__((noreturn)) void _Exit(int status) {
 }
 
 __attribute__((noreturn)) void exit(int status) {
-    while (at_exit_count > 0) at_exit[--at_exit_count]();
+    __cxa_finalize(0);
     _Exit(status);
 }
 

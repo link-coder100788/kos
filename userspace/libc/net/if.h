@@ -1,12 +1,17 @@
 #ifndef C_NET_IF_H
 #define C_NET_IF_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // Network interfaces (socket.c). KOS has one, its network card, named
 // "eth0" with index 1. The ioctls that query and configure interfaces on
 // Unix (SIOCGIFCONF and the rest) aren't there: code that checks for them
 // with #ifdef leaves them out.
 
+__KOS_END_C
 #include "../sys/socket.h"
+__KOS_BEGIN_C
 
 #define IF_NAMESIZE 16
 #define IFNAMSIZ IF_NAMESIZE
@@ -66,4 +71,5 @@ char* if_indextoname(unsigned int index, char* buf);
 struct if_nameindex* if_nameindex(void);
 void if_freenameindex(struct if_nameindex* list);
 
+__KOS_END_C
 #endif //C_NET_IF_H

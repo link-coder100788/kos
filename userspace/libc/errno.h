@@ -1,6 +1,9 @@
 #ifndef C_ERRNO_H
 #define C_ERRNO_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Why the last failed call failed (set by the file functions in stdio.h,
 // fcntl.h and unistd.h). strerror(errno) (string.h) says it in words.
 // Each thread has its own.
@@ -100,4 +103,8 @@ int* __errno_location(void);
 #define EOWNERDEAD 130  // a robust mutex's owner died
 #define ENOTRECOVERABLE 131 // the state can't be recovered
 
+// The highest errno value (as on the BSDs; strerror handles any number).
+#define ELAST 131
+
+__KOS_END_C
 #endif //C_ERRNO_H

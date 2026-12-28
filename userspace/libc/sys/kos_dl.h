@@ -1,12 +1,17 @@
 #ifndef C_SYS_KOS_DL_H
 #define C_SYS_KOS_DL_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // How the C library reaches the dynamic linker (/.kos/lib/ld.so, see
 // userspace/ld) for dlopen and the rest of dlfcn.h: once it has loaded a
 // dynamically linked program, the linker points the library's __kos_dl at
 // this table. In a static program __kos_dl stays NULL and dlopen fails.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
 
 struct kos_dl_info;
 
@@ -28,4 +33,5 @@ struct kos_dl_api {
 
 extern const struct kos_dl_api* __kos_dl;
 
+__KOS_END_C
 #endif // C_SYS_KOS_DL_H

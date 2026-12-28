@@ -642,6 +642,14 @@ fn tcc_compile(source_path: &str, source: &str, program: &str) -> (i32, String) 
     run_program(TCC, &alloc::format!("-o {} {}", program, source_path), 30_000)
 }
 
+/// C++ (/programs/cxx_demo, against libc++.dylib, libc++abi.dylib and
+/// libunwind.dylib): exceptions, RTTI, static constructors, threads,
+/// iostreams, std::format, regex, filesystem, random_device.
+fn test_cxx_runs() {
+    let (status, printed) = run_program("/programs/cxx_demo.elf.b64", "", 30_000);
+    assert_eq!((status, printed.as_str()), (0, "c++ ok\n"));
+}
+
 /// Programs share their libraries' pages: six copies of /bin/cat waiting
 /// on a pipe take far less memory than six copies of libc.dylib (about
 /// 100 pages) would.
@@ -2776,6 +2784,7 @@ pub fn run() {
         &test_dynamic_linking,
         &test_tcc_builds_dynamic_programs_and_libraries,
         &test_programs_share_library_pages,
+        &test_cxx_runs,
         &test_packages_are_installed,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,

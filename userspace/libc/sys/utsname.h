@@ -1,6 +1,9 @@
 #ifndef C_SYS_UTSNAME_H
 #define C_SYS_UTSNAME_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // uname: sysname "KOS", nodename the system.hostname setting, release
 // "0.1.0", version "KOS Kernel 0.1.0" and machine "aarch64" (sys.h's
 // uname and utsname_t are the same).
@@ -21,4 +24,5 @@ struct utsname {
 // 0, or -1 for a bad buffer.
 int uname(struct utsname* buf);
 
+__KOS_END_C
 #endif //C_SYS_UTSNAME_H

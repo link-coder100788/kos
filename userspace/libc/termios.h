@@ -1,13 +1,18 @@
 #ifndef C_TERMIOS_H
 #define C_TERMIOS_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Terminal settings (posix.c). KOS's console is always line by line with
 // echo (the shell's line editor does both), so these settings are kept
 // and handed back but change nothing: a program asking for raw mode still
 // gets whole lines. Only the console is a terminal (isatty); for anything
 // else these fail with ENOTTY.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 typedef unsigned int tcflag_t;
 typedef unsigned char cc_t;
@@ -122,4 +127,5 @@ int cfsetispeed(struct termios* t, speed_t speed);
 int cfsetospeed(struct termios* t, speed_t speed);
 int cfsetspeed(struct termios* t, speed_t speed);
 
+__KOS_END_C
 #endif //C_TERMIOS_H

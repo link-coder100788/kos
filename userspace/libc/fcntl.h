@@ -1,6 +1,9 @@
 #ifndef C_FCNTL_H
 #define C_FCNTL_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // open(). KOS reads and writes whole files, so an open file is a copy in
 // memory: opening reads it all, and it's written back once its last
 // descriptor is closed, or the program ends.
@@ -55,4 +58,5 @@ int creat(const char* path, int mode);
 // (EBADF for a closed fd, EINVAL for another command, EMFILE).
 int fcntl(int fd, int cmd, ...);
 
+__KOS_END_C
 #endif //C_FCNTL_H

@@ -1,9 +1,14 @@
 #ifndef C_INTTYPES_H
 #define C_INTTYPES_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // stdint.h, and printf conversions for its types: printf("%" PRIu64, n).
 
+__KOS_END_C
 #include "stdint.h"
+__KOS_BEGIN_C
 
 #define PRId8 "d"
 #define PRId16 "d"
@@ -25,4 +30,5 @@
 #define PRIdMAX "ld"
 #define PRIuMAX "lu"
 
+__KOS_END_C
 #endif //C_INTTYPES_H

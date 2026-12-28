@@ -1,6 +1,9 @@
 #ifndef C_SPAWN_H
 #define C_SPAWN_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Starting another program (process.c). KOS has no fork, so this is the
 // way to run one: it starts beside this one, which carries on, and its id
 // is what waitpid (sys/wait.h) waits for.
@@ -11,7 +14,9 @@
 // descriptors are done (open) or ignored (dup2, close). Its current
 // folder and user are this program's. No attribute flags do anything yet.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 struct kos_file_action {
     char kind;  // 'd' dup2, 'c' close, 'o' open
@@ -61,4 +66,5 @@ int posix_spawnattr_destroy(posix_spawnattr_t* attr);
 int posix_spawnattr_setflags(posix_spawnattr_t* attr, short flags);
 int posix_spawnattr_getflags(const posix_spawnattr_t* attr, short* flags);
 
+__KOS_END_C
 #endif //C_SPAWN_H

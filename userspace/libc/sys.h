@@ -1,6 +1,9 @@
 #ifndef C_SYS_H
 #define C_SYS_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // The KOS C library. clang builds it into the programs in userspace/ and
 // build/libc.a; tcc builds it for the programs it compiles, on KOS and in
 // `make tcc-progs`. So its syscalls all go through kos_syscall (syscall.h,
@@ -56,8 +59,12 @@
 // bug can't hurt the kernel
 // or other programs; it just gets the program killed.
 
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
 
 // ---- process -------------------------------------------------------------
 
@@ -479,4 +486,5 @@ typedef struct utsname utsname_t;
 // Returns 0, or -1 for a bad buffer.
 int uname(struct utsname* buf);
 
+__KOS_END_C
 #endif //C_SYS_H

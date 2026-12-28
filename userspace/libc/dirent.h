@@ -1,11 +1,16 @@
 #ifndef C_DIRENT_H
 #define C_DIRENT_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Reading folders: opendir(), then readdir() until it returns NULL. The
 // listing is taken when the folder is opened, and doesn't include "." or
 // "..".
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 #define DT_UNKNOWN 0
 #define DT_DIR 4
@@ -35,4 +40,5 @@ int closedir(DIR* dir);
 // A listing isn't kept open as a descriptor on KOS: -1 with ENOTSUP.
 int dirfd(DIR* dir);
 
+__KOS_END_C
 #endif //C_DIRENT_H

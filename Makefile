@@ -16,6 +16,7 @@
 #   make user       build the userspace example programs into build/user/
 #   make libc       build the C library into a static library, build/libc.a
 #   make syslibs    build libc.dylib, libz.dylib and the dynamic linker (ld.so)
+#   make cxx        build C++'s runtime: libc++, libc++abi, libunwind (.dylib)
 #   make games      build every game in games/ into build/user/games/
 #   make tcc-libs   build the libraries programs compiled by tcc link with
 #                   (build/tcc-libs/libkos.a and libtcc1.a)
@@ -144,7 +145,7 @@ QEMU = $(QEMU_BIN) \
 	-rtc base=utc -fw_cfg name=opt/kos/utc_offset,string=$(UTC_OFFSET) \
 	$(if $(LOG),-fw_cfg name=opt/kos/log$(comma)string=$(subst $(comma),$(comma)$(comma),$(LOG)))
 
-.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc syslibs packages update repo-serve otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
+.PHONY: all kernel kos pi sdcard run run-gui debug lldb test doc package qemu qemu-web web web-serve user libc syslibs cxx packages update repo-serve otp clean-otp games tcc-libs tcc-progs tcc-kos tcc-disk disk kai kai-setup kai-train kai-upload digit-setup digit-train digit-upload swift swift-lsp clean FORCE
 
 all: kos
 
@@ -323,9 +324,9 @@ USER_CFLAGS := -ffreestanding -Wall -g -ffunction-sections -fdata-sections -I us
 # USER_LINK is what a program links with: $(USER_LIBC) after its sources.
 DYN_CC      := clang -target aarch64-none-elf -fuse-ld=lld -nostdlib \
 	-fPIE -Wl,-pie -Wl,--image-base=0 -Wl,--gc-sections \
-	-Wl,--dynamic-linker=/.kos/lib/ld.so -Wl,--hash-style=both -Wl,-Bdynamic
+	-Wl,--dynamic-linker=/.kos/lib/ld.so -Wl,--hash-style=both -Wl,-Bdynamic -Wl,--eh-frame-hdr
 DYLIB_CC    := clang -target aarch64-none-elf -fuse-ld=lld -nostdlib -fPIC \
-	-Wl,-shared -Wl,--hash-style=both -Wl,-Bdynamic -Wl,--gc-sections
+	-Wl,-shared -Wl,--hash-style=both -Wl,-Bdynamic -Wl,--gc-sections -Wl,--eh-frame-hdr
 # The C library: every .c, .s and .h in userspace/libc and its subfolders,
 # except crti/crtn (empty start files only /bin/tcc links). crt1.c is in:
 # its weak _start calls main() for a program that has no _start of its own.
@@ -348,13 +349,26 @@ USER_LIBC     := $(CRT1) $(LIBC_DYLIB)
 # zlib (ports/zlib), unchanged, as a library too: /.kos/lib/libz.dylib,
 # with its headers in /.kos/include. pkg uses it.
 ZLIB_DYLIB    := $(BUILD)/libz.dylib
+# C++'s runtime (ports/libcxx, LLVM's): libc++, libc++abi and libunwind,
+# each a library in /.kos/lib. See "C++" below.
+CXX_DYLIBS    := $(BUILD)/libc++.dylib $(BUILD)/libc++abi.dylib $(BUILD)/libunwind.dylib
 # Laid out as on the disk (stripped).
 SYSLIB_DISK   := $(USER_OUT)/disk/.kos/lib
 SYSLIBS       := $(SYSLIB_DISK)/libc.dylib $(SYSLIB_DISK)/ld.so $(SYSLIB_DISK)/libz.dylib \
-	$(USER_OUT)/disk/.kos/include/zlib.h $(USER_OUT)/disk/.kos/include/zconf.h
+	$(USER_OUT)/disk/.kos/include/zlib.h $(USER_OUT)/disk/.kos/include/zconf.h \
+	$(patsubst $(BUILD)/%,$(SYSLIB_DISK)/%,$(CXX_DYLIBS))
+# How C++ programs are compiled and what they link (see "C++" below).
+CXX_INC       := $(BUILD)/cxx/include
+CLANG_RES     := $(shell clang -print-resource-dir 2>/dev/null)
+CXX_SYS       := -nostdinc -isystem $(CXX_INC)/c++/v1 -isystem $(CXX_INC) -isystem userspace/libc -isystem $(CLANG_RES)/include
+CXX_HEADERS   := $(CXX_INC)/c++/v1/__config_site
+USER_CXX      := clang++ -target aarch64-none-elf -fuse-ld=lld -nostdlib -nostdinc++ $(CXX_SYS) -std=c++23 \
+	-fPIE -Wl,-pie -Wl,--image-base=0 -Wl,--gc-sections -funwind-tables \
+	-Wl,--dynamic-linker=/.kos/lib/ld.so -Wl,--hash-style=both -Wl,-Bdynamic -Wl,--eh-frame-hdr
+USER_CXXLIBS  := $(CRT1) $(CXX_DYLIBS) $(LIBC_DYLIB)
 # Every .c / .s file in userspace/prog is a program. C programs link the libc,
 # build/libc.a (made further down), so they only get the parts they use.
-USER_SRC    := $(wildcard userspace/prog/*.c userspace/prog/*.s)
+USER_SRC    := $(wildcard userspace/prog/*.c userspace/prog/*.s userspace/prog/*.cpp)
 USER_PROGS  := $(patsubst userspace/prog/%,$(USER_OUT)/%.elf,$(basename $(USER_SRC)))
 USER_B64    := $(patsubst $(USER_OUT)/%,$(USER_OUT)/disk/programs/%.b64,$(USER_PROGS))
 # The system commands in userspace/cmd (/bin on the disk) are built further
@@ -382,6 +396,9 @@ $(USER_OUT)/disk/programs/lib/%.dylib: $(USER_OUT)/lib/%.dylib
 
 $(USER_OUT)/dl_demo.elf: userspace/prog/dl_demo.c $(USER_OUT)/lib/libdemotls.dylib $(USER_LIBC) $(LIBC_H) | $(USER_OUT)
 	$(DYN_CC) $(USER_CFLAGS) -Wl,--export-dynamic -Wl,-rpath,'$$ORIGIN/lib' -o $@ $< $(USER_OUT)/lib/libdemotls.dylib $(USER_LIBC)
+
+$(USER_OUT)/%.elf: userspace/prog/%.cpp $(USER_CXXLIBS) $(CXX_HEADERS) $(LIBC_H) | $(USER_OUT)
+	$(USER_CXX) -Wall -g -O2 -o $@ $< $(USER_CXXLIBS)
 
 $(USER_OUT)/%.elf: userspace/prog/%.s | $(USER_OUT)
 	$(USER_CC) -o $@ $<
@@ -464,6 +481,80 @@ $(ZLIB_DYLIB): $(ZLIB_OBJS) $(LIBC_DYLIB)
 $(USER_OUT)/disk/.kos/include/%.h: ports/zlib/src/%.h
 	@mkdir -p $(@D)
 	cp $< $@
+
+# ---- C++ ------------------------------------------------------------------
+# LLVM 21's C++ runtime (ports/libcxx, unchanged but for "KOS patch"
+# lines; see ports/libcxx/KOS.md), built against KOS's C library:
+#   libunwind.dylib   walks the stack for exceptions (finding each object's
+#                     unwind tables with dl_iterate_phdr)
+#   libc++abi.dylib   exceptions, RTTI, operator new/delete, thread-safe statics
+#   libc++.dylib      the standard library (iostreams, containers, threads,
+#                     <filesystem>, <regex>, <random>...)
+# libc++'s headers, with KOS's __config_site, are laid out in
+# build/cxx/include; programs compile against them (USER_CXX) and link
+# USER_CXXLIBS. Wide characters (wchar_t streams and strings) are off.
+
+CXX_SRC       := ports/libcxx
+CXX_OBJ       := $(BUILD)/cxx/obj
+CXX_HDR_SRC   := $(shell find $(CXX_SRC)/libcxx/include $(CXX_SRC)/libcxxabi/include $(CXX_SRC)/libunwind/include $(CXX_SRC)/kos -type f 2>/dev/null)
+CXX_LIB_CC    = -target aarch64-none-elf -fPIC -O2 -g -ffunction-sections -fdata-sections -funwind-tables $(CXX_SYS)
+
+UNWIND_SRC    := libunwind.cpp Unwind-EHABI.cpp Unwind-seh.cpp UnwindLevel1.c UnwindLevel1-gcc-ext.c Unwind-sjlj.c Unwind-wasm.c UnwindRegistersRestore.S UnwindRegistersSave.S
+UNWIND_OBJS   := $(patsubst %,$(CXX_OBJ)/unwind/%.o,$(UNWIND_SRC))
+UNWIND_FLAGS  := -D_LIBUNWIND_IS_NATIVE_ONLY -I $(CXX_SRC)/libunwind/include
+CXXABI_SRC    := cxa_aux_runtime cxa_default_handlers cxa_demangle cxa_exception_storage cxa_guard cxa_handlers \
+	cxa_vector cxa_virtual stdlib_exception stdlib_stdexcept stdlib_typeinfo abort_message fallback_malloc \
+	private_typeinfo stdlib_new_delete cxa_exception cxa_personality cxa_thread_atexit
+CXXABI_OBJS   := $(patsubst %,$(CXX_OBJ)/abi/%.o,$(CXXABI_SRC))
+CXXABI_FLAGS  := -D_LIBCXXABI_BUILDING_LIBRARY -D_LIBCPP_BUILDING_LIBRARY -I $(CXX_SRC)/libcxxabi/include \
+	-I $(CXX_SRC)/libcxx/src -nostdinc++ -std=c++23 -fvisibility-inlines-hidden -fstrict-aliasing
+LIBCXX_SRC    := algorithm any bind call_once charconv chrono error_category exception expected \
+	filesystem/filesystem_clock filesystem/filesystem_error filesystem/path functional hash memory \
+	memory_resource new_handler new_helpers optional print random_shuffle ryu/d2fixed ryu/d2s ryu/f2s \
+	stdexcept string system_error typeinfo valarray variant vector verbose_abort atomic barrier \
+	condition_variable_destructor condition_variable future mutex_destructor mutex shared_mutex thread \
+	random fstream ios ios.instantiations iostream locale ostream regex strstream \
+	filesystem/directory_entry filesystem/directory_iterator filesystem/operations filesystem/int128_builtins
+LIBCXX_OBJS   := $(patsubst %,$(CXX_OBJ)/cxx/%.o,$(LIBCXX_SRC))
+# LIBCXX_BUILDING_LIBCXXABI: libc++abi has std::exception and new/delete.
+LIBCXX_FLAGS  := -D_LIBCPP_BUILDING_LIBRARY -DLIBCXX_BUILDING_LIBCXXABI -D_LIBCPP_DISABLE_NEW_DELETE_DEFINITIONS \
+	-I $(CXX_SRC)/libcxx/src -I $(CXX_SRC)/libcxxabi/include -I $(CXX_SRC)/llvm-libc -nostdinc++ -std=c++23 \
+	-fvisibility-inlines-hidden -fvisibility=hidden -Wno-user-defined-literals
+CXX_LINK       = $(DYLIB_CC) -Wl,-soname,$(@F) -Wl,-z,defs -o $@
+
+# The headers, laid out for programs: libc++'s, with KOS's __config_site
+# and __assertion_handler, libc++abi's, and libunwind's (unwind.h).
+$(CXX_HEADERS): $(CXX_HDR_SRC)
+	rm -rf $(CXX_INC)
+	mkdir -p $(CXX_INC)/c++/v1
+	rsync -a --exclude='*.in' $(CXX_SRC)/libcxx/include/ $(CXX_INC)/c++/v1/
+	cp $(CXX_SRC)/kos/__config_site $(CXX_SRC)/kos/__assertion_handler $(CXX_SRC)/libcxxabi/include/*.h $(CXX_INC)/c++/v1/
+	rsync -a $(CXX_SRC)/libunwind/include/ $(CXX_INC)/
+
+$(CXX_OBJ)/unwind/%.cpp.o: $(CXX_SRC)/libunwind/src/%.cpp $(CXX_HEADERS) $(LIBC_H)
+	@mkdir -p $(@D)
+	clang++ $(CXX_LIB_CC) $(UNWIND_FLAGS) -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -c $< -o $@
+$(CXX_OBJ)/unwind/%.c.o: $(CXX_SRC)/libunwind/src/%.c $(CXX_HEADERS) $(LIBC_H)
+	@mkdir -p $(@D)
+	clang $(CXX_LIB_CC) $(UNWIND_FLAGS) -std=c99 -fexceptions -c $< -o $@
+$(CXX_OBJ)/unwind/%.S.o: $(CXX_SRC)/libunwind/src/%.S $(CXX_HEADERS)
+	@mkdir -p $(@D)
+	clang $(CXX_LIB_CC) $(UNWIND_FLAGS) -c $< -o $@
+$(CXX_OBJ)/abi/%.o: $(CXX_SRC)/libcxxabi/src/%.cpp $(CXX_HEADERS) $(LIBC_H)
+	@mkdir -p $(@D)
+	clang++ $(CXX_LIB_CC) $(CXXABI_FLAGS) -c $< -o $@
+$(CXX_OBJ)/cxx/%.o: $(CXX_SRC)/libcxx/src/%.cpp $(CXX_HEADERS) $(LIBC_H)
+	@mkdir -p $(@D)
+	clang++ $(CXX_LIB_CC) $(LIBCXX_FLAGS) -c $< -o $@
+
+$(BUILD)/libunwind.dylib: $(UNWIND_OBJS) $(LIBC_DYLIB)
+	$(CXX_LINK) $^
+$(BUILD)/libc++abi.dylib: $(CXXABI_OBJS) $(BUILD)/libunwind.dylib $(LIBC_DYLIB)
+	$(CXX_LINK) $^
+$(BUILD)/libc++.dylib: $(LIBCXX_OBJS) $(BUILD)/libc++abi.dylib $(BUILD)/libunwind.dylib $(LIBC_DYLIB)
+	$(CXX_LINK) $^
+
+cxx: $(CXX_DYLIBS)
 
 syslibs: $(SYSLIBS)
 
@@ -710,7 +801,7 @@ $(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
 # extensions in CMD_EXTS, a CMD_LANG_.<ext> for each, and its CMD_DEPS_<lang>
 # and CMD_BUILD_<lang> (the recipe, making $@ from $^).
 
-CMD_EXTS     := c s S swift rs v ex gleam
+CMD_EXTS     := c s S cpp swift rs v ex gleam
 CMD_LANG_.c  := c
 CMD_LANG_.s  := c
 CMD_LANG_.S  := c
@@ -719,6 +810,7 @@ CMD_LANG_.rs := rust
 CMD_LANG_.v  := v
 CMD_LANG_.ex := elixir
 CMD_LANG_.gleam := gleam
+CMD_LANG_.cpp := cxx
 
 CMD_DEPS_c   := $(USER_LIBC) $(LIBC_H)
 CMD_BUILD_c   = $(DYN_CC) $(USER_CFLAGS) $(CMD_CFLAGS_$(basename $(@F))) -o $@ $(filter %.c %.s %.S,$^) $(CMD_LIBS_$(basename $(@F))) $(USER_LIBC)
@@ -726,6 +818,10 @@ CMD_BUILD_c   = $(DYN_CC) $(USER_CFLAGS) $(CMD_CFLAGS_$(basename $(@F))) -o $@ $
 # CMD_LIBS_<name> (and the flags their headers need in CMD_CFLAGS_<name>).
 CMD_LIBS_pkg   := $(ZLIB_DYLIB)
 CMD_CFLAGS_pkg := -I ports/zlib/src
+
+# C++: linked with libc++ (and libc++abi, libunwind) and the C library.
+CMD_DEPS_cxx := $(USER_CXXLIBS) $(CXX_HEADERS) $(LIBC_H)
+CMD_BUILD_cxx = $(USER_CXX) -Wall -g -O2 -o $@ $(filter %.cpp,$^) $(USER_CXXLIBS)
 
 CMD_DEPS_swift := $(FW_LIBS) $(USER_LIBC)
 define CMD_BUILD_swift

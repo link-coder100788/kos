@@ -1,6 +1,9 @@
 #ifndef C_SYS_MMAN_H
 #define C_SYS_MMAN_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // Memory mappings (posix.c). Every mapping is anonymous memory in its own
 // region of the program's address space (60 GiB of room, between the heap
 // and the stack), and its pages are only given memory when first touched,
@@ -12,7 +15,9 @@
 // page that has been touched can be read and written, whatever mprotect
 // says later, and PROT_EXEC pages can run code.
 
+__KOS_END_C
 #include "sys/types.h"
+__KOS_BEGIN_C
 
 #define PROT_NONE 0
 #define PROT_READ 1
@@ -80,4 +85,5 @@ static inline struct __kos_aligned* __kos_aligned_header(void* p) {
     return h->magic == __KOS_ALIGNED_MAGIC ? h : 0;
 }
 
+__KOS_END_C
 #endif //C_SYS_MMAN_H

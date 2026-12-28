@@ -1,6 +1,9 @@
 #ifndef C_TERM_H
 #define C_TERM_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Terminal capabilities (terminfo and termcap), terminfo.c. KOS has one
 // kind of terminal, its console, which the Terminal window and the serial
 // port both show, so there's no terminfo database: setupterm and tgetent
@@ -54,4 +57,5 @@ int tgetnum(const char* id);
 char* tgetstr(const char* id, char** area);
 char* tgoto(const char* cap, int col, int row);
 
+__KOS_END_C
 #endif //C_TERM_H

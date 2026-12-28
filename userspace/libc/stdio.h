@@ -1,6 +1,9 @@
 #ifndef C_STDIO_H
 #define C_STDIO_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Formatted output, and FILE streams. (sys.h has whole-file helpers too:
 // fs_read_all, fs_write, fs_append.)
 //
@@ -23,8 +26,15 @@
 // arguments), and the length modifiers hh h l ll z j t. There's no %n and
 // no L (long double): an unknown conversion is printed as it is.
 
+__KOS_END_C
 #include <stdarg.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
+__KOS_END_C
+#include "sys/types.h"
+__KOS_BEGIN_C
 
 // ---- formatted output ---------------------------------------------------------
 // Each returns the number of bytes it produced.
@@ -150,6 +160,8 @@ size_t fwrite(const void* buf, size_t size, size_t n, FILE* f);
 // The next byte, as an unsigned char's value, or EOF at the end or on an
 // error.
 int fgetc(FILE* f);
+// getc is fgetc (a function, for C++'s <cstdio>, and a macro).
+int getc(FILE* f);
 #define getc fgetc
 // fgetc(stdin).
 int getchar(void);
@@ -161,6 +173,7 @@ int ungetc(int c, FILE* f);
 char* fgets(char* buf, int size, FILE* f);
 // Writes the byte c. Returns it, or EOF.
 int fputc(int c, FILE* f);
+int putc(int c, FILE* f);
 #define putc fputc
 // Writes s (without a newline, unlike puts). 0, or EOF.
 int fputs(const char* s, FILE* f);
@@ -174,6 +187,9 @@ int vfprintf(FILE* f, const char* format, va_list args);
 int fseek(FILE* f, long offset, int whence);
 // The position, or -1.
 long ftell(FILE* f);
+// fseek and ftell with off_t offsets (the same: off_t is 64 bits).
+int fseeko(FILE* f, off_t offset, int whence);
+off_t ftello(FILE* f);
 // fseek(f, 0, SEEK_SET), and clears the error flag too.
 void rewind(FILE* f);
 // Whether a read hit the end / anything failed (nonzero if so); clearerr
@@ -193,4 +209,5 @@ int remove(const char* path);
 // for a folder) already there. 0, or -1 with errno set.
 int rename(const char* from, const char* to);
 
+__KOS_END_C
 #endif //C_STDIO_H

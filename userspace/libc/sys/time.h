@@ -1,10 +1,15 @@
 #ifndef C_SYS_TIME_H
 #define C_SYS_TIME_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // The time, to the millisecond: the clock chip's time at the first call,
 // moved on by the uptime counter since, so it never goes backwards.
 
+__KOS_END_C
 #include "../time.h"
+__KOS_BEGIN_C
 
 struct timeval {
     time_t tv_sec;
@@ -15,6 +20,9 @@ struct timeval {
 // milliseconds). `tz` is ignored (pass NULL). Returns 0, or -1 if the
 // clock can't be read.
 int gettimeofday(struct timeval* tv, void* tz);
+// KOS's files keep their own times, which programs can't set: utimes
+// fails with ENOENT if path doesn't exist, and ENOTSUP if it does (file.c).
+int utimes(const char* path, const struct timeval times[2]);
 
 // Interval timers (posix.c). Only ITIMER_REAL is here: it sends SIGALRM
 // when it_value has passed, then every it_interval (if not zero). It's
@@ -31,6 +39,9 @@ int setitimer(int which, const struct itimerval* value, struct itimerval* old);
 int getitimer(int which, struct itimerval* value);
 
 // As on most Unix systems, sys/time.h also gives select (sys/select.h).
+__KOS_END_C
 #include "select.h"
+__KOS_BEGIN_C
 
+__KOS_END_C
 #endif //C_SYS_TIME_H

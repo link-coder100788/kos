@@ -435,6 +435,7 @@ mod fds {
     pub const RECVMSG: u64 = 28;     // (fd, buf, max, int fds[max_fds + 1], max_fds | dont_wait << 32) -> bytes read; fds sent with them are added and written to fds, then -1 (or -2 if some didn't fit and were closed)
     pub const OPENPTY: u64 = 29;     // (int[2]) -> 0; a new pseudo-terminal: [0] its master, [1] its slave (see pty)
     pub const TTY_CTL: u64 = 30;     // (fd, op, arg) -> see TTY_*; a terminal's (the console's or a pty's) other settings
+    pub const PATH: u64 = 31;        // (fd, buf, max) -> the length of the open file's absolute path (fchmod)
 
     // TTY_CTL's ops.
     pub const TTY_GET_SIZE: u64 = 0;    // (u16 out[4]) -> 0; rows, columns, x and y pixels
@@ -444,7 +445,7 @@ mod fds {
     pub const TTY_MAKE_CTTY: u64 = 4;   // -> 0; the calling session leader's controlling terminal from now on (TIOCSCTTY)
     pub const TTY_NUMBER: u64 = 5;      // -> a pty's number (/dev/pts/N); fails for the console
 
-    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH, SET_CLOEXEC, GET_CLOEXEC, SOCKETPAIR, SENDMSG, RECVMSG, OPENPTY, TTY_CTL);
+    const_unique!(OPEN, READ, WRITE, CLOSE, SEEK, DUP2, DUP, PIPE, ISATTY, FSTAT, SOCKET, BIND, LISTEN, CONNECT, ACCEPT, SENDTO, RECVFROM, SOCKNAME, POLL, SHUTDOWN, TRUNCATE, TCGETATTR, TCSETATTR, TCFLUSH, SET_CLOEXEC, GET_CLOEXEC, SOCKETPAIR, SENDMSG, RECVMSG, OPENPTY, TTY_CTL, PATH);
 }
 
 /// An IPv4 address as a number (a << 24 | b << 16 | c << 8 | d), as text.
@@ -697,6 +698,18 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
                 }
             }
         }
+        fds::PATH => get(frame[0]).and_then(|f| {
+            let path = f.file_path().ok_or_else(|| "not a file".to_string())?;
+            let max = frame[2] as usize;
+            if max > 0 {
+                if !user_ok(frame, frame[1], max, 1) {
+                    return Err("bad buffer".to_string());
+                }
+                let n = path.len().min(max);
+                unsafe { core::ptr::copy_nonoverlapping(path.as_ptr(), frame[1] as *mut u8, n) };
+            }
+            Ok(path.len() as u64)
+        }),
         fds::TTY_CTL => get(frame[0]).and_then(|f| {
             if !f.is_terminal() {
                 return Err("not a terminal".to_string());

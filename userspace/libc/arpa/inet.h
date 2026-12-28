@@ -1,9 +1,14 @@
 #ifndef C_ARPA_INET_H
 #define C_ARPA_INET_H
 
+#include "../__kos_c.h"
+__KOS_BEGIN_C
+
 // IPv4 addresses as text (socket.c).
 
+__KOS_END_C
 #include "../netinet/in.h"
+__KOS_BEGIN_C
 
 // "a.b.c.d" as an address (network order), or INADDR_NONE.
 in_addr_t inet_addr(const char* text);
@@ -17,4 +22,5 @@ int inet_pton(int af, const char* text, void* out);
 // AF_INET only: buf, or NULL (ENOSPC, EAFNOSUPPORT).
 const char* inet_ntop(int af, const void* addr, char* buf, socklen_t size);
 
+__KOS_END_C
 #endif //C_ARPA_INET_H

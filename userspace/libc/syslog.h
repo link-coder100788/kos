@@ -1,11 +1,16 @@
 #ifndef C_SYSLOG_H
 #define C_SYSLOG_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // The system log (posix.c). KOS has no log daemon: syslog writes the
 // message to the program's stderr, as "ident: message", one line each.
 // Priorities and facilities are accepted and only filter by setlogmask.
 
+__KOS_END_C
 #include <stdarg.h>
+__KOS_BEGIN_C
 
 // Priorities, most urgent first.
 #define LOG_EMERG 0
@@ -51,4 +56,5 @@ void closelog(void);
 // mask. 0 leaves it as it is.
 int setlogmask(int mask);
 
+__KOS_END_C
 #endif //C_SYSLOG_H

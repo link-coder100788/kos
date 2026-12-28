@@ -1,6 +1,9 @@
 #ifndef C_CANVAS_H
 #define C_CANVAS_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Canvases: windows you draw pixels into, for graphics and games.
 //
 // Draw into the canvas's pixel buffer with the functions below (or by
@@ -22,8 +25,12 @@
 //
 // See userspace/prog/canvas_demo.c for a complete program.
 
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include "sys.h"
+__KOS_BEGIN_C
 
 typedef struct {
     long id;
@@ -134,4 +141,5 @@ int canvas_text(canvas_t* c, int x, int y, const char* text, uint32_t color, int
 // How wide canvas_text would draw `text` (its widest line).
 int canvas_text_width(const char* text, int scale);
 
+__KOS_END_C
 #endif //C_CANVAS_H

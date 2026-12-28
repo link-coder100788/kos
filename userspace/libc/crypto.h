@@ -1,12 +1,19 @@
 #ifndef C_CRYPTO_H
 #define C_CRYPTO_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Hashes, MACs and authenticated encryption, done by the kernel (the same
 // code its HTTPS uses). For random keys and nonces, see random_bytes() in
 // sys.h. On failure these return -1, and last_error() says why.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
+__KOS_END_C
 #include <stdint.h>
+__KOS_BEGIN_C
 
 #define SHA256_LEN 32
 #define SHA512_LEN 64
@@ -92,4 +99,5 @@ size_t base64_encode(char* out, const void* data, size_t len);
 // bytes it decoded, or -1 if the text isn't base64.
 long base64_decode(uint8_t* out, const char* text, size_t len);
 
+__KOS_END_C
 #endif //C_CRYPTO_H

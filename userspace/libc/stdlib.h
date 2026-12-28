@@ -1,15 +1,22 @@
 #ifndef C_STDLIB_H
 #define C_STDLIB_H
 
+#include "__kos_c.h"
+__KOS_BEGIN_C
+
 // Memory, number parsing, sorting, random numbers, environment variables,
 // and ending the program.
 
+__KOS_END_C
 #include <stddef.h>
+__KOS_BEGIN_C
 // sys.h (KOS's own functions: alloc, spawn, fd_*...) comes along, unless
 // KOS_STANDARD_HEADERS is defined: software ported from elsewhere may use
 // those names itself (ports/otp/kos-clang defines it).
 #ifndef KOS_STANDARD_HEADERS
+__KOS_END_C
 #include "sys.h"
+__KOS_BEGIN_C
 #endif
 
 // ---- memory ------------------------------------------------------------------
@@ -83,6 +90,18 @@ int system(const char* command);
 int abs(int x);
 long labs(long x);
 long long llabs(long long x);
+// The quotient and remainder of n / d (locale.c).
+typedef struct { int quot, rem; } div_t;
+typedef struct { long quot, rem; } ldiv_t;
+typedef struct { long long quot, rem; } lldiv_t;
+div_t div(int n, int d);
+ldiv_t ldiv(long n, long d);
+lldiv_t lldiv(long long n, long long d);
+
+// quick_exit: ends the program with `status` after calling what
+// at_quick_exit registered (last first), but not atexit's (locale.c).
+__attribute__((noreturn)) void quick_exit(int status);
+int at_quick_exit(void (*f)(void));
 
 // Parse an integer at the start of s: any spaces, an optional + or -,
 // then digits in `base` (2-36; letters are digits from 10, either case).
@@ -103,6 +122,17 @@ double strtod(const char* s, char** end);
 // strtod, then made a float / long double (so only double's precision).
 float strtof(const char* s, char** end);
 long double strtold(const char* s, char** end);
+// The same, given a locale (every one is "C": see locale.h; locale.c).
+__KOS_END_C
+#include "__locale_t.h"
+__KOS_BEGIN_C
+long strtol_l(const char* s, char** end, int base, locale_t l);
+unsigned long strtoul_l(const char* s, char** end, int base, locale_t l);
+long long strtoll_l(const char* s, char** end, int base, locale_t l);
+unsigned long long strtoull_l(const char* s, char** end, int base, locale_t l);
+double strtod_l(const char* s, char** end, locale_t l);
+float strtof_l(const char* s, char** end, locale_t l);
+long double strtold_l(const char* s, char** end, locale_t l);
 // strtol(s, NULL, 10) / strtod(s, NULL): 0 if s doesn't start with one.
 int atoi(const char* s);
 long atol(const char* s);
@@ -159,4 +189,5 @@ int rand_range(int lo, int hi);
 // (random_bytes in sys.h), good for keys. Can't fail.
 void arc4random_buf(void* buf, size_t len);
 
+__KOS_END_C
 #endif //C_STDLIB_H
