@@ -10,10 +10,11 @@
 //! The lock masks IRQs, so the heap can call in while holding its own lock
 //! (which also masks IRQs) without a preempted task ever holding this one.
 
-use crate::mm::layout::{PAGE_SIZE, RAM_END, RAM_START, phys_to_virt};
+use crate::mm::layout::{PAGE_SIZE, RAM_MAX, RAM_START, phys_to_virt, ram_end};
 use crate::std::lock::irq_mutex::IrqMutex;
 
-const FRAME_COUNT: usize = (RAM_END - RAM_START) / PAGE_SIZE;
+// Room for the most RAM there can be; frames past ram_end() stay used.
+const FRAME_COUNT: usize = (RAM_MAX - RAM_START) / PAGE_SIZE;
 const WORDS: usize = FRAME_COUNT / 64;
 
 struct FrameAllocator {
@@ -87,7 +88,7 @@ impl FrameAllocator {
     }
 
     fn free(&mut self, pa: usize) {
-        assert!(pa % PAGE_SIZE == 0 && (RAM_START..RAM_END).contains(&pa), "freeing bad frame {:#x}", pa);
+        assert!(pa % PAGE_SIZE == 0 && (RAM_START..ram_end()).contains(&pa), "freeing bad frame {:#x}", pa);
         let frame = frame_of(pa);
         assert!(self.is_used(frame), "double free of frame {:#x}", pa);
         self.set(frame, false);
@@ -115,11 +116,12 @@ impl FrameAllocator {
 pub fn init(first_free: usize) {
     let mut frames = FRAMES.lock();
     let first = frame_of((first_free + PAGE_SIZE - 1) & !(PAGE_SIZE - 1));
-    for f in first..FRAME_COUNT {
+    let last = frame_of(ram_end());
+    for f in first..last {
         frames.set(f, false);
     }
-    frames.free = FRAME_COUNT - first;
-    frames.hint = WORDS - 1;
+    frames.free = last - first;
+    frames.hint = (last - 1) / 64;
 }
 
 /// Allocates one frame. Contents are undefined.
@@ -154,7 +156,7 @@ pub fn free(pa: usize) {
 /// For the heap: takes the `count` frames starting at `pa` if they're all
 /// free, and returns whether it did.
 pub fn claim(pa: usize, count: usize) -> bool {
-    if pa % PAGE_SIZE != 0 || pa < RAM_START || pa + count * PAGE_SIZE > RAM_END {
+    if pa % PAGE_SIZE != 0 || pa < RAM_START || pa + count * PAGE_SIZE > ram_end() {
         return false;
     }
     let mut frames = FRAMES.lock();
@@ -184,7 +186,7 @@ pub fn release(pa: usize, count: usize) {
 /// How many bytes are free in one piece starting at `pa`: how far the heap
 /// could grow from there right now.
 pub fn free_bytes_at(pa: usize) -> usize {
-    if pa % PAGE_SIZE != 0 || !(RAM_START..RAM_END).contains(&pa) {
+    if pa % PAGE_SIZE != 0 || !(RAM_START..ram_end()).contains(&pa) {
         return 0;
     }
     FRAMES.lock().free_run(frame_of(pa)) * PAGE_SIZE
@@ -192,5 +194,5 @@ pub fn free_bytes_at(pa: usize) -> usize {
 
 /// (free frames, total frames)
 pub fn stats() -> (usize, usize) {
-    (FRAMES.lock().free, FRAME_COUNT)
+    (FRAMES.lock().free, (ram_end() - RAM_START) / PAGE_SIZE)
 }

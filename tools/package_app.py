@@ -183,7 +183,7 @@ if [ ! -f "$data/kos.conf" ]; then
 # no random numbers under it yet, so HTTPS and sshd don't work.
 ACCEL=tcg
 SMP=5
-MEM=512M
+MEM=2G
 # Ports on this Mac passed through to KOS, as QEMU hostfwd rules separated
 # by spaces. 127.0.0.1 keeps them to this Mac: ssh -p 2222 me@localhost
 # reaches sshd (start it in KOS with `bg sshd`).
@@ -196,7 +196,7 @@ FULL_SCREEN=0
 LOG=
 CONF
 fi
-ACCEL=tcg SMP=5 MEM=512M FWD="" DISPLAY_DEV=virtio-gpu FULL_SCREEN=0 LOG=
+ACCEL=tcg SMP=5 MEM=2G FWD="" DISPLAY_DEV=virtio-gpu FULL_SCREEN=0 LOG=
 . "$data/kos.conf"
 
 # QEMU locks the disk, so a second KOS would only fail (and the disk

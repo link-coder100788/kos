@@ -20,8 +20,8 @@ The sources are unchanged except for lines marked "KOS patch":
   path, as on Windows, since KOS has no directory descriptors (`openat`).
 
 `kos/` holds what CMake would otherwise generate: `__config_site` (threads,
-localization, filesystem and `random_device` on; wide characters off, since
-KOS's C library has little of `wchar.h`; `__KOS__` defined) and
+localization, filesystem, `random_device` and wide characters on;
+`__KOS__` defined) and
 `__assertion_handler`.
 
 The Makefile (its "C++" section) builds three libraries, which go in
@@ -39,7 +39,10 @@ POSIX 2008's `locale_t` API with the one "C" locale (`locale.c`), `__cxa_atexit`
 and `__dso_handle` (static destructors), the `__lttf2` family of `long double`
 comparisons, `fseeko`/`ftello`, `fchmod`, `utimes`/`statvfs` (which say
 ENOTSUP), `div`/`ldiv`/`lldiv`, `quick_exit`, `getentropy`, `strerror_r`,
-`st_mtim`-style times in `struct stat`, and `_POSIX_TIMERS`. The kernel gained
+`st_mtim`-style times in `struct stat`, `_POSIX_TIMERS`, and the rest of
+`wchar.h` (`wide.c`: wide strings, `wcsto*`, `swprintf`/`wprintf` and the
+`wscanf` family, wide I/O over UTF-8, `wcsftime`, `mbsnrtowcs`, the
+`isw*_l` functions; `printf`'s `%ls`/`%lc`). The kernel gained
 `/dev/urandom` (for `std::random_device`) and the open-file path call `fchmod`
 uses. The dynamic linker learnt TLS relocations without a symbol
 (libc++abi's per-thread exception state).

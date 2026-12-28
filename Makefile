@@ -74,7 +74,9 @@ LOG      ?=
 DISK     ?= disk.img
 # Core 0 boots; cores 1-2 run the thread queue, cores 3-4 the async executor.
 SMP      ?= 5
-MEM      ?= 512M
+# RAM: 2 GiB, the least a Raspberry Pi 5 has (KOS reads what it got from
+# the device tree; QEMU's virt board, as KOS runs it, takes up to 3G).
+MEM      ?= 2G
 # QEMU display backend for run-gui: cocoa on macOS, gtk or sdl on Linux.
 # zoom-to-fit scales KOS's screen (its size is display.resolution in
 # Settings) to the window: resize it, or go full screen, and KOS grows
@@ -492,7 +494,7 @@ $(USER_OUT)/disk/.kos/include/%.h: ports/zlib/src/%.h
 #                     <filesystem>, <regex>, <random>...)
 # libc++'s headers, with KOS's __config_site, are laid out in
 # build/cxx/include; programs compile against them (USER_CXX) and link
-# USER_CXXLIBS. Wide characters (wchar_t streams and strings) are off.
+# USER_CXXLIBS.
 
 CXX_SRC       := ports/libcxx
 CXX_OBJ       := $(BUILD)/cxx/obj

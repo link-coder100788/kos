@@ -6,7 +6,8 @@
 // addressing (adrp, bl) until the MMU is on, then jumps up to the real
 // (high) address of the Rust entry point.
 //
-// boot_l1 maps the first 2 GiB twice: identity through TTBR0 (so the next
+// boot_l1 maps the first 4 GiB twice (QEMU: MMIO, then up to 3 GiB of RAM;
+// the Pi 5: its first 2 GiB): identity through TTBR0 (so the next
 // instruction after enabling the MMU still fetches) and at KERNEL_OFFSET
 // through TTBR1. mm::vm::init later replaces it with fine-grained tables.
 // On the Pi 5 (PI5 is set by arch/mod.rs) it also maps the GiBs holding
@@ -107,5 +108,7 @@ boot_l1:
     .quad 0x0000001c00000401    // GiB 112: RP1 (the GPIO 14/15 UART), mm::layout::MMIO
     .fill 399, 8, 0
 .else
-    .fill 510, 8, 0
+    .quad 0x0000000080000705    // 2-3 GiB: RAM (with more than 1 GiB of it)
+    .quad 0x00000000c0000705    // 3-4 GiB: RAM (with more than 2 GiB)
+    .fill 508, 8, 0
 .endif

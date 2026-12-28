@@ -1,3 +1,4 @@
+#include "wchar.h"
 #include "stdio.h"
 #include "string.h"
 #include "sys.h"
@@ -271,11 +272,44 @@ static void format(out_t* o, const char* f, va_list args) {
                 break;
             }
             case 'c': {
+                if (length == 1) {
+                    // %lc: a wide character, as UTF-8.
+                    char u[4];
+                    mbstate_t st = {0};
+                    size_t k = wcrtomb(u, (wchar_t)va_arg(args, wint_t), &st);
+                    if (k == (size_t)-1) u[0] = '?', k = 1;
+                    emit(o, &sp, "", u, (int)k, 0);
+                    break;
+                }
                 char c = (char)va_arg(args, int);
                 emit(o, &sp, "", &c, 1, 0);
                 break;
             }
             case 's': {
+                if (length == 1) {
+                    // %ls: a wide string, as UTF-8 (a precision counts bytes).
+                    const wchar_t* w = va_arg(args, const wchar_t*);
+                    if (!w) w = L"(null)";
+                    char u[256];
+                    int n = 0;
+                    sp.zero = 0;
+                    for (; *w; w++) {
+                        mbstate_t st = {0};
+                        char c[4];
+                        size_t k = wcrtomb(c, *w, &st);
+                        if (k == (size_t)-1) c[0] = '?', k = 1;
+                        if (sp.precision >= 0 && n + (int)k > sp.precision) break;
+                        if (n + (int)k > (int)sizeof u) {
+                            emit(o, &sp, "", u, n, 0);
+                            sp.width = 0;
+                            n = 0;
+                        }
+                        memcpy(u + n, c, k);
+                        n += (int)k;
+                    }
+                    emit(o, &sp, "", u, n, 0);
+                    break;
+                }
                 const char* s = va_arg(args, const char*);
                 if (!s) s = "(null)";
                 int n = sp.precision >= 0 ? (int)strnlen(s, sp.precision) : (int)strlen(s);

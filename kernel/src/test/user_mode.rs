@@ -657,10 +657,12 @@ fn test_faults_are_signals() {
 
 /// C++ (/programs/cxx_demo, against libc++.dylib, libc++abi.dylib and
 /// libunwind.dylib): exceptions, RTTI, static constructors, threads,
-/// iostreams, std::format, regex, filesystem, random_device.
+/// iostreams, std::format, regex, filesystem, random_device, and wide
+/// characters (wstring, wide streams, the C library's wchar.h).
 fn test_cxx_runs() {
     let (status, printed) = run_program("/programs/cxx_demo.elf.b64", "", 30_000);
-    assert_eq!((status, printed.as_str()), (0, "c++ ok\n"));
+    // std::wcout writes wide text as UTF-8.
+    assert_eq!((status, printed.as_str()), (0, "wide: h\u{e9}llo \u{4e16}\u{754c}\nc++ ok\n"));
 }
 
 /// Programs share their libraries' pages: six copies of /bin/cat waiting

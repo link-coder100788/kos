@@ -60,7 +60,7 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 | `sys/stat.h` | `stat`, `lstat`, `fstat`, `mkdir`, `chmod`, `umask` |
 | `dirent.h` | `opendir`, `readdir`, `rewinddir`, `closedir` |
 | `sys/types.h` | `ssize_t`, `off_t`, `pid_t`, `uid_t`... |
-| `wchar.h` | Wide characters over UTF-8: `mbrtowc`, `wcrtomb`, `mbstowcs`, `wcwidth`, `wcswidth`...; `stdlib.h` has `mblen`, `mbtowc`, `wctomb` |
+| `wchar.h` | Wide characters over UTF-8: conversions (`mbrtowc`, `wcrtomb`, `mbsnrtowcs`...), wide strings (`wcslen`, `wcsstr`, `wcstok`, `wmemcpy`...), `wcstol`/`wcstod`, `swprintf`/`wprintf`/`swscanf`, wide I/O (`fgetwc`, `fputws`...), `wcsftime`, `wcwidth`; `stdlib.h` has `mblen`, `mbtowc`, `wctomb`; `printf`'s `%ls` and `%lc` write UTF-8 |
 | `net/if.h` | `if_nametoindex`, `if_nameindex`... (one interface, `eth0`), `struct ifreq` |
 | `utime.h` | `utime` (fails with `ENOTSUP`: programs can't set a file's times) |
 | `memory.h` | The old name for `string.h`'s memory functions |
@@ -116,7 +116,8 @@ The headers say each of these where it applies. They're collected here so portin
 | `syscall.s` | `kos_syscall`: the `svc` instruction (tcc can't do inline asm) |
 | `stdio.c` | The `printf` formatter and its front ends |
 | `scanf.c` | The `scanf` family |
-| `wchar.c` | `wchar.h`, and `stdlib.h`'s multibyte functions |
+| `wchar.c` | `wchar.h`'s conversions, and `stdlib.h`'s multibyte functions |
+| `wide.c` | the rest of `wchar.h`, and `wctype.h`'s `_l` functions |
 | `int128.c` | 128-bit division (`__udivti3` and the rest), which clang calls for `__int128` (not built by tcc) |
 | `file.c` | File descriptors, `FILE` streams, `sys/stat.h`, `dirent.h`, `assert` |
 | `stdlib.c` | `malloc` and friends, number parsing, `qsort`, `rand`, the environment, `locale.h` and `signal.h` |

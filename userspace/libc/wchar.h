@@ -67,6 +67,83 @@ size_t wcsrtombs(char* to, const wchar_t** from, size_t n, mbstate_t* state);
 // otherwise. wctob the other way (EOF if c isn't one byte in UTF-8).
 wint_t btowc(int c);
 int wctob(wint_t c);
+// mbsrtowcs / wcsrtombs reading at most nms bytes / nwc wide characters.
+size_t mbsnrtowcs(wchar_t* to, const char** from, size_t nms, size_t n, mbstate_t* state);
+size_t wcsnrtombs(char* to, const wchar_t** from, size_t nwc, size_t n, mbstate_t* state);
+
+// ---- strings (wide.c) ----------------------------------------------------------
+// As string.h's, a wide character at a time. wcscoll orders as wcscmp
+// ("C" locale) and wcsxfrm copies.
+size_t wcsnlen(const wchar_t* s, size_t max);
+int wcsncmp(const wchar_t* a, const wchar_t* b, size_t n);
+int wcscasecmp(const wchar_t* a, const wchar_t* b);
+wchar_t* wcsncpy(wchar_t* to, const wchar_t* from, size_t n);
+wchar_t* wcscat(wchar_t* to, const wchar_t* from);
+wchar_t* wcsncat(wchar_t* to, const wchar_t* from, size_t n);
+wchar_t* wcsrchr(const wchar_t* s, wchar_t c);
+wchar_t* wcsstr(const wchar_t* hay, const wchar_t* needle);
+wchar_t* wcspbrk(const wchar_t* s, const wchar_t* set);
+size_t wcsspn(const wchar_t* s, const wchar_t* set);
+size_t wcscspn(const wchar_t* s, const wchar_t* set);
+wchar_t* wcstok(wchar_t* s, const wchar_t* delim, wchar_t** save);
+wchar_t* wcsdup(const wchar_t* s);
+int wcscoll(const wchar_t* a, const wchar_t* b);
+size_t wcsxfrm(wchar_t* to, const wchar_t* from, size_t n);
+wchar_t* wmemchr(const wchar_t* s, wchar_t c, size_t n);
+int wmemcmp(const wchar_t* a, const wchar_t* b, size_t n);
+wchar_t* wmemcpy(wchar_t* to, const wchar_t* from, size_t n);
+wchar_t* wmemmove(wchar_t* to, const wchar_t* from, size_t n);
+wchar_t* wmemset(wchar_t* s, wchar_t c, size_t n);
+
+// ---- numbers -------------------------------------------------------------------
+// As stdlib.h's strtol..., reading wide characters (only ASCII digits,
+// signs and letters count, as in the "C" locale).
+long wcstol(const wchar_t* s, wchar_t** end, int base);
+long long wcstoll(const wchar_t* s, wchar_t** end, int base);
+unsigned long wcstoul(const wchar_t* s, wchar_t** end, int base);
+unsigned long long wcstoull(const wchar_t* s, wchar_t** end, int base);
+double wcstod(const wchar_t* s, wchar_t** end);
+float wcstof(const wchar_t* s, wchar_t** end);
+long double wcstold(const wchar_t* s, wchar_t** end);
+
+// ---- formatting and wide I/O ---------------------------------------------------
+// The printf and scanf families for wide strings: the format is wide, and
+// %s / %c take char strings, %ls / %lc wide ones. Streams are UTF-8
+// underneath: fputwc writes a character's UTF-8, fgetwc reads one.
+// fwide says every stream is wide-capable (it returns mode).
+__KOS_END_C
+#include "stdio.h"
+#include "time.h"
+__KOS_BEGIN_C
+int swprintf(wchar_t* buf, size_t n, const wchar_t* format, ...);
+int vswprintf(wchar_t* buf, size_t n, const wchar_t* format, va_list args);
+int wprintf(const wchar_t* format, ...);
+int vwprintf(const wchar_t* format, va_list args);
+int fwprintf(FILE* f, const wchar_t* format, ...);
+int vfwprintf(FILE* f, const wchar_t* format, va_list args);
+int swscanf(const wchar_t* s, const wchar_t* format, ...);
+int vswscanf(const wchar_t* s, const wchar_t* format, va_list args);
+int wscanf(const wchar_t* format, ...);
+int vwscanf(const wchar_t* format, va_list args);
+int fwscanf(FILE* f, const wchar_t* format, ...);
+int vfwscanf(FILE* f, const wchar_t* format, va_list args);
+wint_t fgetwc(FILE* f);
+wint_t getwc(FILE* f);
+wint_t getwchar(void);
+wint_t fputwc(wchar_t c, FILE* f);
+wint_t putwc(wchar_t c, FILE* f);
+wint_t putwchar(wchar_t c);
+wint_t ungetwc(wint_t c, FILE* f);
+wchar_t* fgetws(wchar_t* buf, int n, FILE* f);
+int fputws(const wchar_t* s, FILE* f);
+int fwide(FILE* f, int mode);
+// strftime, with a wide format and result.
+size_t wcsftime(wchar_t* buf, size_t n, const wchar_t* format, const struct tm* tm);
+
+// The same, given a locale (every one is "C": see locale.h).
+#include "__locale_t.h"
+int wcscoll_l(const wchar_t* a, const wchar_t* b, locale_t l);
+size_t wcsxfrm_l(wchar_t* to, const wchar_t* from, size_t n, locale_t l);
 
 __KOS_END_C
 #endif //C_WCHAR_H

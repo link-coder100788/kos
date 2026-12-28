@@ -64,7 +64,7 @@ Options are passed as make variables:
 | Variable   | Default           | Meaning                                                                  |
 |------------|-------------------|--------------------------------------------------------------------------|
 | `SMP`      | `5`               | CPU count. Core 0 runs the kernel's tasks, core 1 threads, core 2 async tasks, and cores 3-4 programs. Fewer cores works; whatever's missing runs on core 0. |
-| `MEM`      | `512M`            | RAM. The memory map in `kernel/src/mm/layout.rs` assumes 512 MiB.        |
+| `MEM`      | `2G`              | RAM: 2 GiB by default, the least a Raspberry Pi 5 has; up to `3G`. KOS reads how much it got from QEMU's device tree. |
 | `ACCEL`    | `tcg`             | `hvf` runs KOS directly on an Apple silicon Mac's CPU (macOS's Hypervisor framework) instead of emulating it: many times faster. QEMU then gives it a GICv3 rather than a GICv2, which the kernel handles either way. Apple's CPUs have no `RNDR`, the instruction KOS seeds its random numbers from, so under `hvf` the seeds come from QEMU's virtio-rng device instead (`-device virtio-rng-device`, which reads macOS's own generator). Without either, HTTPS and setting passwords don't work. |
 | `GUI`      | `cocoa` / `gtk`, zoom-to-fit | QEMU display backend for `run-gui`. Zoom-to-fit scales KOS to the window: resize it or go full screen. |
 | `LOG`      | (empty)           | Log levels at boot, e.g. `LOG=debug` or `LOG="net=trace,console=debug"`. See [Logging](#logging-and-debugging). |
@@ -872,7 +872,7 @@ Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `
 
 ### In C++
 
-A `.cpp` file in `userspace/prog/` (a program) or `userspace/cmd/` (a command) is C++23, with the whole standard library: LLVM's libc++, libc++abi and libunwind (`ports/libcxx`), as `/.kos/lib/libc++.dylib`, `libc++abi.dylib` and `libunwind.dylib`. Exceptions, RTTI, static constructors and destructors, thread-safe statics, `std::thread` and the rest of `<mutex>`/`<condition_variable>`, iostreams and `<fstream>`, `std::format`, `<regex>`, `<filesystem>`, `<chrono>` and `std::random_device` all work; `/programs/cxx_demo` tries them (`make test` runs it). Wide characters (`std::wstring`, `std::wcout`) aren't there yet, since KOS's C library has little of `wchar.h`. Only the "C" locale exists.
+A `.cpp` file in `userspace/prog/` (a program) or `userspace/cmd/` (a command) is C++23, with the whole standard library: LLVM's libc++, libc++abi and libunwind (`ports/libcxx`), as `/.kos/lib/libc++.dylib`, `libc++abi.dylib` and `libunwind.dylib`. Exceptions, RTTI, static constructors and destructors, thread-safe statics, `std::thread` and the rest of `<mutex>`/`<condition_variable>`, iostreams and `<fstream>`, `std::format`, `<regex>`, `<filesystem>`, `<chrono>`, `std::random_device` and wide characters (`std::wstring`, `std::wcout`, which writes UTF-8) all work; `/programs/cxx_demo` tries them (`make test` runs it). Only the "C" locale exists (in UTF-8).
 
 To build C++ for KOS elsewhere, compile against `build/cxx/include` (made by `make cxx`) like the Makefile's `USER_CXX`, and link `USER_CXXLIBS`. KOS has no C++ compiler of its own (`tcc` is C only). `ports/libcxx/KOS.md` says what the C library and kernel gained for it.
 

@@ -50,7 +50,7 @@ pub fn init() {
     linear(&mut kernel, RAM_START, text_start, MapFlags::KERNEL_RW, "dtb + boot stacks");
     linear(&mut kernel, text_start, text_end, MapFlags::KERNEL_RX, "kernel text");
     linear(&mut kernel, rodata_start, rodata_end, MapFlags::KERNEL_RO, "kernel rodata");
-    linear(&mut kernel, data_start, RAM_END, MapFlags::KERNEL_RW, "kernel data, heap and page frames");
+    linear(&mut kernel, data_start, crate::mm::layout::ram_end(), MapFlags::KERNEL_RW, "kernel data, heap and page frames");
 
     let mut user = AddressSpace::new();
     log::debug!("user address space (TTBR0):");

@@ -63,7 +63,10 @@ fn mmu() {
     // The heap's first stretch follows the kernel; page frames are
     // everything after it (the heap can claim more later).
     let heap_start = (addr_of!(_end) as usize + 15) & !15;
+    // How much RAM there is, from the device tree (QEMU).
+    mm::layout::set_ram_end();
     mm::frame::init(mm::layout::virt_to_phys(heap_start + mm::layout::INITIAL_HEAP));
+    log::info!("RAM: {} MiB", (mm::layout::ram_end() - mm::layout::RAM_START) >> 20);
     mm::vm::init();
 }
 

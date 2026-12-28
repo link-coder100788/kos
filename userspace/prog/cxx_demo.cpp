@@ -6,6 +6,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cwchar>
+#include <cwctype>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -199,6 +201,36 @@ int main() {
     for (auto& e : fs::recursive_directory_iterator(dir)) entries += e.exists();
     check(entries == 2, "recursive_directory_iterator");
     check(fs::remove_all(dir) == 3 && !fs::exists(dir), "remove_all");
+
+    // Wide characters: wstring, wide streams, conversions, the C functions.
+    std::wstring ws = L"h\u00e9llo \u4e16\u754c";  // "héllo 世界"
+    check(ws.size() == 8 && ws[1] == 0xe9, "wstring");
+    std::wostringstream wos;
+    wos << L"n=" << 42 << L" " << 1.5 << L" " << ws;
+    check(wos.str() == L"n=42 1.5 h\u00e9llo \u4e16\u754c", "wostringstream");
+    std::wistringstream wis(L"17 2.5 word");
+    int wi;
+    double wd;
+    std::wstring wword;
+    wis >> wi >> wd >> wword;
+    check(wi == 17 && wd == 2.5 && wword == L"word", "wistringstream");
+    check(std::to_wstring(123) == L"123" && std::stoi(std::wstring(L"-45")) == -45, "to_wstring and stoi");
+    check(std::format(L"{}-{:>4}", L"a", 7) == L"a-   7", "std::format with wchar_t");
+    check(std::towupper(L'\u00e9') == L'\u00c9' && std::iswalpha(L'\u4e16'), "towupper and iswalpha");
+    wchar_t wbuf[64];
+    std::swprintf(wbuf, 64, L"%d|%ls|%s", 5, L"\u00e9t\u00e9", "ascii");
+    check(std::wcscmp(wbuf, L"5|\u00e9t\u00e9|ascii") == 0, "swprintf with %ls");
+    char nbuf[64];
+    std::snprintf(nbuf, sizeof nbuf, "%ls/%lc", L"\u00e9", (wint_t)L'\u4e16');
+    check(std::string(nbuf) == "\xc3\xa9/\xe4\xb8\x96", "printf %ls and %lc make UTF-8");
+    wchar_t* wend;
+    check(std::wcstod(L"3.25rest", &wend) == 3.25 && std::wcscmp(wend, L"rest") == 0, "wcstod");
+    wchar_t tok[] = L"a,b,,c";
+    wchar_t* save;
+    int tokens = 0;
+    for (wchar_t* t = std::wcstok(tok, L",", &save); t; t = std::wcstok(nullptr, L",", &save)) tokens++;
+    check(tokens == 3, "wcstok");
+    std::wcout << L"wide: " << ws << std::endl;
 
     // Randomness from the kernel (/dev/urandom).
     std::random_device rd;
