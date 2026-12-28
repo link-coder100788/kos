@@ -655,6 +655,13 @@ fn test_faults_are_signals() {
     assert_eq!((status, printed.as_str()), (0, "faults ok\n"));
 }
 
+/// libffi (/programs/ffi_demo, with /.kos/lib/libffi.dylib): a variadic
+/// call, mixed arguments, structs in and out, and a closure called by qsort.
+fn test_libffi() {
+    let (status, printed) = run_program("/programs/ffi_demo.elf.b64", "", 30_000);
+    assert_eq!((status, printed.as_str()), (0, "ffi ok\n"));
+}
+
 /// C++ (/programs/cxx_demo, against libc++.dylib, libc++abi.dylib and
 /// libunwind.dylib): exceptions, RTTI, static constructors, threads,
 /// iostreams, std::format, regex, filesystem, random_device, and wide
@@ -2801,6 +2808,7 @@ pub fn run() {
         &test_programs_share_library_pages,
         &test_cxx_runs,
         &test_faults_are_signals,
+        &test_libffi,
         &test_packages_are_installed,
         &test_libc_for_ports,
         &test_programs_can_start_at_main,

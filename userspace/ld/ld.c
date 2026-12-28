@@ -12,9 +12,10 @@
 //      place; libraries are looked for in LD_LIBRARY_PATH, the needing
 //      object's DT_RUNPATH ($ORIGIN is its folder), then /.kos/lib and /lib;
 //   3. lays out static TLS: the program's own TLS stays where its local-exec
-//      code expects it, and every library's follows; if any library has
-//      some, the first thread gets a new TLS block and the kernel is told
-//      the whole image (proc TLS_SET) for the threads pthread_create makes;
+//      code expects it, every library's follows, then 8 KiB of room for
+//      libraries dlopen loads later; the first thread gets a new TLS block
+//      and the kernel is told the whole image (proc TLS_SET) for the
+//      threads pthread_create makes;
 //   4. relocates every object, last loaded first, binding every symbol at
 //      once (no lazy binding): a symbol is looked up in the program, then
 //      each library in load order (the global scope), then, for a library
@@ -724,14 +725,35 @@ static int load_deps(struct dso* root) {
 
 // ---- TLS -----------------------------------------------------------------------------------
 
-// Gives a newly loaded object its place in static TLS. At start every
-// object gets one; later (dlopen) there's no room, since every thread's
-// block is already made.
+// Static TLS: every thread's block holds the program's TLS, then each
+// startup library's, then TLS_SURPLUS bytes of room that libraries loaded
+// later (dlopen) take their thread-local variables from, as glibc does.
+// The image threads are made from (tls_image_buf, TLS_SET) covers all of
+// it: a dlopen'd library's initial values are copied into it, so threads
+// created after the dlopen start with them, and into the calling thread's
+// block. Threads that already existed see the library's variables start
+// at zero (right for zero-initialised ones, like a current-thread pointer).
+#define TLS_SURPLUS 8192
+static char* tls_image_buf;
+static size_t tls_limit;   // where the room ends, from the thread pointer
+
+// Gives a newly loaded object its place in static TLS.
 static int assign_tls(struct dso* d) {
     if (!d->tls_memsz || d->tls_id) return 1;
     if (started) {
-        set_error(d->path, ": has thread-local variables, which a library loaded by dlopen can't have on KOS", NULL);
-        return 0;
+        if (d->tls_align > tls_align) {
+            set_error(d->path, ": its thread-local variables need more alignment than a library loaded by dlopen can get", NULL);
+            return 0;
+        }
+        size_t offset = round_up(tls_end, d->tls_align);
+        if (offset + d->tls_memsz > tls_limit) {
+            set_error(d->path, ": not enough room left for its thread-local variables (libraries loaded by dlopen share 8 KiB)", NULL);
+            return 0;
+        }
+        d->tls_offset = offset;
+        tls_end = offset + d->tls_memsz;
+        d->tls_id = ++next_tls_id;
+        return 1;
     }
     if (d->tls_align > tls_align) tls_align = d->tls_align;
     d->tls_offset = round_up(tls_end, d->tls_align);
@@ -740,16 +762,21 @@ static int assign_tls(struct dso* d) {
     return 1;
 }
 
+extern void _dl_set_tp(void*);
+extern void* _dl_get_tp(void);
+
 // Builds the whole static TLS image (from tp + 16), once everything is
-// relocated (TLS initialisers may hold pointers), gives the first thread a
-// block made from it, and tells the kernel, for later threads. (The
-// kernel's block for the program's own TLS was copied before relocation.)
+// relocated (TLS initialisers may hold pointers), with the room for later
+// libraries after it, gives the first thread a block made from it, and
+// tells the kernel, for later threads. (The kernel's block for the
+// program's own TLS was copied before relocation, and has no room.)
 static void setup_tls(void) {
-    if (tls_end == 16) return;
-    size_t size = tls_end - 16;
+    if (tls_align < 64) tls_align = 64;  // so dlopen'd libraries can align to 64
+    tls_limit = round_up(tls_end, 16) + TLS_SURPLUS;
+    size_t size = tls_limit - 16;
     char* image = alloc(size);
     // The first thread's block: its 16-byte control block (zeros), then the image.
-    char* block = map(round_up(tls_end + tls_align, PAGE), 3);
+    char* block = map(round_up(tls_limit + tls_align, PAGE), 3);
     if (!image || !block) die("out of memory for thread-local storage", NULL, NULL);
     for (struct dso* d = head; d; d = d->next)
         if (d->tls_memsz && d->tls_filesz) memcpy(image + (d->tls_offset - 16), d->tls_image, d->tls_filesz);
@@ -757,8 +784,22 @@ static void setup_tls(void) {
     memcpy(tp + 16, image, size);
     uint64_t layout[5] = {(uint64_t)image, size, size, tls_align, 16};
     if (svc(0xd, 40, (uint64_t)layout, 0, 0, 0) == KFAIL) die("can't set up thread-local storage: ", kernel_error(), NULL);
-    extern void _dl_set_tp(void*);
+    tls_image_buf = image;
     _dl_set_tp(tp);
+}
+
+// A dlopen'd library's TLS, once it's relocated: its initial values go
+// into the image (for threads made from now on) and the calling thread.
+static void install_tls(struct dso* d) {
+    if (!d->tls_memsz || !tls_image_buf) return;
+    char* at = tls_image_buf + (d->tls_offset - 16);
+    char* mine = (char*)_dl_get_tp() + d->tls_offset;
+    memset(at, 0, d->tls_memsz);
+    memset(mine, 0, d->tls_memsz);
+    if (d->tls_filesz) {
+        memcpy(at, d->tls_image, d->tls_filesz);
+        memcpy(mine, d->tls_image, d->tls_filesz);
+    }
 }
 
 // ---- relocation ---------------------------------------------------------------------------
@@ -946,6 +987,7 @@ static void* dl_open(const char* path, int flags) {
         return NULL;
     }
     struct dso* last = tail;
+    size_t tls_was = tls_end;
     if (!d) {
         d = load_library(path, NULL);
         if (!d) goto fail;
@@ -958,6 +1000,7 @@ static void* dl_open(const char* path, int flags) {
             x->dlopened = 1;
         }
         if (!relocate_all()) goto fail;
+        for (struct dso* x = last ? last->next : head; x; x = x->next) install_tls(x);
     }
     d->refs++;
     if (flags & RTLD_GLOBAL) {
@@ -974,6 +1017,7 @@ static void* dl_open(const char* path, int flags) {
     return d;
 fail:
     drop_after(last);
+    tls_end = tls_was;
     unlock();
     return NULL;
 }

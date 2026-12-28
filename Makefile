@@ -351,6 +351,9 @@ USER_LIBC     := $(CRT1) $(LIBC_DYLIB)
 # zlib (ports/zlib), unchanged, as a library too: /.kos/lib/libz.dylib,
 # with its headers in /.kos/include. pkg uses it.
 ZLIB_DYLIB    := $(BUILD)/libz.dylib
+# libffi (ports/libffi): calling C functions whose types are only known at
+# run time, and closures. /.kos/lib/libffi.dylib, ffi.h in /.kos/include.
+FFI_DYLIB     := $(BUILD)/libffi.dylib
 # C++'s runtime (ports/libcxx, LLVM's): libc++, libc++abi and libunwind,
 # each a library in /.kos/lib. See "C++" below.
 CXX_DYLIBS    := $(BUILD)/libc++.dylib $(BUILD)/libc++abi.dylib $(BUILD)/libunwind.dylib
@@ -358,7 +361,8 @@ CXX_DYLIBS    := $(BUILD)/libc++.dylib $(BUILD)/libc++abi.dylib $(BUILD)/libunwi
 SYSLIB_DISK   := $(USER_OUT)/disk/.kos/lib
 SYSLIBS       := $(SYSLIB_DISK)/libc.dylib $(SYSLIB_DISK)/ld.so $(SYSLIB_DISK)/libz.dylib \
 	$(USER_OUT)/disk/.kos/include/zlib.h $(USER_OUT)/disk/.kos/include/zconf.h \
-	$(patsubst $(BUILD)/%,$(SYSLIB_DISK)/%,$(CXX_DYLIBS))
+	$(patsubst $(BUILD)/%,$(SYSLIB_DISK)/%,$(CXX_DYLIBS)) $(SYSLIB_DISK)/libffi.dylib \
+	$(USER_OUT)/disk/.kos/include/ffi.h $(USER_OUT)/disk/.kos/include/ffitarget.h
 # How C++ programs are compiled and what they link (see "C++" below).
 CXX_INC       := $(BUILD)/cxx/include
 CLANG_RES     := $(shell clang -print-resource-dir 2>/dev/null)
@@ -395,6 +399,10 @@ $(USER_OUT)/lib/lib%.dylib: userspace/prog/lib/%.c $(LIBC_DYLIB) $(LIBC_H)
 $(USER_OUT)/disk/programs/lib/%.dylib: $(USER_OUT)/lib/%.dylib
 	@mkdir -p $(@D)
 	rust-objcopy --strip-debug $< $@
+
+# ffi_demo links libffi.
+$(USER_OUT)/ffi_demo.elf: userspace/prog/ffi_demo.c $(FFI_DYLIB) $(USER_LIBC) $(LIBC_H) | $(USER_OUT)
+	$(DYN_CC) $(USER_CFLAGS) -I ports/libffi/kos -I ports/libffi/src/aarch64 -o $@ $< $(FFI_DYLIB) $(USER_LIBC)
 
 $(USER_OUT)/dl_demo.elf: userspace/prog/dl_demo.c $(USER_OUT)/lib/libdemotls.dylib $(USER_LIBC) $(LIBC_H) | $(USER_OUT)
 	$(DYN_CC) $(USER_CFLAGS) -Wl,--export-dynamic -Wl,-rpath,'$$ORIGIN/lib' -o $@ $< $(USER_OUT)/lib/libdemotls.dylib $(USER_LIBC)
@@ -481,6 +489,28 @@ $(ZLIB_DYLIB): $(ZLIB_OBJS) $(LIBC_DYLIB)
 	$(DYLIB_CC) -Wl,-soname,libz.dylib -Wl,-z,defs -o $@ $^
 
 $(USER_OUT)/disk/.kos/include/%.h: ports/zlib/src/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+# libffi, built like zlib (see ports/libffi/KOS.md): AArch64's backend,
+# with KOS's generated headers in ports/libffi/kos.
+FFI_SRC   := $(addprefix ports/libffi/src/,closures.c prep_cif.c types.c raw_api.c java_raw_api.c debug.c tramp.c aarch64/ffi.c aarch64/sysv.S)
+FFI_OBJS  := $(patsubst ports/libffi/src/%,$(BUILD)/libffi/%.o,$(FFI_SRC))
+FFI_FLAGS := -target aarch64-none-elf -fPIC -O2 -g -ffunction-sections -fdata-sections -ffreestanding -D__KOS__ -Wno-deprecated-declarations \
+	-I ports/libffi/kos -I ports/libffi/include -I ports/libffi/src/aarch64 -I ports/libffi/src -I userspace/libc
+
+$(BUILD)/libffi/%.o: ports/libffi/src/% $(wildcard ports/libffi/kos/*.h ports/libffi/include/*.h ports/libffi/src/aarch64/*.h) $(LIBC_H)
+	@mkdir -p $(@D)
+	clang $(FFI_FLAGS) -c $< -o $@
+
+$(FFI_DYLIB): $(FFI_OBJS) $(LIBC_DYLIB)
+	$(DYLIB_CC) -Wl,-soname,libffi.dylib -Wl,-z,defs -o $@ $^
+
+$(USER_OUT)/disk/.kos/include/ffi.h: ports/libffi/kos/ffi.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(USER_OUT)/disk/.kos/include/ffitarget.h: ports/libffi/src/aarch64/ffitarget.h
 	@mkdir -p $(@D)
 	cp $< $@
 

@@ -8,8 +8,9 @@ __KOS_BEGIN_C
 // Libraries are ELF shared objects named lib<name>.dylib, found by name in
 // LD_LIBRARY_PATH, then /.kos/lib and /lib, or by a path with a '/'.
 // Symbols are bound when the library is loaded (RTLD_LAZY is RTLD_NOW).
-// A library loaded by dlopen can't have thread-local variables (the
-// program's own libraries can).
+// Libraries loaded by dlopen share 8 KiB for their thread-local variables;
+// threads that already existed (other than the one calling dlopen) see
+// them start at zero.
 //
 // In a statically linked program (tcc's, and programs linked with libc.a)
 // there's no linker: dlopen fails (dlerror says why), except dlopen(NULL),

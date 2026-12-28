@@ -31,6 +31,10 @@ static void* thread_main(void* arg) {
     return (void*)(long)ok;
 }
 
+static void* bump_in_thread(void* fn) {
+    return (void*)(long)((int (*)(void))fn)();
+}
+
 static int count_objects(struct dl_phdr_info* info, size_t size, void* data) {
     (void)size;
     if (strstr(info->dlpi_name, "libc.dylib")) ((int*)data)[0]++;
@@ -79,6 +83,16 @@ int main(void) {
         CHECK(g && !strcmp(g, "hello, KOS"), "plugin_greet: %s", g ? g : "(null)");
         free(g);
         CHECK(twice && twice() == 42, "the plugin calling back into the program");
+        // Its thread-local variable: 5 to start with, in this thread and
+        // in a thread made after the dlopen.
+        int (*bump)(void) = (int (*)(void))dlsym(h, "plugin_tls_bump");
+        CHECK(bump && bump() == 6 && bump() == 7, "the plugin's TLS in this thread");
+        pthread_t pt;
+        void* r = NULL;
+        pthread_create(&pt, NULL, (void* (*)(void*))(void*)bump_in_thread, (void*)bump);
+        pthread_join(pt, &r);
+        CHECK((long)r == 6, "the plugin's TLS in a new thread: %ld", (long)r);
+        CHECK(bump && bump() == 8, "this thread's copy is its own");
         CHECK(!dlsym(h, "no_such_symbol"), "dlsym of a missing symbol");
         CHECK(dlerror() != NULL, "dlerror after a failed dlsym");
         Dl_info info;

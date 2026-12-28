@@ -25,6 +25,12 @@ depends libc
 required yes
 files .kos/lib/libc++.dylib .kos/lib/libc++abi.dylib .kos/lib/libunwind.dylib
 
+package libffi
+version 3.8.3
+description libffi: calling C functions chosen at run time, and closures
+depends libc
+files .kos/lib/libffi.dylib .kos/include/ffi.h .kos/include/ffitarget.h
+
 package pkg
 version 1.0
 description The package manager, its sources and trusted keys

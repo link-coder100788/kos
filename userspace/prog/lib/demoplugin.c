@@ -7,6 +7,12 @@
 int host_value(void);
 
 static int constructed;
+// A thread-local variable in a library loaded by dlopen.
+__thread int plugin_tls = 5;
+
+int plugin_tls_bump(void) {
+    return ++plugin_tls;
+}
 
 __attribute__((constructor)) static void construct(void) {
     constructed = 1;
