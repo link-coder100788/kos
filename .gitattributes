@@ -5,4 +5,11 @@ tools/glslang/** linguist-vendored
 tools/spirv-cross/** linguist-vendored
 # KOS's own device, in the vendored QEMU
 tools/qemu/hw/display/kos-gl.c -linguist-vendored
-ports/lua/** linguist-vendored
+# Other people's code KOS builds on: the ports (OpenJDK's, OTP's, libc++,
+# dash, Lua, zlib, libffi and their build glue), musl's regex, and the
+# kernel's borrowed crates.
+ports/** linguist-vendored
+userspace/libc/regex/** linguist-vendored
+kernel/crates/embedded-tls/** linguist-vendored
+kernel/crates/rust_h264/** linguist-vendored
+kernel/crates/lighthouse/** linguist-vendored
