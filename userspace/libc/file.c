@@ -542,6 +542,65 @@ int rename(const char* from, const char* to) {
 
 // ---- sys/stat.h ---------------------------------------------------------------
 
+// `path` made absolute (from the current folder) and tidied into out:
+// no ".", "..", or doubled or trailing slashes. Returns its length, or -1
+// if it won't fit.
+long __kos_abs_path(const char* path, char* out, size_t size) {
+    char joined[1024];
+    if (path[0] == '/') {
+        if (strlen(path) >= sizeof joined) return -1;
+        strcpy(joined, path);
+    } else {
+        if (!getcwd(joined, sizeof joined)) return -1;
+        size_t n = strlen(joined);
+        if (n + 1 + strlen(path) >= sizeof joined) return -1;
+        joined[n] = '/';
+        strcpy(joined + n + 1, path);
+    }
+    // Copy it over a part at a time, dropping "." and backing up for "..".
+    size_t len = 0;
+    const char* p = joined;
+    while (*p) {
+        while (*p == '/') p++;
+        const char* end = p;
+        while (*end && *end != '/') end++;
+        size_t part = (size_t)(end - p);
+        if (part == 0 || (part == 1 && p[0] == '.')) {
+            // nothing
+        } else if (part == 2 && p[0] == '.' && p[1] == '.') {
+            while (len > 0 && out[len - 1] != '/') len--;
+            if (len > 0) len--;
+        } else {
+            if (len + 1 + part + 1 > size) return -1;
+            out[len++] = '/';
+            memcpy(out + len, p, part);
+            len += part;
+        }
+        p = end;
+    }
+    if (len == 0) {
+        if (size < 2) return -1;
+        out[len++] = '/';
+    }
+    out[len] = 0;
+    return (long)len;
+}
+
+// A file's inode number. KOS's disk (FAT) has none, and KOS has no hard
+// links, so a file is its absolute path: its hash (64-bit FNV-1a) is the
+// number. Programs (Java's zip cache, tar, find) compare st_dev and st_ino
+// to tell whether two paths are the same file. 0 if path won't fit.
+static ino_t path_ino(const char* path) {
+    char abs[1024];
+    if (__kos_abs_path(path, abs, sizeof abs) < 0) return 0;
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (const char* c = abs; *c; c++) {
+        h ^= (unsigned char)*c;
+        h *= 0x100000001b3ULL;
+    }
+    return (ino_t)(h ? h : 1);
+}
+
 static void to_stat(const kos_stat_t* k, struct stat* st) {
     memset(st, 0, sizeof *st);
     switch (k->kind) {
@@ -568,6 +627,8 @@ int stat(const char* path, struct stat* st) {
     kos_stat_t k;
     if (stat_or_program(path, &k) < 0) return failed();
     to_stat(&k, st);
+    st->st_dev = 1;
+    st->st_ino = path_ino(path);
     return 0;
 }
 
@@ -623,6 +684,19 @@ int fstat(int fd, struct stat* st) {
     kos_stat_t k;
     if (fd_stat(fd, &k) < 0) return failed();
     to_stat(&k, st);
+    // A file's number is its path's, as stat gives it (the kernel knows
+    // the path); anything else (a pipe, a socket, the console) gets a
+    // number of its own, on another device.
+    char path[512];
+    long n = (long)KOS_SVC(0x11, 31, fd, path, sizeof path - 1, 0, 0);
+    if (n > 0 && n < (long)sizeof path) {
+        path[n] = 0;
+        st->st_dev = 1;
+        st->st_ino = path_ino(path);
+    } else {
+        st->st_dev = 2;
+        st->st_ino = (ino_t)fd + 1;
+    }
     return 0;
 }
 

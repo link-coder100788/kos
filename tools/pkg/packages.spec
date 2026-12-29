@@ -68,6 +68,12 @@ version 27.0.1.1
 description OpenJDK 27: java (with the C1 and C2 JITs) and javac
 files bin/java.elf bin/javac.elf jdk/**
 
+package jvm-commands
+version 1.0
+description Commands written in Java and Kotlin (sort, uniq), and Kotlin's runtime
+depends openjdk
+files bin/*.jar .kos/lib/kotlin/**
+
 package beam-commands
 version 1.0
 description Commands written in Elixir and Gleam (find, top, watch...)

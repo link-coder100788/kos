@@ -32,8 +32,9 @@ struct kos_spawn {
 // ---- finding the program ------------------------------------------------------
 
 // The extensions a program's file may have. Without one, it must be an ELF.
-// (.beams: a command written in Elixir, which the loader runs on Erlang.)
-static const char* const exts[] = {"", ".elf", ".elf.b64", ".kbin", ".beams"};
+// (.beams: a command written in Elixir, which the loader runs on Erlang;
+// .jar: one in Java or Kotlin, which it runs on the JVM.)
+static const char* const exts[] = {"", ".elf", ".elf.b64", ".kbin", ".beams", ".jar"};
 #define N_EXTS (int)(sizeof exts / sizeof *exts)
 
 static int has_ext(const char* path) {

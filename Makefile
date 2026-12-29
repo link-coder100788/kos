@@ -832,11 +832,21 @@ $(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
 #             Elixir's: the command's modules and the stdlib ones it uses.
 #             KOS runs it the same way (make otp). Left out without `gleam`
 #             on the PATH (or GLEAM=).
+#   .java     Java: one class has `public static void main(String[])`.
+#             Compiled with this computer's JDK 27 (JDK_HOME, Homebrew's
+#             openjdk by default) into /bin/<name>.jar, which KOS runs as
+#             `/bin/java -jar` (make openjdk). Left out without that JDK.
+#   .kt       Kotlin: a file has a top-level `fun main` (or
+#             `fun main(args: Array<String>)`). Built by this computer's
+#             kotlinc into /bin/<name>.jar like Java's, run on Kotlin's
+#             runtime, which goes in /.kos/lib/kotlin once for them all.
+#             Left out without `kotlinc` on the PATH (or KOTLINC=) or the JDK.
+#             (Both by ports/openjdk/jvm_cmd.sh.)
 # One language per command. Another language is three lines: its
 # extensions in CMD_EXTS, a CMD_LANG_.<ext> for each, and its CMD_DEPS_<lang>
 # and CMD_BUILD_<lang> (the recipe, making $@ from $^).
 
-CMD_EXTS     := c s S cpp swift rs v ex gleam
+CMD_EXTS     := c s S cpp swift rs v ex gleam java kt
 CMD_LANG_.c  := c
 CMD_LANG_.s  := c
 CMD_LANG_.S  := c
@@ -846,6 +856,8 @@ CMD_LANG_.v  := v
 CMD_LANG_.ex := elixir
 CMD_LANG_.gleam := gleam
 CMD_LANG_.cpp := cxx
+CMD_LANG_.java := java
+CMD_LANG_.kt := kotlin
 
 CMD_DEPS_c   := $(USER_LIBC) $(LIBC_H)
 CMD_BUILD_c   = $(DYN_CC) $(USER_CFLAGS) $(CMD_CFLAGS_$(basename $(@F))) -o $@ $(filter %.c %.s %.S,$^) $(CMD_LIBS_$(basename $(@F))) $(USER_LIBC)
@@ -919,6 +931,18 @@ GLEAM        ?= $(shell command -v gleam 2>/dev/null)
 CMD_GLEAM    := $(if $(GLEAM),$(foreach n,$(CMD_NAMES),$(if $(filter gleam,$(call CMD_LANG_OF,$(n))),$(n))))
 CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter gleam,$(call CMD_LANG_OF,$(n))),,$(n)))
 CMD_BEAMS    := $(patsubst %,$(CMD_OUT)/disk/bin/%.beams,$(CMD_EX) $(CMD_GLEAM))
+# Java and Kotlin ones become /bin/<name>.jar, built with this computer's
+# JDK, which must be KOS's release (27), and kotlinc.
+JDK_HOME     ?= /opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home
+HOST_JDK_OK  := $(shell grep -qs '^JAVA_VERSION="27' $(JDK_HOME)/release && echo yes)
+KOTLINC      ?= $(shell command -v kotlinc 2>/dev/null)
+# Kotlin's runtime, next to kotlinc (Homebrew's is in libexec/lib).
+KOTLIN_STDLIB ?= $(firstword $(wildcard $(foreach d,lib libexec/lib,$(dir $(realpath $(KOTLINC)))../$(d)/kotlin-stdlib.jar)))
+CMD_JAVA     := $(if $(HOST_JDK_OK),$(foreach n,$(CMD_NAMES),$(if $(filter java,$(call CMD_LANG_OF,$(n))),$(n))))
+CMD_KOTLIN   := $(if $(HOST_JDK_OK),$(if $(KOTLIN_STDLIB),$(foreach n,$(CMD_NAMES),$(if $(filter kotlin,$(call CMD_LANG_OF,$(n))),$(n)))))
+CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter java kotlin,$(call CMD_LANG_OF,$(n))),,$(n)))
+CMD_JARS     := $(patsubst %,$(CMD_OUT)/disk/bin/%.jar,$(CMD_JAVA) $(CMD_KOTLIN)) \
+	$(if $(CMD_KOTLIN),$(CMD_OUT)/disk/.kos/lib/kotlin/kotlin-stdlib.jar)
 
 CMD_PROGS    := $(patsubst %,$(CMD_OUT)/%.elf,$(CMD_NAMES))
 # Laid out as the disk will be: build/user/cmd/disk/bin/<name>.elf.b64.
@@ -943,6 +967,17 @@ $(CMD_OUT)/disk/bin/$(1).beams: $(call CMD_SRCS_OF,$(1)) $(GLEAM_CMD_DEPS) | $(C
 endef
 $(foreach n,$(CMD_GLEAM),$(eval $(call CMD_GLEAM_RULE,$(n))))
 
+define CMD_JVM_RULE
+$(CMD_OUT)/disk/bin/$(1).jar: $(call CMD_SRCS_OF,$(1)) ports/openjdk/jvm_cmd.sh | $(CMD_OUT)/disk/bin
+	JDK_HOME=$(JDK_HOME) KOTLINC=$(KOTLINC) ports/openjdk/jvm_cmd.sh $$@ $(2) $$(filter %.java %.kt,$$^)
+endef
+$(foreach n,$(CMD_JAVA),$(eval $(call CMD_JVM_RULE,$(n),java)))
+$(foreach n,$(CMD_KOTLIN),$(eval $(call CMD_JVM_RULE,$(n),kotlin)))
+
+$(CMD_OUT)/disk/.kos/lib/kotlin/kotlin-stdlib.jar: $(KOTLIN_STDLIB)
+	@mkdir -p $(@D)
+	cp $< $@
+
 # Ports: software from elsewhere, built unchanged against the libc (see
 # each folder's KOS.md). They go in /bin like the system commands.
 LUA_SRC     := $(filter-out ports/lua/src/luac.c,$(wildcard ports/lua/src/*.c))
@@ -962,7 +997,7 @@ CMD_B64     += $(CMD_OUT)/disk/bin/sh.elf.b64
 $(CMD_OUT)/sh.elf: $(DASH_SRC) $(wildcard ports/dash/src/*.h ports/dash/kos/*.h ports/dash/kos/gen/*.h) $(USER_LIBC) $(LIBC_H) | $(CMD_OUT)
 	$(DYN_CC) $(USER_CFLAGS) -O2 -DBSD=1 -DSHELL -include ports/dash/kos/config.h -I ports/dash/kos/gen -I ports/dash/src -Wno-unused -Wno-deprecated-non-prototype -o $@ $(DASH_SRC) $(USER_LIBC)
 
-user: $(SYSLIBS) $(PROG_LIBS_DISK) $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64) $(CMD_BEAMS)
+user: $(SYSLIBS) $(PROG_LIBS_DISK) $(USER_PROGS) $(USER_B64) $(CMD_PROGS) $(CMD_B64) $(CMD_BEAMS) $(CMD_JARS)
 
 # ---- Swift editor support ------------------------------------------------
 # make swift-lsp writes compile_commands.json, which sourcekit-lsp (Zed,
@@ -1046,7 +1081,7 @@ DISK_DIRS  = disk $(USER_OUT)/disk $(CMD_OUT)/disk $(GAME_OUT)/disk $(SWIFT_OUT)
 
 packages: user games swift tcc-disk
 	@# Leave out programs whose sources were deleted.
-	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(CMD_BEAMS) $(GAME_ELFS) $(SWIFT_B64) $(PROG_LIBS_DISK) $(USER_OUT)/disk/programs/lib,$(wildcard $(USER_OUT)/disk/programs/* $(USER_OUT)/disk/programs/lib/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
+	rm -f $(filter-out $(USER_B64) $(CMD_B64) $(CMD_BEAMS) $(CMD_JARS) $(GAME_ELFS) $(SWIFT_B64) $(PROG_LIBS_DISK) $(USER_OUT)/disk/programs/lib,$(wildcard $(USER_OUT)/disk/programs/* $(USER_OUT)/disk/programs/lib/* $(CMD_OUT)/disk/bin/* $(GAME_OUT)/disk/games/* $(SWIFT_OUT)/disk/bin/*))
 	@mkdir -p $(SWIFT_OUT)/disk
 	$(KOS_PKG) keygen $(PKG_KEY)
 	rm -rf $(PKG_STAGE)

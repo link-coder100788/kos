@@ -2168,6 +2168,21 @@ int main(int argc, char** argv) {
     struct if_nameindex* ifs = if_nameindex();
     CHECK(ifs && ifs[0].if_index == 1 && ifs[1].if_index == 2 && !strcmp(ifs[1].if_name, "lo") && ifs[2].if_index == 0);
     CHECK(if_nametoindex("lo") == 2);
+    // realpath: absolute and tidy, for files that exist; st_ino tells
+    // files apart and is the same however a file is named (and by fstat).
+    char real[4096];
+    CHECK(realpath("/bin/../bin/./tcc.elf.b64", real) && !strcmp(real, "/bin/tcc.elf.b64"));
+    errno = 0;
+    CHECK(!realpath("/no/such/file", real) && errno == ENOENT);
+    char* fresh = realpath("/", NULL);
+    CHECK(fresh && !strcmp(fresh, "/"));
+    free(fresh);
+    struct stat st1, st2, st3;
+    CHECK(stat("/bin/tcc.elf.b64", &st1) == 0 && stat("/bin//./tcc.elf.b64", &st2) == 0 && stat("/.kos/lib/libc.dylib", &st3) == 0);
+    CHECK(st1.st_ino != 0 && st1.st_ino == st2.st_ino && st1.st_dev == st2.st_dev && st1.st_ino != st3.st_ino);
+    int same = open("/bin/tcc.elf.b64", O_RDONLY);
+    CHECK(same >= 0 && fstat(same, &st2) == 0 && st2.st_ino == st1.st_ino && st2.st_dev == st1.st_dev);
+    close(same);
     if_freenameindex(ifs);
     time_t zero = 0;
     struct tm tm;
@@ -2823,6 +2838,31 @@ fn test_elixir_command() {
     assert_eq!((status, printed.as_str()), (1, "freq: /no/such/file: no such file or directory\n"));
 }
 
+/// Commands written in Java (userspace/cmd/sort.java) and Kotlin
+/// (uniq.kt), built into /bin/sort.jar and /bin/uniq.jar: the shell finds
+/// them by name, the loader runs them on the JVM (uniq with Kotlin's
+/// runtime from /.kos/lib/kotlin), they read stdin and files, and their
+/// exit statuses come back.
+fn test_jvm_commands() {
+    if read_file("/bin/sort.jar").is_none() || read_file("/bin/uniq.jar").is_none() || read_file("/bin/java.elf").is_none() {
+        log::warn!("no /bin/sort.jar, /bin/uniq.jar or /bin/java.elf: Java and Kotlin command test skipped (make openjdk, with kotlinc for uniq, then make disk)");
+        return;
+    }
+    assert_eq!(crate::shell::fs::find_command("sort").as_deref(), Some("/bin/sort.jar"));
+    assert_eq!(crate::shell::fs::find_command("uniq").as_deref(), Some("/bin/uniq.jar"));
+    let input = "pear\nApple\n10\napple\n9\npear\n";
+    let (status, printed) = run_program_with_input("/bin/sort.jar", "", input, 120_000);
+    assert_eq!((status, printed.as_str()), (0, "10\n9\nApple\napple\npear\npear\n"));
+    let (status, printed) = run_program_with_input("/bin/sort.jar", "-rnu", input, 120_000);
+    assert_eq!((status, printed.as_str()), (0, "10\n9\npear\napple\nApple\n"));
+    let (status, printed) = run_program("/bin/sort.jar", "/no/such/file", 120_000);
+    assert_eq!((status, printed.as_str()), (1, "sort: /no/such/file: no such file\n"));
+    let (status, printed) = run_program_with_input("/bin/uniq.jar", "-c -i", "a\nA\nb\nb\nb\na\n", 120_000);
+    assert_eq!((status, printed.as_str()), (0, "      2 a\n      3 b\n      1 a\n"));
+    let (status, printed) = run_program("/bin/uniq.jar", "-x", 120_000);
+    assert_eq!(status, 2, "uniq -x said:\n{}", printed);
+}
+
 pub fn run() {
     // The loader task reaps finished programs; let boot settle first.
     sleep_ms(200);
@@ -2893,5 +2933,6 @@ pub fn run() {
         &test_elixir_runs,
         &test_iex,
         &test_elixir_command,
+        &test_jvm_commands,
     ]);
 }

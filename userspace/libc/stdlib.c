@@ -8,6 +8,7 @@
 #include "syscall.h"
 #include "sys/mman.h"
 #include "spawn.h"
+#include "sys/stat.h"
 #include "sys/wait.h"
 #include "unistd.h"
 #include <stdint.h>
@@ -411,11 +412,33 @@ static int putenv_locked(char* string) {
     return 0;
 }
 
+// (file.c)
+long __kos_abs_path(const char* path, char* out, size_t size);
+
+// The absolute path of an existing file: from the current folder, without
+// ".", ".." or doubled slashes (KOS has no links to follow). resolved has
+// room for PATH_MAX (4096) bytes, or is NULL for a malloc'd one.
 char* realpath(const char* path, char* resolved) {
-    size_t len = strlen(path);
-    if (!resolved) resolved = alloc(len + 1);
-    else if (len >= 4096) return NULL;
-    if (resolved) memcpy(resolved, path, len + 1);
+    if (!path) {
+        errno = EINVAL;
+        return NULL;
+    }
+    char abs[4096];
+    if (__kos_abs_path(path, abs, sizeof abs) < 0) {
+        errno = ENAMETOOLONG;
+        return NULL;
+    }
+    struct stat st;
+    if (stat(abs, &st) < 0) return NULL;
+    size_t len = strlen(abs);
+    if (!resolved) {
+        resolved = malloc(len + 1);
+        if (!resolved) {
+            errno = ENOMEM;
+            return NULL;
+        }
+    }
+    memcpy(resolved, abs, len + 1);
     return resolved;
 }
 

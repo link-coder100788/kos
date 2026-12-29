@@ -2,7 +2,8 @@
 //! (`user_task_runner_1`) reads the file, loads it into a new process (see
 //! `process`), and starts it. ELF programs are stored base64-encoded
 //! (`.elf.b64`); K programs (`.kbin`) are loaded as they are. A command
-//! written in Elixir (`.beams`) is run by /bin/elixir (see `beams_job`).
+//! written in Elixir (`.beams`) is run by /bin/elixir, and one written in
+//! Java or Kotlin (`.jar`) by /bin/java (see `runner_job`).
 //!
 //! The loader task also cleans up after programs that have exited.
 
@@ -152,17 +153,22 @@ fn read_program(path: &str, starter: &Starter) -> Result<Vec<u8>, &'static str> 
 }
 
 /// What runs a command written in Elixir (a `.beams` file: see
-/// ports/otp/kos_cmd.erl), from `make otp`.
-const BEAMS_RUNNER: &str = "/bin/elixir.elf";
+/// ports/otp/kos_cmd.erl), from `make otp`: `elixir --run-beams <file>`.
+const BEAMS_RUNNER: (&str, &str, &str) = ("/bin/elixir.elf", "elixir", "--run-beams");
+/// What runs a command written in Java or Kotlin (a `.jar`: see
+/// ports/openjdk/jvm_cmd.sh), from `make openjdk`: `java -jar <file>`.
+const JAR_RUNNER: (&str, &str, &str) = ("/bin/java.elf", "java", "-jar");
 
-/// A `.beams` job as the job that runs it: `/bin/elixir.elf --run-beams
-/// <file> <args>`, with the file's path made absolute (Erlang reads it
-/// from its own folder). Given an argv, its arguments are kept.
-fn beams_job(job: &Job) -> Job {
+/// A job for a file another program runs (`runner`: its path, its argv[0]
+/// and the option before the file) as the job that runs it: `<runner>
+/// <option> <file> <args>`, with the file's path made absolute (the runner
+/// may look from elsewhere). Given an argv, its arguments are kept.
+fn runner_job(job: &Job, runner: (&str, &str, &str)) -> Job {
+    let (path, name, option) = runner;
     let file = crate::filesys::perms::normalize(&job.starter.cwd, &job.path);
     let argv = job.argv.as_ref().map(|argv| {
         let mut new = Vec::new();
-        for word in ["elixir", "--run-beams", file.as_str()] {
+        for word in [name, option, file.as_str()] {
             new.extend_from_slice(word.as_bytes());
             new.push(0);
         }
@@ -173,8 +179,8 @@ fn beams_job(job: &Job) -> Job {
         new
     });
     Job {
-        path: String::from(BEAMS_RUNNER),
-        args: alloc::format!("--run-beams {} {}", file, job.args).trim_end().into(),
+        path: String::from(path),
+        args: alloc::format!("{} {} {}", option, file, job.args).trim_end().into(),
         console: job.console,
         stdio: job.stdio.clone(),
         starter: job.starter.clone(),
@@ -204,7 +210,10 @@ struct Loaded {
 /// Reads and loads one job's program.
 fn load_job(job: &Job) -> Result<Loaded, String> {
     if job.path.ends_with(".beams") {
-        return load_job(&beams_job(job));
+        return load_job(&runner_job(job, BEAMS_RUNNER));
+    }
+    if job.path.ends_with(".jar") {
+        return load_job(&runner_job(job, JAR_RUNNER));
     }
     let image = read_program(&job.path, &job.starter).map_err(String::from)?;
     log::debug!("{}: {} byte image", job.path, image.len());

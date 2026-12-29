@@ -21,7 +21,7 @@ typedef long loff_t;          // (Linux's name for it)
 typedef char* caddr_t;        // an address, as BSD's old interfaces take it
 typedef unsigned int mode_t;  // a file's kind and permission bits (sys/stat.h)
 typedef unsigned long dev_t;  // a device (always 0 on KOS)
-typedef unsigned long ino_t;  // a file's number (not kept by KOS)
+typedef unsigned long ino_t;  // a file's number (on KOS, a hash of its absolute path)
 typedef unsigned long nlink_t;
 typedef long blksize_t;
 typedef long blkcnt_t;

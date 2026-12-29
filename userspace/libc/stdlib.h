@@ -158,9 +158,11 @@ int unsetenv(const char* name) __KOS_NOTHROW;
 // changes the variable. 0, or -1 with errno EINVAL (no '=') or ENOMEM.
 int putenv(char* string) __KOS_NOTHROW;
 
-// KOS paths have no links to resolve, so this copies `path` as it is (not
-// made absolute) into `resolved` (PATH_MAX bytes), or into fresh memory if
-// that's NULL (free() it). NULL if it doesn't fit, or memory ran out.
+// The absolute path of the existing file `path`: from the current folder,
+// without ".", ".." or doubled slashes (KOS has no links to resolve), into
+// `resolved` (PATH_MAX bytes), or into fresh memory if that's NULL (free()
+// it). NULL with errno set if there's no such file, it doesn't fit, or
+// memory ran out.
 char* realpath(const char* path, char* resolved) __KOS_NOTHROW;
 // Makes a new file from template (its last six characters XXXXXX, which
 // are replaced) and opens it for reading and writing; returns the fd.

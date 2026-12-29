@@ -11,7 +11,10 @@ __KOS_BEGIN_C
 // read and write. There are no groups and no execute bit (anything that
 // can be read can be run), so st_mode has the owner's rwx, and r-x / -w-
 // for group and others alike from the two flags. KOS doesn't keep file
-// times yet, so the st_*time fields are 0.
+// times yet, so the st_*time fields are 0. Its disk has no inode numbers
+// either: st_ino is a hash of the file's absolute path (KOS has no hard
+// links, so that's the file), on st_dev 1, so two paths are the same file
+// exactly when their st_dev and st_ino are.
 
 __KOS_END_C
 #include "types.h"
