@@ -1,6 +1,8 @@
+use std::panic;
+
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Error, Expr, Ident, ItemFn, LitInt, LitStr, Path, Token, parse::Parse, parse_macro_input, parse_quote, spanned::Spanned};
+use syn::{Data, DeriveInput, Error, Expr, Fields, Ident, ItemFn, Lit, LitInt, LitStr, Meta, Path, Token, parse::Parse, parse_macro_input, parse_quote, spanned::Spanned};
 
 enum InitcallLevel {
     Early,
@@ -210,4 +212,50 @@ pub fn const_unique(input: TokenStream) -> TokenStream {
             #(#asserts)*
         };
     })
+}
+
+#[proc_macro_derive(Help)]
+pub fn derive_help(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let name = input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let variants = match input.data {
+        Data::Enum(data) => data.variants,
+        _ => panic!("Help only supports enums")
+    };
+    let mut entries = Vec::new();
+    for variant in variants {
+        let raw = variant.ident.to_string();
+        let args = match variant.fields {
+            Fields::Unit => String::new(),
+            _ => " <ARGS>".to_string(),
+        };
+        let display_name = format!("{}{}", raw, args);
+        let mut doc_lines = Vec::new();
+        for attr in variant.attrs {
+            if attr.path().is_ident("doc") {
+                if let Meta::NameValue(meta) = attr.meta {
+                    if let Expr::Lit(expr_lit) = meta.value {
+                        if let Lit::Str(lit_str) = expr_lit.lit {
+                            doc_lines.push(lit_str.value().trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let description = if doc_lines.is_empty() {
+            "No description provided.".to_string()
+        } else {
+            doc_lines.join(" ")
+        };
+        entries.push(format!("  {:<22} {}", display_name, description));
+    }
+    let help_text = format!("Available Commands for {}:\n{}", name.to_string(), entries.join("\n"));
+    quote! {
+        impl #impl_generics #name #ty_generics #where_clause {
+            pub fn help_message() -> &'static str {
+                #help_text
+            }
+        }
+    }.into()
 }

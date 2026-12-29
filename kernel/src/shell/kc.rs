@@ -1,16 +1,25 @@
 use alloc::string::{String, ToString};
-
+use kos_derive::Help;
 use crate::{filesys::{backend::FsError, fs_ipc::{FsRequest, FsResponse, fs_call}, }, shell::fs::current_cwd, println};
 use k::{aarch64_codegen, ir, kbin, parser, typecheck};
 
+#[derive(Help)]
 pub enum KShellCommand {
+    /// Build a k program at <path>.
     Build(String),
+    /// Run a k program at <path>.
     Run(String),
+    /// Print the abstract syntax tree of a k program at <path>.
     Ast(String),
+    /// Print the tokens of a k program at <path>.
     Tokenize(String),
+    /// Print the modules of a k program at <path>.
     Modules(String),
+    /// Print info from the semantic type check of a k program at <path>.
     Semantic(String),
+    /// Print the intermediate representation of a k program at <path>.
     IR(String),
+    /// Dissasemble a k binary at <path>.
     Disassemble(String),
 }
 

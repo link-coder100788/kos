@@ -15,6 +15,7 @@ pub mod kc;
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
+use kos_derive::Help;
 use crate::arch::stacktrace::RegisterDump;
 use crate::arch::timer::Instant;
 use crate::drivers::uart::Uart;
@@ -24,39 +25,73 @@ use crate::std::thread;
 use crate::users::{self, Uid, ROOT};
 use crate::util;
 
+#[derive(Help)]
 enum UartCommand<'a> {
+    /// Displays the remaining heap memory.
     HeapRemain,
+    /// Displays the most recent heap allocations.
     LastAllocs,
+    /// Deliberately triggers a heap overflow.
     OverflowHeap(&'a str),
+    /// Executes a filesystem shell command.
     ShellCommand(fs::ShellCommand),
+    /// Tests thread task execution.
     TestThreadTask,
+    /// Tests asynchronous task execution.
     TestAsyncTask,
+    /// Tests the hashing implementation.
     TestHash(&'a str),
+    /// Dumps CPU registers.
     DumpRegs,
+    /// Dumps all available system diagnostics.
     AllDump,
+    /// Executes a kernel shell command.
     KShellCommand(crate::shell::kc::KShellCommand),
+    /// Tests CPU core restart functionality.
     TestCoreRestart,
+    /// Tests heap allocation functionality.
     HeapTest,
+    /// Displays network information.
     Net,
+    /// Sends an ICMP ping request.
     Ping(&'a str),
+    /// Performs a DNS lookup.
     Dns(&'a str),
+    /// Fetches a resource over the network.
     Fetch(&'a str),
+    /// Opens a URL in the web browser.
     Browse(&'a str),
+    /// Configures system logging.
     Log(&'a str),
+    /// Displays or configures the kernel message buffer.
     Dmesg(&'a str),
+    /// Displays system statistics.
     Stats,
+    /// Manages memory management unit settings.
     Mmu(&'a str),
+    /// Loads the CPU.
     Load(&'a str),
+    /// Activates the K-AI agent.
     Kai(&'a str),
+    /// Displays the current system time.
     Time,
+    /// Plays a beep through the system speaker.
     Beep,
+    /// Controls sound subsystem settings.
     Snd(&'a str),
+    /// Plays an audio resource.
     Play(&'a str),
+    /// Manages system settings.
     Settings(&'a str),
+    /// Displays system uptime.
     Uptime,
+    /// Controls Raspberry Pi power management.
     Power,
+    /// Displays the current call stack.
     Backtrace,
+    /// Deliberately triggers a kernel panic.
     Panic,
+    /// Traces system calls.
     Strace(&'a str),
 }
 

@@ -1,0 +1,1 @@
+{"logging":{"quiet":true},"compilationServer":{"server":false},"dependencies":{"dependency":["org.scalameta:metals_2.13:1.6.9"]}}

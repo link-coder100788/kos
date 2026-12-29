@@ -6,19 +6,28 @@
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+use kos_derive::Help;
 use crate::filesys::fs_ipc::{fs_call, FsRequest, FsResponse};
 use crate::println;
+use crate::shell::UartCommand;
+use crate::shell::kc::KShellCommand;
 use crate::std::lock::mutex::Mutex;
 
+#[derive(Help)]
 pub enum ShellCommand {
+    /// Change current directory.
     Cd(String),
+    /// Write text to a file.
     Write(String, String),
-    /// A program and its arguments.
+    /// Run a program and its arguments.
     Run(String, String),
-    /// Run but with strace
+    /// Run but with straced system calls.
     StraceRun(String, String),
+    /// Run a program in the background.
     Bg(String, String),
+    /// Open a file.
     Open(String),
+    /// Print this message.
     Help,
 }
 
@@ -153,7 +162,9 @@ impl ShellCommand {
         let cwd = current_cwd();
         match self {
             ShellCommand::Help => {
-                println!("Available commands:");
+                let help_text = [UartCommand::help_message(), KShellCommand::help_message(), ShellCommand::help_message()].join("\n\n");
+                println!("KOS Shell Commands:\n\n{}\n\n", help_text);
+                println!("Command arguments:");
                 println!("  cd <path>");
                 println!("  write <path> <data>");
                 println!("  run <path|command> [args]  run a program; the shell waits until it ends");
