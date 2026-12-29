@@ -1,15 +1,9 @@
 // Java on KOS: the language and java.base, tried. Records, lambdas and
 // streams; exceptions, including the ones the JVM throws itself (null
 // pointers, array bounds, a stack overflow); threads; files; sockets on
-// a Selector; time; big numbers; Unicode. Prints "java ok" if
-// everything worked, else what didn't. build.sh compiles it into
-// /jdk/demo, and the kernel's tests run it.
-//
-// The sockets need arguments: `JavaDemo <listen-port> <host> <port>`
-// listens on <listen-port> and connects to <host>:<port>, which must lead
-// back to it. KOS has no loopback interface, so under QEMU that's QEMU's
-// port forward: `JavaDemo 7321 10.0.2.2 47321` (as the tests run it).
-// Without arguments, the sockets are left out.
+// loopback (127.0.0.1), through a Selector; time; big numbers; Unicode.
+// Prints "java ok" if everything worked, else what didn't. build.sh
+// compiles it into /jdk/demo, and the kernel's tests run it.
 import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -50,16 +44,17 @@ public class JavaDemo {
         recurse();
     }
 
-    // A server on listenPort, and a client connecting to host:port, which
-    // leads to it: the client sends "ping", the server answers "PING".
-    static void sockets(int listenPort, String host, int port) throws Exception {
+    // A server on a free port of 127.0.0.1, and a client connecting to it:
+    // the client sends "ping", the server answers "PING".
+    static void sockets() throws Exception {
         try (Selector selector = Selector.open();
              ServerSocketChannel server = ServerSocketChannel.open()) {
-            server.bind(new InetSocketAddress(listenPort));
+            server.bind(new InetSocketAddress("127.0.0.1", 0));
+            int port = ((InetSocketAddress) server.getLocalAddress()).getPort();
             server.configureBlocking(false);
             server.register(selector, SelectionKey.OP_ACCEPT);
             Thread client = new Thread(() -> {
-                try (SocketChannel c = SocketChannel.open(new InetSocketAddress(host, port))) {
+                try (SocketChannel c = SocketChannel.open(new InetSocketAddress("127.0.0.1", port))) {
                     c.write(ByteBuffer.wrap("ping".getBytes(StandardCharsets.UTF_8)));
                     ByteBuffer reply = ByteBuffer.allocate(16);
                     while (reply.position() < 4 && c.read(reply) >= 0) {}
@@ -147,9 +142,8 @@ public class JavaDemo {
         Files.delete(p);
         check(!Files.exists(p), "file deleted");
 
-        // Sockets, through a Selector (poll underneath).
-        if (args.length == 3) sockets(Integer.parseInt(args[0]), args[1], Integer.parseInt(args[2]));
-        else Selector.open().close();
+        // Sockets on loopback, through a Selector (poll underneath).
+        sockets();
 
         // Time, big numbers, Unicode.
         check(LocalDate.now().getYear() >= 2026 && System.nanoTime() > 0, "time");

@@ -26,10 +26,14 @@ version = "0.13.1"
 default-features = false
 features = [
     "medium-ethernet",
+    # The loopback interface (127.0.0.1), which needs no Ethernet.
+    "medium-ip",
     "proto-ipv4",
     "socket-udp",
     "socket-tcp",
     "socket-icmp",
+    # Answer pings (to 127.0.0.1, and from the network).
+    "auto-icmp-echo-reply",
     "socket-dhcpv4",
     "socket-dns",
     "proto-dhcpv4",

@@ -263,6 +263,8 @@ QEMU gives KOS a virtual Ethernet card and routes its traffic through your compu
 
 The other way round, KOS can listen for connections, but QEMU only lets them in on ports you forward. Start KOS with, say, `make run-gui FWD="tcp::9000-:9000"`, run `nc -l 9000` in KOS, and `nc localhost 9000` on your computer: lines typed on either side show up on the other.
 
+Programs in KOS can also talk to each other over the network: `127.0.0.1` (or `localhost`), and KOS's own address, go through a loopback interface (`lo`) inside KOS and never reach QEMU, so no forwarding is needed. Run `nc -l 9000` in one Terminal and `nc 127.0.0.1 9000` in another. The loopback works even with no network card.
+
 To log in to KOS from your computer, start the server as root (`su`, then `bg sshd`), and forward a port to it: `make run-gui FWD="tcp::2222-:22"`, then `ssh -p 2222 alice@localhost` with your KOS account's name and password (see [System commands](#system-commands)).
 
 ### Sound
@@ -312,7 +314,7 @@ Accounts and permissions live in `/.kos/` (KOS's `/etc`, and only root can read 
 - every game in `games/`, as `games/<name>.elf`;
 - `tcc`, as `bin/tcc.elf.b64`, with the libc's headers in `/.kos/include` and its libraries in `/.kos/lib/tcc` (it links programs with `/.kos/lib/libc.dylib` unless `-static`); and
 - after `make otp`, Erlang (and Elixir) in `/otp`, with `bin/erl.elf` (and `elixir.elf`, `iex.elf`).
-- after `make openjdk`, Java in `/jdk`, with `bin/java.elf`.
+- after `make openjdk`, Java in `/jdk`, with `bin/java.elf` and `bin/javac.elf`.
 
 `make run` / `make run-gui` create it if it's missing but never overwrite it, so files you write from inside KOS persist until the next `make disk`. To get new or changed programs onto the disk you have without losing anything, run `make update` (with KOS not running), or `pkg upgrade` inside KOS.
 
@@ -873,7 +875,7 @@ zlib 1.3.1 (`ports/zlib/`) is the second library after the C library: `/.kos/lib
 
 Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `erl` starts Erlang's shell, and `erl -noshell -eval io:format("hi~n"),halt().` runs Erlang code. With Elixir installed on the Mac too, `make otp` adds Elixir 1.20: `elixir -e IO.puts(1+1)` and `iex`. Under emulation, Erlang takes about 0.25s and Elixir 0.6s.
 
-OpenJDK 27 (`ports/openjdk/`) runs on KOS too: HotSpot's Zero interpreter (no JIT) with `java.base`, headless. `make openjdk` cross-compiles it (it needs JDK 27.0.1.1 and GNU make 4 on the Mac, and takes about an hour the first time: see `ports/openjdk/KOS.md`), and then `make disk` puts `/jdk` and `/bin/java` on the disk. `java -version`, `java -cp <folder> Main` and `java -jar app.jar` work. There's no `javac` on KOS: compile on the Mac and copy the classes over. `java -cp /jdk/demo JavaDemo` runs the test program (threads, files, exceptions; with `7321 10.0.2.2 47321` under QEMU, sockets through a Selector too).
+OpenJDK 27 (`ports/openjdk/`) runs on KOS too: HotSpot's Zero interpreter (no JIT) with `java.base`, headless. `make openjdk` cross-compiles it (it needs JDK 27.0.1.1 and GNU make 4 on the Mac, and takes about an hour the first time: see `ports/openjdk/KOS.md`), and then `make disk` puts `/jdk`, `/bin/java` and `/bin/javac` on the disk. `java -version`, `javac -d classes Main.java`, `java -cp <folder> Main`, `java Main.java` and `java -jar app.jar` work (slowly: there's no JIT). `java -cp /jdk/demo JavaDemo` runs the test program (threads, files, exceptions, sockets on loopback through a Selector).
 
 ### In C++
 
@@ -992,7 +994,7 @@ ports/zlib/            zlib 1.3.1, unchanged, as /.kos/lib/libz.dylib
 ports/libffi/          libffi 3.8.3 (AArch64), as /.kos/lib/libffi.dylib
 ports/libcxx/          LLVM 21's libc++, libc++abi and libunwind, as /.kos/lib/libc++.dylib and friends
 ports/otp/             Erlang/OTP 29.2: build script, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
-ports/openjdk/         OpenJDK 27 (Zero, java.base): build script, compiler wrapper, patches, /bin/java launcher, JavaDemo (make openjdk)
+ports/openjdk/         OpenJDK 27 (Zero; java.base and javac): build script, compiler wrapper, patches, /bin/java and /bin/javac launchers, JavaDemo (make openjdk)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)
 tools/pkg/             kos-pkg: builds and signs the package repository, installs packages into disk images; packages.spec

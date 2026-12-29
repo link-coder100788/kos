@@ -65,8 +65,8 @@ files bin/erl.elf bin/elixir.elf bin/iex.elf otp/**
 
 package openjdk
 version 27.0.1.1
-description OpenJDK 27: java, with java.base (Zero, an interpreter)
-files bin/java.elf jdk/**
+description OpenJDK 27: java and javac (Zero, an interpreter)
+files bin/java.elf bin/javac.elf jdk/**
 
 package beam-commands
 version 1.0

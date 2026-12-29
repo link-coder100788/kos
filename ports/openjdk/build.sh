@@ -5,12 +5,13 @@
 #
 #   build/openjdk/jdk27u-jdk-<vsn>-ga/  the source, patched
 #   build/openjdk/out/                  OpenJDK's build (configured here)
-#   build/openjdk/disk/jdk/             /jdk on KOS's disk: java.base only
+#   build/openjdk/disk/jdk/             /jdk on KOS's disk: java.base, javac
 #   build/openjdk/disk/jdk/demo/       JavaDemo (JavaDemo.java), for the tests
-#   build/openjdk/disk/bin/java.elf     /bin/java
+#   build/openjdk/disk/bin/java.elf     /bin/java (and javac.elf)
 #
-# HotSpot (the Zero interpreter) and java.base's native libraries are
-# cross-compiled; the Java classes are compiled with this computer's JDK,
+# HotSpot (the Zero interpreter), java.base's native libraries and the
+# launchers are cross-compiled; the Java classes (java.base's, and
+# jdk.compiler's: javac) are compiled with this computer's JDK,
 # which must be the same release (JDK_HOME, or Homebrew's openjdk). Its
 # jlink then makes the runtime image from them.
 #
@@ -23,6 +24,11 @@ JDK_VSN=27.0.1.1
 JDK_SHA256=024dd1810fd02991a02e9ca1f5f74f69b3e9c5f1d35e926bddea033704397bb0
 JDK_URL=https://github.com/openjdk/jdk27u/archive/refs/tags/jdk-$JDK_VSN-ga.tar.gz
 JOBS=${JDK_JOBS:-6}
+# The modules /jdk has: java.base, and javac's (jdk.compiler and what it
+# needs). They're all Java but java.base, and the javac launcher.
+MODULES="java.base java.compiler jdk.internal.opt jdk.zipfs jdk.compiler"
+# The JDK's commands that get a /bin/<name> (see java.c).
+TOOLS="java javac"
 
 PORT=$(cd "$(dirname "$0")" && pwd)
 KOS=$(cd "$PORT/../.." && pwd)
@@ -95,30 +101,44 @@ if [ ! -f "$BUILD/.kos-configured" ] || [ "$PORT/configure-kos.sh" -nt "$BUILD/.
     touch "$BUILD/.kos-configured"
 fi
 
-say "building HotSpot and java.base with $JOBS jobs at low priority (log: $OUT/java.base.log)"
-(cd "$BUILD" && quiet "$GMAKE" java.base JOBS="$JOBS" > "$OUT/java.base.log" 2>&1) \
-    || die "building java.base failed: see $OUT/java.base.log"
+# Constants Java reads from C headers (UnixConstants and the rest) are
+# generated once, from KOS's headers, and OpenJDK's build doesn't notice
+# when a header changes: make them again when any is newer.
+GENSRC=$BUILD/support/gensrc/java.base
+if [ -f "$GENSRC/sun/nio/fs/UnixConstants.java" ] && \
+   [ -n "$(find "$KOS/userspace/libc" -name '*.h' -newer "$GENSRC/sun/nio/fs/UnixConstants.java" | head -1)" ]; then
+    say "KOS's headers changed: generating java.base's constants again"
+    rm -rf "$GENSRC" "$BUILD/support/java.base" "$BUILD/jdk/modules/java.base"
+fi
+
+say "building HotSpot and the modules with $JOBS jobs at low priority (log: $OUT/build.log)"
+(cd "$BUILD" && quiet "$GMAKE" $MODULES JOBS="$JOBS" > "$OUT/build.log" 2>&1) \
+    || die "building the modules failed: see $OUT/build.log"
 
 # ---- the runtime image -------------------------------------------------------------
 
-# A java.base module from the build, which this computer's jlink links
+# A .jmod for each module, from the build, which this computer's jlink links
 # into an image. jlink only links a java.base from its own build (the
 # build string in release.txt): it's the same release, so it gets this
 # computer's string.
 say "linking /jdk"
 rm -rf "$OUT/classes" "$OUT/jmods" "$OUT/host-release"
-rsync -a --exclude='_the.*' "$BUILD/jdk/modules/java.base/" "$OUT/classes/"
-"$HOST_JDK/bin/jimage" extract --dir "$OUT/host-release" --include 'regex:.*/release\.txt' "$HOST_JDK/lib/modules"
-cp "$OUT/host-release/java.base/jdk/internal/misc/resources/release.txt" "$OUT/classes/jdk/internal/misc/resources/release.txt"
 mkdir -p "$OUT/jmods"
-"$HOST_JDK/bin/jmod" create --class-path "$OUT/classes" \
-    --libs "$BUILD/support/modules_libs/java.base" \
-    --cmds "$BUILD/support/modules_cmds/java.base" \
-    --config "$BUILD/support/modules_conf/java.base" \
-    --target-platform linux-aarch64 --module-version "$JDK_VSN" "$OUT/jmods/java.base.jmod"
+"$HOST_JDK/bin/jimage" extract --dir "$OUT/host-release" --include 'regex:.*/release\.txt' "$HOST_JDK/lib/modules"
+for m in $MODULES; do
+    rsync -a --exclude='_the.*' "$BUILD/jdk/modules/$m/" "$OUT/classes/$m/"
+    [ "$m" = java.base ] && cp "$OUT/host-release/java.base/jdk/internal/misc/resources/release.txt" \
+        "$OUT/classes/java.base/jdk/internal/misc/resources/release.txt"
+    set -- --class-path "$OUT/classes/$m"
+    for part in libs cmds conf; do
+        dir=$BUILD/support/modules_$part/$m
+        [ -d "$dir" ] && set -- "$@" --$part "$dir"
+    done
+    "$HOST_JDK/bin/jmod" create "$@" --target-platform linux-aarch64 --module-version "$JDK_VSN" "$OUT/jmods/$m.jmod"
+done
 rm -rf "$DISK"
 mkdir -p "$DISK/bin"
-"$HOST_JDK/bin/jlink" --module-path "$OUT/jmods" --add-modules java.base --output "$DISK/jdk" \
+"$HOST_JDK/bin/jlink" --module-path "$OUT/jmods" --add-modules "$(echo $MODULES | tr ' ' ,)" --output "$DISK/jdk" \
     --strip-debug --no-header-files --no-man-pages
 # The build's bookkeeping, which jmod picked up with the libraries.
 rm -f "$DISK"/jdk/lib/_the.*
@@ -127,8 +147,10 @@ say "compiling /jdk/demo"
 mkdir -p "$DISK/jdk/demo"
 "$HOST_JDK/bin/javac" --release "${JDK_VSN%%.*}" -d "$DISK/jdk/demo" "$PORT/JavaDemo.java"
 
-say "building /bin/java"
-"$PORT/kos-cc" -O2 -o "$DISK/bin/java.elf" "$PORT/java.c"
-rust-objcopy --strip-debug "$DISK/bin/java.elf"
+for tool in $TOOLS; do
+    say "building /bin/$tool"
+    "$PORT/kos-cc" -O2 -DTOOL="\"$tool\"" -o "$DISK/bin/$tool.elf" "$PORT/java.c"
+    rust-objcopy --strip-debug "$DISK/bin/$tool.elf"
+done
 
 du -sh "$DISK/jdk" | sed 's/^/== \/jdk: /'

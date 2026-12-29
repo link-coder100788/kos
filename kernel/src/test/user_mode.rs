@@ -2166,7 +2166,8 @@ int main(int argc, char** argv) {
     char name[IF_NAMESIZE];
     CHECK(if_nametoindex("eth0") == 1 && if_nametoindex("wlan9") == 0 && !strcmp(if_indextoname(1, name), "eth0"));
     struct if_nameindex* ifs = if_nameindex();
-    CHECK(ifs && ifs[0].if_index == 1 && ifs[1].if_index == 0);
+    CHECK(ifs && ifs[0].if_index == 1 && ifs[1].if_index == 2 && !strcmp(ifs[1].if_name, "lo") && ifs[2].if_index == 0);
+    CHECK(if_nametoindex("lo") == 2);
     if_freenameindex(ifs);
     time_t zero = 0;
     struct tm tm;
@@ -2606,11 +2607,9 @@ fn test_commands_can_be_plain_elfs() {
 /// Java runs (make openjdk, then make disk): /bin/java starts the JVM
 /// (HotSpot's Zero interpreter) from /jdk, which says its version and then
 /// runs JavaDemo (ports/openjdk/JavaDemo.java: records and streams, the
-/// JVM's own exceptions and a stack overflow, threads, files, sockets
-/// through a Selector, big numbers, Unicode). Its client reaches its server
-/// as test_erlang_tcp's does, through QEMU's forward of the host's 47321
-/// to KOS's 7321. A disk built without
-/// `make openjdk` has no /bin/java, and the test is skipped.
+/// JVM's own exceptions and a stack overflow, threads, files, sockets on
+/// loopback through a Selector, big numbers, Unicode). A disk built
+/// without `make openjdk` has no /bin/java, and the test is skipped.
 fn test_java_runs() {
     const PROGRAM: &str = "/bin/java.elf";
     if read_file(PROGRAM).is_none() {
@@ -2620,8 +2619,44 @@ fn test_java_runs() {
     let (status, printed) = run_program(PROGRAM, "-version", 120_000);
     assert_eq!(status, 0, "java -version said:\n{}", printed);
     assert!(printed.contains("OpenJDK 64-Bit Zero VM"), "java -version said:\n{}", printed);
-    let (status, printed) = run_program(PROGRAM, "-cp /jdk/demo JavaDemo 7321 10.0.2.2 47321", 300_000);
+    let (status, printed) = run_program(PROGRAM, "-cp /jdk/demo JavaDemo", 300_000);
     assert_eq!((status, printed.as_str()), (0, "java ok\n"));
+}
+
+/// javac runs on KOS (make openjdk, then make disk): /bin/javac compiles
+/// a program, with a record, a lambda and a generic method, and java runs
+/// the classes it made.
+fn test_javac_runs() {
+    const JAVAC: &str = "/bin/javac.elf";
+    const SOURCE: &str = "/JavacHello.java";
+    if read_file(JAVAC).is_none() {
+        log::warn!("no {}: javac test skipped (make openjdk, then make disk)", JAVAC);
+        return;
+    }
+    write_file(SOURCE, r#"
+import java.util.List;
+import java.util.function.Function;
+
+public class JavacHello {
+    record Pair<A, B>(A a, B b) {}
+
+    static <T, R> List<R> map(List<T> list, Function<T, R> f) {
+        return list.stream().map(f).toList();
+    }
+
+    public static void main(String[] args) {
+        var p = new Pair<>("javac", 27);
+        System.out.println(p.a() + " " + p.b() + " " + map(List.of(1, 2, 3), x -> x * x));
+    }
+}
+"#);
+    let (status, printed) = run_program(JAVAC, "-d / /JavacHello.java", 600_000);
+    remove_file(SOURCE);
+    assert_eq!((status, printed.as_str()), (0, ""), "javac said:\n{}", printed);
+    let (status, printed) = run_program("/bin/java.elf", "-cp / JavacHello", 120_000);
+    remove_file("/JavacHello.class");
+    remove_file("/JavacHello$Pair.class");
+    assert_eq!((status, printed.as_str()), (0, "javac 27 [1, 4, 9]\n"));
 }
 
 /// Erlang runs (make otp, then make disk): /bin/erl boots BEAM from /otp,
@@ -2842,6 +2877,7 @@ pub fn run() {
         &test_erlang_shell,
         &test_erlang_tcp,
         &test_java_runs,
+        &test_javac_runs,
         &test_elixir_runs,
         &test_iex,
         &test_elixir_command,

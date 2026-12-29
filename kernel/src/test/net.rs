@@ -127,6 +127,66 @@ fn test_tcp_accept_round_trip() {
     assert!(rest.is_empty());
 }
 
+/// TCP to this computer itself: 127.0.0.1, "localhost" and the address
+/// DHCP gave it all go through the loopback interface, never the device.
+fn test_tcp_loopback() {
+    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+    listener.set_accept_timeout(Some(Duration::from_secs(5))).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    for (host, from) in [("127.0.0.1", [127, 0, 0, 1]), ("localhost", [127, 0, 0, 1]), ("10.0.2.15", [10, 0, 2, 15])] {
+        let mut client = TcpStream::connect((host, port)).unwrap();
+        let (mut server, peer) = listener.accept().unwrap();
+        let SocketAddr::V4(peer) = peer else { panic!() };
+        assert_eq!(peer.ip().octets(), from, "{} connected from {}", host, peer);
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        server.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // More than one window's worth each way.
+        let data: alloc::vec::Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        client.write_all(&data).unwrap();
+        let mut got = alloc::vec![0u8; data.len()];
+        server.read_exact(&mut got).unwrap();
+        assert!(got == data, "{}: bytes changed on the way", host);
+        server.write_all(b"pong").unwrap();
+        drop(server);
+        let mut rest = alloc::vec::Vec::new();
+        client.read_to_end(&mut rest).unwrap();
+        assert_eq!(&rest, b"pong");
+    }
+    // Nothing listening: refused at once (a reset), not timed out.
+    let start = uptime_ms();
+    assert!(TcpStream::connect("127.0.0.1:1").is_err());
+    assert!(uptime_ms() - start < 2_000);
+}
+
+fn test_udp_loopback() {
+    let a = UdpSocket::bind("0.0.0.0:0").unwrap();
+    let b = UdpSocket::bind("0.0.0.0:0").unwrap();
+    b.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    a.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let a_port = a.local_addr().unwrap().port();
+    let b_port = b.local_addr().unwrap().port();
+    a.send_to(b"hello", ("127.0.0.1", b_port)).unwrap();
+    let mut buf = [0u8; 16];
+    let (n, from) = b.recv_from(&mut buf).unwrap();
+    assert_eq!((&buf[..n], from), (&b"hello"[..], addr([127, 0, 0, 1], a_port)));
+    b.send_to(b"back", from).unwrap();
+    let (n, _) = a.recv_from(&mut buf).unwrap();
+    assert_eq!(&buf[..n], b"back");
+}
+
+fn test_ping_loopback() {
+    let pending = crate::net::ping("127.0.0.1");
+    let start = uptime_ms();
+    let result = loop {
+        if let Some(r) = pending.poll() {
+            break r;
+        }
+        assert!(uptime_ms() - start < 5_000, "no reply from 127.0.0.1");
+        sleep_ms(10);
+    };
+    assert!(result.is_ok(), "ping 127.0.0.1: {:?}", result);
+}
+
 pub fn run() {
     // Sockets need an address from DHCP.
     let start = uptime_ms();
@@ -145,5 +205,8 @@ pub fn run() {
         &test_tcp_listen_ports,
         &test_tcp_accept_nonblocking_and_timeout,
         &test_tcp_accept_round_trip,
+        &test_tcp_loopback,
+        &test_udp_loopback,
+        &test_ping_loopback,
     ]);
 }

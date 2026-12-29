@@ -11,6 +11,12 @@
 //! is a small state machine (resolve the host, connect, send, receive), so
 //! one slow request never holds up the others. https:// requests hand
 //! their encryption to the `tls` task (see `tls.rs`).
+//!
+//! Traffic to this computer itself (127.0.0.0/8, or the address DHCP gave
+//! it) never reaches the device: it goes through a second interface, on
+//! smoltcp's `Loopback`, with its own sockets. A connection, ping or
+//! datagram goes to whichever interface its destination is on; listeners
+//! and UDP sockets have a socket on both.
 
 pub mod http;
 pub mod ntp;
@@ -25,6 +31,7 @@ use alloc::format;
 use core::net::{SocketAddr, SocketAddrV4};
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
+use smoltcp::phy::{Loopback, Medium};
 use smoltcp::socket::{dhcpv4, dns, icmp, tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
@@ -722,6 +729,14 @@ fn smol_now() -> Instant {
     Instant::from_millis(timer::uptime_ms() as i64)
 }
 
+/// A socket, and which interface's set it's in: the loopback's (`lo`) or
+/// the device's.
+#[derive(Clone, Copy)]
+struct Handle {
+    lo: bool,
+    h: SocketHandle,
+}
+
 /// How a request's host is being turned into an address.
 enum Resolve {
     /// Waiting for DHCP to give us a DNS server.
@@ -736,7 +751,7 @@ struct FetchOp {
     opts: RequestOptions,
     redirects: u8,
     resolve: Resolve,
-    tcp: Option<SocketHandle>,
+    tcp: Option<Handle>,
     request: Vec<u8>,
     sent: usize,
     established: bool,
@@ -750,7 +765,7 @@ struct PingOp {
     slot: Arc<Slot<PingResult>>,
     host: String,
     resolve: Resolve,
-    icmp: Option<SocketHandle>,
+    icmp: Option<Handle>,
     sent_at: Option<u64>,
     deadline: u64,
 }
@@ -767,7 +782,7 @@ struct TcpOp {
     host: String,
     port: u16,
     resolve: Resolve,
-    tcp: Option<SocketHandle>,
+    tcp: Option<Handle>,
     /// Until it connects: when to give up.
     deadline: u64,
     /// Once the owner is done: when to stop waiting for a clean close.
@@ -778,7 +793,8 @@ struct UdpOp {
     sock: Arc<IrqMutex<UdpSock>>,
     /// The port asked for (0 = any).
     port: u16,
-    udp: Option<SocketHandle>,
+    /// Its sockets: the device's and the loopback's, on the same port.
+    udp: Option<(SocketHandle, SocketHandle)>,
     /// The datagram being sent: its host's lookup, and when to give up.
     sending: Option<(Outgoing, Resolve, u64)>,
 }
@@ -788,7 +804,7 @@ struct ListenOp {
     /// The port asked for (0 = any).
     port: u16,
     /// Sockets listening, or partway through a handshake.
-    sockets: Vec<SocketHandle>,
+    sockets: Vec<Handle>,
 }
 
 enum Op {
@@ -803,6 +819,12 @@ enum Op {
 struct Stack {
     iface: Interface,
     sockets: SocketSet<'static>,
+    /// The loopback interface, its device, and its sockets.
+    lo: Interface,
+    lo_dev: Loopback,
+    lo_sockets: SocketSet<'static>,
+    /// False with NoDevice: everything but the loopback fails at once.
+    has_device: bool,
     dhcp: SocketHandle,
     dns: SocketHandle,
     have_dns: bool,
@@ -821,6 +843,9 @@ struct Stack {
 }
 
 fn host_literal(host: &str) -> Option<IpAddress> {
+    if host.eq_ignore_ascii_case("localhost") {
+        return Some(IpAddress::Ipv4(Ipv4Address::new(127, 0, 0, 1)));
+    }
     let mut parts = host.split('.');
     let mut octets = [0u8; 4];
     for o in octets.iter_mut() {
@@ -830,6 +855,46 @@ fn host_literal(host: &str) -> Option<IpAddress> {
 }
 
 impl Stack {
+    /// Whether `addr` is this computer: it goes through the loopback.
+    fn is_local(&self, addr: IpAddress) -> bool {
+        let IpAddress::Ipv4(ip) = addr;
+        ip.octets()[0] == 127 || self.iface.has_ip_addr(addr)
+    }
+
+    fn set(&mut self, lo: bool) -> &mut SocketSet<'static> {
+        if lo { &mut self.lo_sockets } else { &mut self.sockets }
+    }
+
+    fn tcp(&mut self, h: Handle) -> &mut tcp::Socket<'static> {
+        self.set(h.lo).get_mut::<tcp::Socket>(h.h)
+    }
+
+    /// A new TCP socket connecting to addr:port, on the interface addr is
+    /// on, and the local port it's from.
+    fn connect_tcp(&mut self, addr: IpAddress, port: u16, rx: usize, tx: usize) -> Result<(Handle, u16), String> {
+        let lo = self.is_local(addr);
+        let local = self.local_port();
+        let socket = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; rx]), tcp::SocketBuffer::new(vec![0; tx]));
+        let (set, iface) = if lo { (&mut self.lo_sockets, &mut self.lo) } else { (&mut self.sockets, &mut self.iface) };
+        let h = set.add(socket);
+        if let Err(e) = set.get_mut::<tcp::Socket>(h).connect(iface.context(), (addr, port), local) {
+            set.remove(h);
+            return Err(format!("can't connect: {:?}", e));
+        }
+        log::debug!("tcp: connecting to {}:{} from port {}{}", addr, port, local, if lo { " (loopback)" } else { "" });
+        Ok((Handle { lo, h }, local))
+    }
+
+    /// Polls the loopback until nothing more happens: each packet it
+    /// sends comes back in on the next poll.
+    fn poll_loopback(&mut self) {
+        for _ in 0..32 {
+            if self.lo.poll(smol_now(), &mut self.lo_dev, &mut self.lo_sockets) == smoltcp::iface::PollResult::None {
+                break;
+            }
+        }
+    }
+
     /// A port for an outgoing connection, or a socket or listener that
     /// didn't ask for one: one nothing is bound to or listening on.
     fn local_port(&mut self) -> u16 {
@@ -845,11 +910,19 @@ impl Stack {
     fn resolve(&mut self, host: &str, state: &mut Resolve) -> Result<Option<IpAddress>, String> {
         loop {
             match state {
-                Resolve::Done(addr) => return Ok(Some(*addr)),
+                Resolve::Done(addr) => {
+                    if !self.has_device && !self.is_local(*addr) {
+                        return Err("no network device".to_string());
+                    }
+                    return Ok(Some(*addr));
+                }
                 Resolve::NotStarted => {
                     if let Some(addr) = host_literal(host) {
                         *state = Resolve::Done(addr);
                         continue;
+                    }
+                    if !self.has_device {
+                        return Err("no network device".to_string());
                     }
                     if !self.have_dns {
                         return Ok(None);
@@ -882,10 +955,10 @@ impl Stack {
         }
     }
 
-    fn close_tcp(&mut self, handle: Option<SocketHandle>) {
+    fn close_tcp(&mut self, handle: Option<Handle>) {
         if let Some(h) = handle {
-            self.sockets.get_mut::<tcp::Socket>(h).abort();
-            self.sockets.remove(h);
+            self.tcp(h).abort();
+            self.set(h.lo).remove(h.h);
         }
     }
 
@@ -911,25 +984,18 @@ impl Stack {
         };
         let handle = match op.tcp {
             Some(h) => h,
-            None => {
-                let socket = tcp::Socket::new(
-                    tcp::SocketBuffer::new(vec![0; 64 * 1024]),
-                    tcp::SocketBuffer::new(vec![0; 4 * 1024]),
-                );
-                let h = self.sockets.add(socket);
-                let port = self.local_port();
-                let result = self.sockets.get_mut::<tcp::Socket>(h).connect(self.iface.context(), (addr, op.url.port), port);
-                if let Err(e) = result {
-                    self.sockets.remove(h);
-                    complete(&op.slot, Err(format!("can't connect: {:?}", e)));
+            None => match self.connect_tcp(addr, op.url.port, 64 * 1024, 4 * 1024) {
+                Ok((h, _)) => {
+                    op.tcp = Some(h);
+                    h
+                }
+                Err(e) => {
+                    complete(&op.slot, Err(e));
                     return true;
                 }
-                log::debug!("tcp: connecting to {}:{} from port {}", addr, op.url.port, port);
-                op.tcp = Some(h);
-                h
-            }
+            },
         };
-        let socket = self.sockets.get_mut::<tcp::Socket>(handle);
+        let socket = self.tcp(handle);
         if socket.state() == tcp::State::Established && !op.established {
             log::debug!("tcp: connected to {}:{}; sending {} byte request", addr, op.url.port, op.request.len());
             op.established = true;
@@ -1054,14 +1120,28 @@ impl Stack {
         };
         let closing = op.conn.lock().closing;
         if closing {
-            // The owner is done: close our side, and give the other a
-            // moment to see it.
+            // The owner is done: send what it wrote that's still queued,
+            // then close our side, and give the other a moment to see it.
             let Some(h) = op.tcp else { return finish(op, None) };
-            let close_by = *op.close_by.get_or_insert_with(|| {
-                self.sockets.get_mut::<tcp::Socket>(h).close();
-                now + TCP_CLOSE_MS
-            });
-            if self.sockets.get_mut::<tcp::Socket>(h).is_open() && now < close_by {
+            let close_by = *op.close_by.get_or_insert(now + TCP_CLOSE_MS);
+            let mut c = op.conn.lock();
+            let socket = self.tcp(h);
+            while socket.can_send() && !c.tx.is_empty() {
+                let (front, _) = c.tx.as_slices();
+                match socket.send_slice(front) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        c.tx.drain(..n);
+                    }
+                }
+            }
+            let flushed = c.tx.is_empty() || !socket.may_send();
+            drop(c);
+            if flushed {
+                // (Again each time is harmless: it only moves on from Established.)
+                socket.close();
+            }
+            if (!flushed || socket.is_open()) && now < close_by {
                 return false;
             }
             self.close_tcp(op.tcp.take());
@@ -1080,17 +1160,10 @@ impl Stack {
         let handle = match op.tcp {
             Some(h) => h,
             None => {
-                let socket = tcp::Socket::new(
-                    tcp::SocketBuffer::new(vec![0; 64 * 1024]),
-                    tcp::SocketBuffer::new(vec![0; 16 * 1024]),
-                );
-                let h = self.sockets.add(socket);
-                let port = self.local_port();
-                if let Err(e) = self.sockets.get_mut::<tcp::Socket>(h).connect(self.iface.context(), (addr, op.port), port) {
-                    self.sockets.remove(h);
-                    return finish(op, Some(format!("can't connect: {:?}", e)));
-                }
-                log::debug!("tcp: connecting to {}:{} from port {}", addr, op.port, port);
+                let (h, port) = match self.connect_tcp(addr, op.port, 64 * 1024, 16 * 1024) {
+                    Ok(x) => x,
+                    Err(e) => return finish(op, Some(e)),
+                };
                 let IpAddress::Ipv4(ip) = addr;
                 let mut c = op.conn.lock();
                 c.peer = Some(SocketAddr::V4(SocketAddrV4::new(ip, op.port)));
@@ -1100,7 +1173,7 @@ impl Stack {
                 h
             }
         };
-        let socket = self.sockets.get_mut::<tcp::Socket>(handle);
+        let socket = self.tcp(handle);
         let mut c = op.conn.lock();
         let mut changed = false;
         if socket.state() == tcp::State::Established && !c.connected {
@@ -1153,10 +1226,11 @@ impl Stack {
             for d in op.sending.take().map(|(d, _, _)| d).into_iter().chain(unsent) {
                 complete(&d.slot, Err("socket closed".to_string()));
             }
-            if let Some(h) = op.udp.take() {
+            if let Some((h, lo)) = op.udp.take() {
                 let port = self.sockets.get::<udp::Socket>(h).endpoint().port;
                 self.udp_ports.remove(&port);
                 self.sockets.remove(h);
+                self.lo_sockets.remove(lo);
                 log::debug!("udp: closed port {}", port);
             }
             return true;
@@ -1175,14 +1249,18 @@ impl Stack {
                     p if self.udp_ports.contains(&p) => return fail(op, format!("port {} is in use", p)),
                     p => p,
                 };
-                let mut socket = udp::Socket::new(
-                    udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 16], vec![0; 16 * 1024]),
-                    udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0; 4 * 1024]),
-                );
-                if let Err(e) = socket.bind(port) {
-                    return fail(op, format!("can't use port {}: {:?}", port, e));
-                }
-                let h = self.sockets.add(socket);
+                let new_socket = || {
+                    let mut socket = udp::Socket::new(
+                        udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 16], vec![0; 16 * 1024]),
+                        udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0; 4 * 1024]),
+                    );
+                    socket.bind(port).map(|_| socket).map_err(|e| format!("can't use port {}: {:?}", port, e))
+                };
+                let (socket, lo_socket) = match (new_socket(), new_socket()) {
+                    (Ok(a), Ok(b)) => (a, b),
+                    (Err(e), _) | (_, Err(e)) => return fail(op, e),
+                };
+                let h = (self.sockets.add(socket), self.lo_sockets.add(lo_socket));
                 self.udp_ports.insert(port);
                 log::debug!("udp: bound port {}", port);
                 op.udp = Some(h);
@@ -1204,7 +1282,11 @@ impl Stack {
                 match self.resolve(&d.host.clone(), resolve) {
                     Ok(None) => break,
                     Err(e) => Err(e),
-                    Ok(Some(addr)) => match self.sockets.get_mut::<udp::Socket>(handle).send_slice(&d.data, (addr, d.port)) {
+                    Ok(Some(addr)) => match {
+                        let lo = self.is_local(addr);
+                        let h = if lo { handle.1 } else { handle.0 };
+                        self.set(lo).get_mut::<udp::Socket>(h).send_slice(&d.data, (addr, d.port))
+                    } {
                         Ok(()) => {
                             log::debug!("udp: {} bytes to {}:{}", d.data.len(), addr, d.port);
                             Ok(())
@@ -1218,15 +1300,16 @@ impl Stack {
             let (d, _, _) = op.sending.take().unwrap();
             complete(&d.slot, result);
         }
-        // Hand over what has arrived.
-        let socket = self.sockets.get_mut::<udp::Socket>(handle);
+        // Hand over what has arrived, from either interface.
         let mut s = op.sock.lock();
         let mut got = false;
-        while let Ok((data, meta)) = socket.recv() {
-            if s.rx.len() < UDP_RX_MAX {
-                let IpAddress::Ipv4(ip) = meta.endpoint.addr;
-                s.rx.push_back(Datagram { from: SocketAddr::V4(SocketAddrV4::new(ip, meta.endpoint.port)), data: data.to_vec() });
-                got = true;
+        for socket in [self.sockets.get_mut::<udp::Socket>(handle.0), self.lo_sockets.get_mut::<udp::Socket>(handle.1)] {
+            while let Ok((data, meta)) = socket.recv() {
+                if s.rx.len() < UDP_RX_MAX {
+                    let IpAddress::Ipv4(ip) = meta.endpoint.addr;
+                    s.rx.push_back(Datagram { from: SocketAddr::V4(SocketAddrV4::new(ip, meta.endpoint.port)), data: data.to_vec() });
+                    got = true;
+                }
             }
         }
         drop(s);
@@ -1236,13 +1319,13 @@ impl Stack {
         false
     }
 
-    fn listening_socket(&mut self, port: u16) -> Result<SocketHandle, String> {
+    fn listening_socket(&mut self, port: u16, lo: bool) -> Result<Handle, String> {
         let mut socket = tcp::Socket::new(
             tcp::SocketBuffer::new(vec![0; 64 * 1024]),
             tcp::SocketBuffer::new(vec![0; 16 * 1024]),
         );
         socket.listen(port).map_err(|e| format!("can't listen on port {}: {:?}", port, e))?;
-        Ok(self.sockets.add(socket))
+        Ok(Handle { lo, h: self.set(lo).add(socket) })
     }
 
     /// Advances a listener: hands over connections that have finished
@@ -1251,9 +1334,8 @@ impl Stack {
     fn step_listen(&mut self, op: &mut ListenOp, spawned: &mut Vec<Op>, now: u64) -> bool {
         let closing = op.listener.lock().closing;
         if closing {
-            for h in op.sockets.drain(..) {
-                self.sockets.get_mut::<tcp::Socket>(h).abort();
-                self.sockets.remove(h);
+            for h in core::mem::take(&mut op.sockets) {
+                self.close_tcp(Some(h));
             }
             for conn in core::mem::take(&mut op.listener.lock().accepted) {
                 conn.lock().closing = true;
@@ -1290,12 +1372,12 @@ impl Stack {
         let mut i = 0;
         while i < op.sockets.len() {
             let h = op.sockets[i];
-            let socket = self.sockets.get_mut::<tcp::Socket>(h);
+            let socket = self.tcp(h);
             match socket.state() {
                 tcp::State::Listen | tcp::State::SynReceived => i += 1,
                 // A handshake that went nowhere.
                 tcp::State::Closed => {
-                    self.sockets.remove(h);
+                    self.set(h.lo).remove(h.h);
                     op.sockets.swap_remove(i);
                 }
                 // Connected (and maybe already closed by the other side):
@@ -1346,21 +1428,24 @@ impl Stack {
         // Keep sockets listening, unless too many connections are waiting
         // to be accepted: then new ones are refused until some are.
         let waiting = op.listener.lock().accepted.len();
-        while op.sockets.len() < LISTEN_BACKLOG && waiting + op.sockets.len() < ACCEPT_MAX {
-            match self.listening_socket(port) {
-                Ok(h) => op.sockets.push(h),
-                Err(e) => {
-                    log::warn!("tcp: {}", e);
-                    break;
+        // Both interfaces get them.
+        for lo in [false, true] {
+            while op.sockets.iter().filter(|h| h.lo == lo).count() < LISTEN_BACKLOG && waiting + op.sockets.len() < ACCEPT_MAX {
+                match self.listening_socket(port, lo) {
+                    Ok(h) => op.sockets.push(h),
+                    Err(e) => {
+                        log::warn!("tcp: {}", e);
+                        break;
+                    }
                 }
             }
         }
         false
     }
 
-    fn close_icmp(&mut self, handle: Option<SocketHandle>) {
+    fn close_icmp(&mut self, handle: Option<Handle>) {
         if let Some(h) = handle {
-            self.sockets.remove(h);
+            self.set(h.lo).remove(h.h);
         }
     }
 
@@ -1385,15 +1470,17 @@ impl Stack {
                     icmp::PacketBuffer::new(vec![icmp::PacketMetadata::EMPTY; 2], vec![0; 512]),
                     icmp::PacketBuffer::new(vec![icmp::PacketMetadata::EMPTY; 2], vec![0; 512]),
                 );
-                let h = self.sockets.add(socket);
+                let lo = self.is_local(addr);
+                let h = Handle { lo, h: self.set(lo).add(socket) };
                 self.ping_ident = self.ping_ident.wrapping_add(1);
-                let _ = self.sockets.get_mut::<icmp::Socket>(h).bind(icmp::Endpoint::Ident(self.ping_ident));
+                let ident = self.ping_ident;
+                let _ = self.set(lo).get_mut::<icmp::Socket>(h.h).bind(icmp::Endpoint::Ident(ident));
                 op.icmp = Some(h);
                 h
             }
         };
         let ident = self.ping_ident;
-        let socket = self.sockets.get_mut::<icmp::Socket>(handle);
+        let socket = self.set(handle.lo).get_mut::<icmp::Socket>(handle.h);
         if op.sent_at.is_none() && socket.can_send() {
             let repr = Icmpv4Repr::EchoRequest { ident, seq_no: 1, data: b"KOS ping" };
             let mut buf = vec![0u8; repr.buffer_len()];
@@ -1429,6 +1516,11 @@ impl Stack {
                     addrs.clear();
                     let _ = addrs.push(IpCidr::Ipv4(address));
                 });
+                // Connections to our own address go through the loopback.
+                self.lo.update_ip_addrs(|addrs| {
+                    addrs.truncate(1);
+                    let _ = addrs.push(IpCidr::Ipv4(Ipv4Cidr::new(address.address(), 32)));
+                });
                 match router {
                     Some(r) => { let _ = self.iface.routes_mut().add_default_ipv4_route(r); }
                     None => { self.iface.routes_mut().remove_default_ipv4_route(); }
@@ -1441,6 +1533,7 @@ impl Stack {
             // smoltcp reports Deconfigured once at startup too; only act on a real loss.
             Some(dhcpv4::Event::Deconfigured) if status.address.is_some() => {
                 self.iface.update_ip_addrs(|addrs| addrs.clear());
+                self.lo.update_ip_addrs(|addrs| addrs.truncate(1));
                 self.iface.routes_mut().remove_default_ipv4_route();
                 self.have_dns = false;
                 self.configured = false;
@@ -1537,33 +1630,6 @@ fn start_op(req: Request, now: u64) -> Option<Op> {
     }
 }
 
-/// Fails every request: there's no network device.
-fn serve_without_device() -> ! {
-    loop {
-        NET_WAIT.wait_until(|| !REQUESTS.lock().is_empty());
-        let requests = core::mem::take(&mut *REQUESTS.lock());
-        for req in requests {
-            match req {
-                Request::Fetch { slot, .. } => complete(&slot, Err("no network device".to_string())),
-                Request::Ping { slot, .. } => complete(&slot, Err("no network device".to_string())),
-                Request::Resolve { slot, .. } => complete(&slot, Err("no network device".to_string())),
-                Request::Tcp { conn, .. } => {
-                    conn.lock().ended = Some(Some("no network device".to_string()));
-                    wake_waiters();
-                }
-                Request::Udp { sock, .. } => {
-                    sock.lock().failed = Some("no network device".to_string());
-                    wake_waiters();
-                }
-                Request::Listen { listener, .. } => {
-                    listener.lock().failed = Some("no network device".to_string());
-                    wake_waiters();
-                }
-            }
-        }
-    }
-}
-
 /// What the net task needs from a network device besides smoltcp's `Device`.
 trait Nic: smoltcp::phy::Device {
     /// How often to look for received frames, for a device without
@@ -1579,6 +1645,45 @@ trait Nic: smoltcp::phy::Device {
 }
 
 impl Nic for VirtioNet {}
+
+/// The device when there isn't one: it never receives, and drops what's
+/// sent. Only the loopback works (Stack::has_device is false).
+struct NoDevice;
+struct NoRx;
+struct NoTx;
+
+impl smoltcp::phy::RxToken for NoRx {
+    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+        f(&[])
+    }
+}
+
+impl smoltcp::phy::TxToken for NoTx {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
+        f(&mut vec![0; len])
+    }
+}
+
+impl smoltcp::phy::Device for NoDevice {
+    type RxToken<'a> = NoRx;
+    type TxToken<'a> = NoTx;
+    fn receive(&mut self, _: Instant) -> Option<(NoRx, NoTx)> {
+        None
+    }
+    fn transmit(&mut self, _: Instant) -> Option<NoTx> {
+        Some(NoTx)
+    }
+    fn capabilities(&self) -> smoltcp::phy::DeviceCapabilities {
+        let mut caps = smoltcp::phy::DeviceCapabilities::default();
+        caps.medium = Medium::Ethernet;
+        caps.max_transmission_unit = 1514;
+        caps
+    }
+}
+
+impl Nic for NoDevice {
+    // Nothing to hear from: the timers and requests wake the task.
+}
 
 #[cfg(feature = "pi5")]
 impl Nic for crate::drivers::gem::Gem {
@@ -1604,9 +1709,19 @@ pub extern "C" fn net_task() -> ! {
         let mac = device.mac_address();
         run(device, mac);
     }
-    log::info!("no network device; networking disabled");
-    *STATUS.lock() = Some(Status::default());
-    serve_without_device();
+    log::info!("no network device: loopback only");
+    run(NoDevice, [0; 6]);
+}
+
+/// The loopback interface: 127.0.0.1/8 (and, once DHCP gives one, the
+/// device's address).
+fn loopback() -> (Interface, Loopback) {
+    let mut dev = Loopback::new(Medium::Ip);
+    let mut lo = Interface::new(Config::new(smoltcp::wire::HardwareAddress::Ip), &mut dev, smol_now());
+    lo.update_ip_addrs(|addrs| {
+        let _ = addrs.push(IpCidr::Ipv4(Ipv4Cidr::new(Ipv4Address::new(127, 0, 0, 1), 8)));
+    });
+    (lo, dev)
 }
 
 fn run<D: Nic>(mut device: D, mac: [u8; 6]) -> ! {
@@ -1615,8 +1730,11 @@ fn run<D: Nic>(mut device: D, mac: [u8; 6]) -> ! {
     let mut sockets = SocketSet::new(Vec::new());
     let dhcp = sockets.add(dhcpv4::Socket::new());
     let dns = sockets.add(dns::Socket::new(&[], Vec::from([None, None, None, None])));
-    let mut stack = Stack { iface, sockets, dhcp, dns, have_dns: false, dhcp_dns: Vec::new(), configured: false, settings_seen: 0, next_port: 49152, ping_ident: 0x4b00, udp_ports: BTreeSet::new(), listen_ports: BTreeSet::new() };
-    let mut status = Status { device: true, mac, ..Default::default() };
+    let (lo, lo_dev) = loopback();
+    let mut stack = Stack { iface, sockets, lo, lo_dev, lo_sockets: SocketSet::new(Vec::new()), has_device: true, dhcp, dns, have_dns: false, dhcp_dns: Vec::new(), configured: false, settings_seen: 0, next_port: 49152, ping_ident: 0x4b00, udp_ports: BTreeSet::new(), listen_ports: BTreeSet::new() };
+    let has_device = mac != [0; 6];
+    stack.has_device = has_device;
+    let mut status = Status { device: has_device, mac, ..Default::default() };
     *STATUS.lock() = Some(status.clone());
 
     let mut ops: Vec<Op> = Vec::new();
@@ -1629,6 +1747,7 @@ fn run<D: Nic>(mut device: D, mac: [u8; 6]) -> ! {
             *STATUS.lock() = Some(status.clone());
         }
         stack.iface.poll(smol_now(), &mut device, &mut stack.sockets);
+        stack.poll_loopback();
         stack.handle_dhcp(&mut status);
         stack.check_settings(&mut status);
 
@@ -1652,10 +1771,14 @@ fn run<D: Nic>(mut device: D, mac: [u8; 6]) -> ! {
         ops.extend(spawned);
         // Send whatever the requests just queued.
         stack.iface.poll(smol_now(), &mut device, &mut stack.sockets);
+        stack.poll_loopback();
 
         // Sleep until a packet arrives, a request comes in, or smoltcp (or
         // an in-flight request) needs attention.
         let mut delay = stack.iface.poll_delay(smol_now(), &stack.sockets).map_or(1000, |d| d.total_millis());
+        if let Some(d) = stack.lo.poll_delay(smol_now(), &stack.lo_sockets) {
+            delay = delay.min(d.total_millis());
+        }
         if !ops.is_empty() {
             delay = delay.min(50);
         }

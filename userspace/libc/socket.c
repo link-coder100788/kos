@@ -690,34 +690,44 @@ struct protoent* getprotobynumber(int proto) {
 }
 
 // ---- interfaces (net/if.h) --------------------------------------------------------
-// KOS has one network interface: the network card, eth0.
+// KOS has two network interfaces: the network card, eth0 (index 1), and the
+// loopback, lo (index 2), which is 127.0.0.0/8 and this computer's own
+// address.
+
+static const char* const if_names[] = {"eth0", "lo"};
+#define N_IFS (sizeof if_names / sizeof if_names[0])
 
 unsigned int if_nametoindex(const char* name) {
-    return strcmp(name, "eth0") == 0 ? 1 : 0;
+    for (unsigned int i = 0; i < N_IFS; i++) {
+        if (strcmp(name, if_names[i]) == 0) return i + 1;
+    }
+    return 0;
 }
 
 char* if_indextoname(unsigned int index, char* buf) {
-    if (index != 1) {
+    if (index < 1 || index > N_IFS) {
         errno = ENXIO;
         return NULL;
     }
-    strcpy(buf, "eth0");
+    strcpy(buf, if_names[index - 1]);
     return buf;
 }
 
 struct if_nameindex* if_nameindex(void) {
-    // The list and the name in one allocation, so if_freenameindex is free().
-    struct if_nameindex* list = malloc(2 * sizeof *list + IF_NAMESIZE);
+    // The list and the names in one allocation, so if_freenameindex is free().
+    struct if_nameindex* list = malloc((N_IFS + 1) * sizeof *list + N_IFS * IF_NAMESIZE);
     if (!list) {
         errno = ENOMEM;
         return NULL;
     }
-    char* name = (char*)(list + 2);
-    strcpy(name, "eth0");
-    list[0].if_index = 1;
-    list[0].if_name = name;
-    list[1].if_index = 0;
-    list[1].if_name = NULL;
+    char* names = (char*)(list + N_IFS + 1);
+    for (unsigned int i = 0; i < N_IFS; i++) {
+        strcpy(names + i * IF_NAMESIZE, if_names[i]);
+        list[i].if_index = i + 1;
+        list[i].if_name = names + i * IF_NAMESIZE;
+    }
+    list[N_IFS].if_index = 0;
+    list[N_IFS].if_name = NULL;
     return list;
 }
 

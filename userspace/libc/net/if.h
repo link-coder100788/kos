@@ -4,8 +4,8 @@
 #include "../__kos_c.h"
 __KOS_BEGIN_C
 
-// Network interfaces (socket.c). KOS has one, its network card, named
-// "eth0" with index 1. The ioctls that query and configure interfaces on
+// Network interfaces (socket.c). KOS has two: its network card, named
+// "eth0" with index 1, and the loopback, "lo" with index 2. The ioctls that query and configure interfaces on
 // Unix (SIOCGIFCONF and the rest) are defined, but ioctl fails with
 // ENOTTY for them: use if_nameindex.
 

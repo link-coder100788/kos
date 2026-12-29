@@ -19,16 +19,18 @@ Everything is compiled on the Mac.
   interpreted: correct, but slow. The garbage collector is Serial (G1,
   Shenandoah and Parallel are left out).
 - **java.base's native libraries** (`libjava`, `libnio`, `libnet`,
-  `libzip`, `libjimage`, `libjli`, ...) and the `java` launcher.
-  These are cross-compiled the same way.
+  `libzip`, `libjimage`, `libjli`, ...) and the `java` and `javac`
+  launchers. These are cross-compiled the same way.
 - **The Java classes.** These are the same on every machine. They're
   compiled by the Mac's JDK of the **same release** (Homebrew's `openjdk`,
   27.0.1.1), which OpenJDK's build uses as both its boot JDK and its
   "build JDK", so no Java runs on KOS during the build.
-- **The image, `/jdk`.** The Mac's `jlink` links `java.base` (with KOS's
-  native libraries) into a runtime image. It's only `java.base`: no
-  `javac`, no desktop (AWT, Swing), no `jshell`. `javac` runs on the Mac:
-  compile there and copy the `.class` or `.jar` files to KOS.
+- **The image, `/jdk`.** The Mac's `jlink` links the modules (with KOS's
+  native libraries) into a runtime image: `java.base`, and `javac`'s:
+  `jdk.compiler`, `java.compiler`, `jdk.internal.opt` and `jdk.zipfs`,
+  which are all Java. `ct.sym` comes too, so `javac --release <n>` works.
+  There's no desktop (AWT, Swing) and no `jshell`. The `MODULES` line in
+  `build.sh` lists them.
 
 OpenJDK's build thinks it's cross-compiling for `aarch64-unknown-linux-musl`.
 KOS's C library has enough of Linux's (and musl's) interface for that: the
@@ -39,12 +41,12 @@ instead (see below).
 
 | File | What it is |
 |---|---|
-| `build.sh` | What `make openjdk` runs. It downloads and checks the source, patches it, configures it, builds HotSpot and `java.base` (`make java.base`), then makes the image with the Mac's `jmod` and `jlink` into `build/openjdk/disk/jdk`. It compiles `JavaDemo` into `/jdk/demo` and builds `/bin/java`. Each step is skipped if it's done. |
+| `build.sh` | What `make openjdk` runs. It downloads and checks the source, patches it, configures it, builds HotSpot and the modules (`make java.base jdk.compiler ...`), then makes a `.jmod` of each with the Mac's `jmod` and links them with its `jlink` into `build/openjdk/disk/jdk`. It compiles `JavaDemo` into `/jdk/demo` and builds `/bin/java` and `/bin/javac`. Each step is skipped if it's done. |
 | `configure-kos.sh` | Runs OpenJDK's `configure`: Zero, release build, headless, bundled zlib, no CDS archive, KOS's libffi, `kos-cc` as the compiler, and `rust-ar`/`rust-nm`/`rust-objcopy` as the binutils. |
 | `kos-cc`, `kos-c++` | The compiler: clang for `aarch64-none-elf` with KOS's headers (and libc++'s for C++), linking a dynamically linked PIE (`/.kos/lib/ld.so`) or a `.so` against `libc.dylib`, `libffi.dylib` and, for C++, libc++. It drops the flags meant for glibc (`-lpthread`, `-ldl`, `-Wl,-z,defs`, ...). It defines `__KOS__`, and `__linux__` for C only: java.base's generated constants check for it, while HotSpot's C++ is told it's Linux by its build. |
 | `patches/` | The changes to OpenJDK, all marked "KOS patch". `libraries-m4.patch` stops configure looking for the desktop's libraries (ALSA, CUPS, fontconfig, FreeType, X11). `DefaultSelectorProvider-java.patch` makes NIO's selectors use `poll`, because KOS has no epoll. |
-| `java.c` | `/bin/java`: runs `/jdk/bin/java` with the same arguments. The JDK's launcher finds the JDK from the path it was loaded from (`/proc/self/exe`), so it has to run from `/jdk/bin`. |
-| `JavaDemo.java` | The test program (`/jdk/demo/JavaDemo.class`). It covers records and streams, the JVM's own exceptions (null pointers, array bounds, a stack overflow), threads, files, sockets through a Selector, `BigInteger` and Unicode. It prints `java ok`. The kernel's `test_java_runs` runs it as `JavaDemo 7321 10.0.2.2 47321`. The sockets need a route back to KOS, and KOS has no loopback interface, so that route is QEMU's port forward. Without arguments it skips the sockets. |
+| `java.c` | `/bin/java` and `/bin/javac` (built with `-DTOOL="javac"`): runs `/jdk/bin/java` (or `javac`) with the same arguments. The JDK's launcher finds the JDK from the path it was loaded from (`/proc/self/exe`), so it has to run from `/jdk/bin`. |
+| `JavaDemo.java` | The test program (`/jdk/demo/JavaDemo.class`). It covers records and streams, the JVM's own exceptions (null pointers, array bounds, a stack overflow), threads, files, sockets on loopback (127.0.0.1) through a Selector, `BigInteger` and Unicode. It prints `java ok`. The kernel's `test_java_runs` runs it, and `test_javac_runs` compiles a program with `javac` on KOS and runs that. |
 
 ## Building and running it
 
@@ -62,6 +64,8 @@ In KOS:
 
     java -version
     java -cp /jdk/demo JavaDemo
+    javac -d classes Main.java && java -cp classes Main
+    java Main.java          # compiles in memory and runs it
     java -jar app.jar
 
 `/jdk` is the `openjdk` package (`pkg install openjdk` when a repository
@@ -75,6 +79,17 @@ build string in `java.base`'s `release.txt` with its own. The classes are
 compiled from the same release, but the strings differ, so `build.sh`
 copies the Mac JDK's `release.txt` into the module before `jmod`. `java
 -version` still says `27.0.1.1-internal`, KOS's build.
+
+## Constants from KOS's headers
+
+Some of java.base's Java code holds numbers from C headers: `AT_FDCWD`,
+`O_*` flags, socket options and so on. They are generated from KOS's
+headers into `out/support/gensrc/java.base` when java.base is first
+built. OpenJDK's build doesn't regenerate them when a header changes, so
+`build.sh` deletes them, and java.base's compiled classes, whenever a
+header in `userspace/libc` is newer. A stale `AT_FDCWD` once made every
+relative path look missing to `Files.isRegularFile`, and `javac` couldn't
+find its own source files.
 
 ## What KOS's C library gained for it
 
@@ -98,14 +113,15 @@ All of these are in `userspace/libc` and useful beyond Java:
 
 ## What doesn't work yet
 
-- **No JIT.** Zero interprets everything, which is slow under QEMU's
-  emulation.
+- **No JIT.** Zero interprets everything, so Java is slow, and `javac`,
+  a large Java program itself, is the slowest of all: compiling a small
+  file takes many seconds.
 - **`WatchService`** (inotify) and **file locks** that actually exclude
   anyone.
 - **`SecureDirectoryStream`.** KOS can't open a folder as a descriptor
   (`fdopendir`), so the JDK uses paths instead.
 - **Network interface details** (`NetworkInterface`'s addresses and MTU:
   the `SIOCGIF*` ioctls) and multicast.
-- **Everything outside `java.base`.** The other modules' native code
-  (`java.desktop`, `jdk.management`, ...) isn't ported. Pure-Java modules
-  could be added to the image with `--add-modules` in `build.sh`.
+- **Most other modules.** The other modules' native code (`java.desktop`,
+  `jdk.management`, ...) isn't ported. Pure-Java modules can be added to
+  `MODULES` in `build.sh`.
