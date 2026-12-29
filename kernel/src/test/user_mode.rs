@@ -2838,11 +2838,11 @@ fn test_elixir_command() {
     assert_eq!((status, printed.as_str()), (1, "freq: /no/such/file: no such file or directory\n"));
 }
 
-/// Commands written in Java (userspace/cmd/sort.java) and Kotlin
-/// (uniq.kt), built into /bin/sort.jar and /bin/uniq.jar: the shell finds
+/// Commands written in Java (userspace/cmd/sort.java), Kotlin (uniq.kt)
+/// and Scala (json.scala), built into /bin/<name>.jar: the shell finds
 /// them by name, the loader runs them on the JVM (uniq with Kotlin's
-/// runtime from /.kos/lib/kotlin), they read stdin and files, and their
-/// exit statuses come back.
+/// runtime from /.kos/lib/kotlin, json with Scala's from /.kos/lib/scala),
+/// they read stdin and files, and their exit statuses come back.
 fn test_jvm_commands() {
     if read_file("/bin/sort.jar").is_none() || read_file("/bin/uniq.jar").is_none() || read_file("/bin/java.elf").is_none() {
         log::warn!("no /bin/sort.jar, /bin/uniq.jar or /bin/java.elf: Java and Kotlin command test skipped (make openjdk, with kotlinc for uniq, then make disk)");
@@ -2861,6 +2861,22 @@ fn test_jvm_commands() {
     assert_eq!((status, printed.as_str()), (0, "      2 a\n      3 b\n      1 a\n"));
     let (status, printed) = run_program("/bin/uniq.jar", "-x", 120_000);
     assert_eq!(status, 2, "uniq -x said:\n{}", printed);
+    // Scala (json.scala), with Scala's library from /.kos/lib/scala.
+    if read_file("/bin/json.jar").is_none() {
+        log::warn!("no /bin/json.jar: Scala command test skipped (scalac on this computer, then make disk)");
+        return;
+    }
+    assert_eq!(crate::shell::fs::find_command("json").as_deref(), Some("/bin/json.jar"));
+    let input = "{\"a\": [1, -2.5e3, true, null], \"b\": {\"c\": \"x\\u00e9\"}, \"e\": []}";
+    let (status, printed) = run_program_with_input("/bin/json.jar", "", input, 120_000);
+    assert_eq!(
+        (status, printed.as_str()),
+        (0, "{\n  \"a\": [\n    1,\n    -2.5e3,\n    true,\n    null\n  ],\n  \"b\": {\n    \"c\": \"x\u{e9}\"\n  },\n  \"e\": []\n}\n")
+    );
+    let (status, printed) = run_program_with_input("/bin/json.jar", "-c", "[ 1 , {\"k\" : \"v\"} ]", 120_000);
+    assert_eq!((status, printed.as_str()), (0, "[1,{\"k\":\"v\"}]\n"));
+    let (status, printed) = run_program_with_input("/bin/json.jar", "", "{\"a\":[1,\n  2,]}", 120_000);
+    assert_eq!((status, printed.as_str()), (1, "json: stdin:2:5: unexpected ']'\n"));
 }
 
 pub fn run() {

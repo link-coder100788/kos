@@ -70,9 +70,9 @@ files bin/java.elf bin/javac.elf jdk/**
 
 package jvm-commands
 version 1.0
-description Commands written in Java and Kotlin (sort, uniq), and Kotlin's runtime
+description Commands written in Java, Kotlin and Scala (sort, uniq, json), and Kotlin's and Scala's libraries
 depends openjdk
-files bin/*.jar .kos/lib/kotlin/**
+files bin/*.jar .kos/lib/kotlin/** .kos/lib/scala/**
 
 package beam-commands
 version 1.0

@@ -841,12 +841,18 @@ $(SWIFT_OUT)/disk/bin/%.elf.b64: $(SWIFT_OUT)/%.elf
 #             kotlinc into /bin/<name>.jar like Java's, run on Kotlin's
 #             runtime, which goes in /.kos/lib/kotlin once for them all.
 #             Left out without `kotlinc` on the PATH (or KOTLINC=) or the JDK.
-#             (Both by ports/openjdk/jvm_cmd.sh.)
+#   .scala    Scala 3: an `@main def` (or an object with `def main(args:
+#             Array[String])`). Built by this computer's scalac into
+#             /bin/<name>.jar likewise, run with Scala's library, which goes
+#             in /.kos/lib/scala once. A class can't differ from the command
+#             only in case (KOS's disk ignores case). Left out without
+#             `scalac` on the PATH (or SCALAC=) or the JDK.
+#             (All three by ports/openjdk/jvm_cmd.sh.)
 # One language per command. Another language is three lines: its
 # extensions in CMD_EXTS, a CMD_LANG_.<ext> for each, and its CMD_DEPS_<lang>
 # and CMD_BUILD_<lang> (the recipe, making $@ from $^).
 
-CMD_EXTS     := c s S cpp swift rs v ex gleam java kt
+CMD_EXTS     := c s S cpp swift rs v ex gleam java kt scala
 CMD_LANG_.c  := c
 CMD_LANG_.s  := c
 CMD_LANG_.S  := c
@@ -858,6 +864,7 @@ CMD_LANG_.gleam := gleam
 CMD_LANG_.cpp := cxx
 CMD_LANG_.java := java
 CMD_LANG_.kt := kotlin
+CMD_LANG_.scala := scala
 
 CMD_DEPS_c   := $(USER_LIBC) $(LIBC_H)
 CMD_BUILD_c   = $(DYN_CC) $(USER_CFLAGS) $(CMD_CFLAGS_$(basename $(@F))) -o $@ $(filter %.c %.s %.S,$^) $(CMD_LIBS_$(basename $(@F))) $(USER_LIBC)
@@ -940,9 +947,14 @@ KOTLINC      ?= $(shell command -v kotlinc 2>/dev/null)
 KOTLIN_STDLIB ?= $(firstword $(wildcard $(foreach d,lib libexec/lib,$(dir $(realpath $(KOTLINC)))../$(d)/kotlin-stdlib.jar)))
 CMD_JAVA     := $(if $(HOST_JDK_OK),$(foreach n,$(CMD_NAMES),$(if $(filter java,$(call CMD_LANG_OF,$(n))),$(n))))
 CMD_KOTLIN   := $(if $(HOST_JDK_OK),$(if $(KOTLIN_STDLIB),$(foreach n,$(CMD_NAMES),$(if $(filter kotlin,$(call CMD_LANG_OF,$(n))),$(n)))))
-CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter java kotlin,$(call CMD_LANG_OF,$(n))),,$(n)))
-CMD_JARS     := $(patsubst %,$(CMD_OUT)/disk/bin/%.jar,$(CMD_JAVA) $(CMD_KOTLIN)) \
-	$(if $(CMD_KOTLIN),$(CMD_OUT)/disk/.kos/lib/kotlin/kotlin-stdlib.jar)
+SCALAC       ?= $(shell command -v scalac 2>/dev/null)
+# Scala's library (Scala 3.8 on: all of it), in Homebrew's Maven folder.
+SCALA_LIBRARY ?= $(lastword $(filter-out %-sources.jar,$(wildcard $(dir $(realpath $(SCALAC)))../libexec/maven2/org/scala-lang/scala-library/*/scala-library-*.jar)))
+CMD_SCALA    := $(if $(HOST_JDK_OK),$(if $(SCALA_LIBRARY),$(foreach n,$(CMD_NAMES),$(if $(filter scala,$(call CMD_LANG_OF,$(n))),$(n)))))
+CMD_NAMES    := $(foreach n,$(CMD_NAMES),$(if $(filter java kotlin scala,$(call CMD_LANG_OF,$(n))),,$(n)))
+CMD_JARS     := $(patsubst %,$(CMD_OUT)/disk/bin/%.jar,$(CMD_JAVA) $(CMD_KOTLIN) $(CMD_SCALA)) \
+	$(if $(CMD_KOTLIN),$(CMD_OUT)/disk/.kos/lib/kotlin/kotlin-stdlib.jar) \
+	$(if $(CMD_SCALA),$(CMD_OUT)/disk/.kos/lib/scala/scala-library.jar)
 
 CMD_PROGS    := $(patsubst %,$(CMD_OUT)/%.elf,$(CMD_NAMES))
 # Laid out as the disk will be: build/user/cmd/disk/bin/<name>.elf.b64.
@@ -969,12 +981,17 @@ $(foreach n,$(CMD_GLEAM),$(eval $(call CMD_GLEAM_RULE,$(n))))
 
 define CMD_JVM_RULE
 $(CMD_OUT)/disk/bin/$(1).jar: $(call CMD_SRCS_OF,$(1)) ports/openjdk/jvm_cmd.sh | $(CMD_OUT)/disk/bin
-	JDK_HOME=$(JDK_HOME) KOTLINC=$(KOTLINC) ports/openjdk/jvm_cmd.sh $$@ $(2) $$(filter %.java %.kt,$$^)
+	JDK_HOME=$(JDK_HOME) KOTLINC=$(KOTLINC) SCALAC=$(SCALAC) ports/openjdk/jvm_cmd.sh $$@ $(2) $$(filter %.java %.kt %.scala,$$^)
 endef
 $(foreach n,$(CMD_JAVA),$(eval $(call CMD_JVM_RULE,$(n),java)))
 $(foreach n,$(CMD_KOTLIN),$(eval $(call CMD_JVM_RULE,$(n),kotlin)))
+$(foreach n,$(CMD_SCALA),$(eval $(call CMD_JVM_RULE,$(n),scala)))
 
 $(CMD_OUT)/disk/.kos/lib/kotlin/kotlin-stdlib.jar: $(KOTLIN_STDLIB)
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(CMD_OUT)/disk/.kos/lib/scala/scala-library.jar: $(SCALA_LIBRARY)
 	@mkdir -p $(@D)
 	cp $< $@
 
