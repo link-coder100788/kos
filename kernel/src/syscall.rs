@@ -730,7 +730,13 @@ pub fn syscall_fd(frame: &mut SyscallContext) {
                     if !user_ok(frame, arg, 8, 2) || !frame.is_user() {
                         return Err("bad buffer".to_string());
                     }
-                    let size = pty.map_or([25, 80, 0, 0], |p| p.winsize());
+                    let size = pty.map_or_else(
+                        || {
+                            let (rows, cols) = crate::ui::console::size();
+                            [rows as u16, cols as u16, 0, 0]
+                        },
+                        |p| p.winsize(),
+                    );
                     unsafe { (arg as *mut [u16; 4]).write(size) };
                     Ok(0)
                 }

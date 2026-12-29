@@ -2716,6 +2716,22 @@ pub fn interrupt_foreground() -> bool {
     count + n_handled > 0
 }
 
+/// Sends `sig` to the console's foreground programs that handle it (the
+/// Terminal window was resized: SIGWINCH).
+pub fn signal_foreground(sig: u32) {
+    let mut ids = [0 as TaskId; 16];
+    let mut count = 0;
+    for p in TABLE.lock().processes.iter().filter(|p| p.console == Console::Foreground && !p.exited) {
+        if p.sig_handled & (1 << sig) != 0 && p.sig_entry != 0 && count < ids.len() {
+            ids[count] = p.task;
+            count += 1;
+        }
+    }
+    for &id in &ids[..count] {
+        let _ = signal(id, sig);
+    }
+}
+
 /// Whether the last foreground program was ended by Ctrl+C (and forgets it).
 pub fn take_interrupted() -> bool {
     INTERRUPTED.swap(false, Ordering::AcqRel)

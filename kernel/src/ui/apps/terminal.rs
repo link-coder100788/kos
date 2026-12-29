@@ -6,7 +6,7 @@ use crate::arch::timer;
 use crate::drivers::input::Key;
 use crate::drivers::uart::feed_input;
 use crate::ui::apps::App;
-use crate::ui::console::{self, COLS};
+use crate::ui::console::{self, Attr, ATTR_BG_SHIFT, ATTR_BOLD, ATTR_FG, ATTR_REVERSE, COLS};
 use crate::ui::gfx::{Rect, Surface, GLYPH_W};
 
 /// Types several bytes at once (a key's escape sequence).
@@ -23,6 +23,37 @@ const PAD: i32 = 4;
 const BG: u32 = 0x00101418;
 const FG: u32 = 0x00d8d8d8;
 const CURSOR: u32 = 0x0060c060;
+/// The 16 ANSI colours: black, red, green, yellow, blue, magenta, cyan,
+/// white, then their bright forms.
+const PALETTE: [u32; 16] = [
+    0x00101418, 0x00d05050, 0x0050b050, 0x00c8a040, 0x005080d8, 0x00b060c0, 0x0040b0b8, 0x00d8d8d8,
+    0x00707880, 0x00ff7070, 0x0070e070, 0x00f0d060, 0x0078a8ff, 0x00e088f0, 0x0070e0e8, 0x00ffffff,
+];
+
+/// A character's (foreground, background) colours: None for the window's.
+fn colours(attr: Attr) -> (u32, Option<u32>) {
+    let fg = match (attr & ATTR_FG) as usize {
+        0 => None,
+        c => Some(c - 1),
+    };
+    // Bold is the bright form of the first eight.
+    let fg = match fg {
+        Some(c) if c < 8 && attr & ATTR_BOLD != 0 => Some(c + 8),
+        None if attr & ATTR_BOLD != 0 => Some(15),
+        c => c,
+    };
+    let bg = match ((attr >> ATTR_BG_SHIFT) & ATTR_FG) as usize {
+        0 => None,
+        c => Some(c - 1),
+    };
+    let fg_rgb = fg.map_or(FG, |c| PALETTE[c]);
+    let bg_rgb = bg.map(|c| PALETTE[c]);
+    if attr & ATTR_REVERSE != 0 {
+        (bg_rgb.unwrap_or(BG), Some(fg_rgb))
+    } else {
+        (fg_rgb, bg_rgb)
+    }
+}
 
 pub struct Terminal {
     seen_generation: u64,
@@ -35,12 +66,22 @@ pub struct Terminal {
 
 impl Terminal {
     pub fn new() -> Self {
-        Self {
+        let t = Self {
             seen_generation: u64::MAX,
             cursor_visible: true,
             last_blink: 0,
             w: START_COLS * CELL_W + 2 * PAD,
             h: START_ROWS * CELL_H + 2 * PAD,
+        };
+        t.tell_size();
+        t
+    }
+
+    /// Makes the console's screen this window's size; the program in
+    /// front hears of a change (SIGWINCH).
+    fn tell_size(&self) {
+        if console::set_size(self.rows(), self.cols()) {
+            crate::process::signal_foreground(crate::process::SIGWINCH);
         }
     }
 
@@ -74,26 +115,33 @@ impl App for Terminal {
     fn resize(&mut self, w: i32, h: i32) {
         self.w = w;
         self.h = h;
+        self.tell_size();
     }
 
     fn draw(&mut self, surface: &mut Surface) {
         let (cols, rows) = (self.cols(), self.rows());
         let mut lines = vec![[0u8; COLS]; rows];
+        let mut attrs = vec![[0 as Attr; COLS]; rows];
         let mut lens = vec![0usize; rows];
-        let (count, cursor_row, cursor_col) = console::tail(&mut lines, &mut lens);
+        let tail = console::tail(&mut lines, &mut attrs, &mut lens);
         self.seen_generation = console::generation();
         surface.fill(BG);
-        for row in 0..count {
+        for row in 0..tail.count {
             let y = PAD + row as i32 * CELL_H;
             for (col, &b) in lines[row][..lens[row].min(cols)].iter().enumerate() {
+                let x = PAD + col as i32 * CELL_W;
+                let (fg, bg) = colours(attrs[row][col]);
+                if let Some(bg) = bg {
+                    surface.fill_rect(Rect::new(x, y, CELL_W, CELL_H), bg);
+                }
                 if b != b' ' {
-                    surface.draw_char(PAD + col as i32 * CELL_W, y, b as char, FG, 1, 2);
+                    surface.draw_char(x, y, b as char, fg, 1, 2);
                 }
             }
         }
-        if self.cursor_visible && cursor_col < cols {
-            let x = PAD + cursor_col as i32 * CELL_W;
-            let y = PAD + cursor_row as i32 * CELL_H;
+        if self.cursor_visible && tail.cursor_shown && tail.cursor_col < cols {
+            let x = PAD + tail.cursor_col as i32 * CELL_W;
+            let y = PAD + tail.cursor_row as i32 * CELL_H;
             surface.fill_rect(Rect::new(x, y + CELL_H - 3, CELL_W, 2), CURSOR);
         }
     }

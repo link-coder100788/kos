@@ -1,6 +1,7 @@
 // term.h: terminfo and termcap for KOS's one terminal, "kos" (see term.h).
-// The descriptions are xterm's, cut down to what the Terminal window and
-// a terminal on the serial port both understand. One difference: moving
+// The descriptions are xterm's, cut down to what the Terminal window
+// (kernel/src/ui/console.rs) and a terminal on the serial port both
+// understand. One difference: moving
 // down a line (cud1) is ESC [ B, not a newline, since the console's
 // newline also goes back to the line's start.
 

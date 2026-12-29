@@ -2283,6 +2283,78 @@ fn test_terminal_follows_escape_codes() {
     ).as_bytes());
     assert_eq!(lines, ["hello there", "abcxy!f", "fiXst", "second", ""]);
     assert_eq!((row, col), (4, 0));
+
+    // A screen, as full-screen programs (vi) use it: rows and columns
+    // from 1, the lines in between filled out.
+    use crate::ui::console::render_sized;
+    let (lines, row, col) = render_sized(b"\x1b[3;5Hx\x1b[1;1Hy", 5, 20);
+    assert_eq!(lines, ["y", "", "    x", "", ""]);
+    assert_eq!((row, col), (0, 1));
+    // The alternate screen goes, and what was there comes back.
+    let (lines, row, col) = render_sized(b"$ ls\nfile\n$ \x1b[?1049h\x1b[H\x1b[2Jfull\x1b[5;1Hscreen\x1b[?1049l", 5, 20);
+    assert_eq!(lines, ["$ ls", "file", "$ "]);
+    assert_eq!((row, col), (2, 2));
+    // Insert and delete lines; erase to the end of the screen.
+    let (lines, _, _) = render_sized(b"\x1b[1;1Ha\r\nb\r\nc\x1b[2;1H\x1b[L", 4, 20);
+    assert_eq!(lines, ["a", "", "b", "c"]);
+    let (lines, _, _) = render_sized(b"\x1b[1;1Ha\r\nb\r\nc\x1b[2;1H\x1b[M", 4, 20);
+    assert_eq!(lines, ["a", "c", "", ""]);
+    let (lines, row, col) = render_sized(b"\x1b[1;1Habc\r\ndef\r\nghi\x1b[2;2H\x1b[J", 4, 20);
+    assert_eq!(lines, ["abc", "d", "", ""]);
+    assert_eq!((row, col), (1, 1));
+    // Lines wrap at the screen's width; colours and the cursor's showing
+    // aren't text; a character beyond ASCII is one column.
+    let (lines, _, _) = render_sized(b"abcdefgh", 5, 4);
+    assert_eq!(lines, ["abcd", "efgh"]);
+    let (lines, row, col) = render_sized("\x1b[?25l\x1b[1;31mr\u{e9}d\x1b[0m\x1b[?25h".as_bytes(), 5, 20);
+    assert_eq!(lines, ["r?d"]);
+    assert_eq!((row, col), (0, 3));
+}
+
+/// vi (userspace/cmd/vi.cpp), run with its keys from a script: editing
+/// commands change the file as they would in vi, and the screen it draws
+/// (on the console's terminal) shows the file and where the cursor is.
+fn test_vi() {
+    const FILE: &str = "/vi_test.txt";
+    assert_eq!(crate::shell::fs::find_command("vi").as_deref(), Some("/bin/vi.elf.b64"));
+    let cases: &[(&str, &str, &str)] = &[
+        ("hello world\nsecond line\n", "dwjA!\x1b:wq\r", "world\nsecond line!\n"),
+        ("a\nb\nc\nd\n", "2ddp:wq\r", "c\na\nb\nd\n"),
+        ("foo bar baz\n", "wciwX\x1b.:wq\r", "foo X baz\n"),
+        ("f(a, b) x\n", "faci(z\x1b:wq\r", "f(z) x\n"),
+        ("a a a a\n", "xw.w.:wq\r", "   a\n"),
+        ("aaa\naaa\n", ":%s/a/b/g\r:wq\r", "bbb\nbbb\n"),
+        ("john smith\n", ":s/\\([a-z]*\\) \\([a-z]*\\)/\\2, \\1/\r:wq\r", "smith, john\n"),
+        ("a1\nb\na2\nc\n", ":g/a/d\r:wq\r", "b\nc\n"),
+        ("foo bar\nfoobar\nfoo\n", "*D:wq\r", "foo bar\nfoobar\n\n"),
+        ("a\nb\nc\n", "qaA!\x1bjq2@a:wq\r", "a!\nb!\nc!\n"),
+        ("one two\n", "yiwwviwp:wq\r", "one one\n"),
+        ("x 41 y\n", "\x01u3\x01:wq\r", "x 44 y\n"),
+        ("h\u{e9}llo\n", "l~x:wq\r", "h\u{c9}lo\n"),
+        ("  a\n", "A\rb\x1bo\x1b:wq\r", "  a\n  b\n\n"),
+        ("abc\n", "x:q\r:q!\r", "abc\n"),
+    ];
+    for (i, (text, keys, want)) in cases.iter().enumerate() {
+        write_file(FILE, text);
+        let (status, printed) = run_program_with_input("/bin/vi.elf.b64", FILE, keys, 20_000);
+        let got = read_file(FILE).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default();
+        assert_eq!((status, got.as_str()), (0, *want), "vi case {} ({:?}); it printed {:?}", i, keys, printed.get(printed.len().saturating_sub(300)..));
+    }
+
+    // The screen, as the console's terminal shows it (24 x 80: there's no
+    // terminal to ask), up to vi leaving it when the keys run out.
+    write_file(FILE, "first line\nsecond\tline\n");
+    let (status, printed) = run_program_with_input("/bin/vi.elf.b64", FILE, "j$", 20_000);
+    assert_eq!(status, 0);
+    let drawn = &printed[..printed.rfind("\x1b[?1049l").expect("vi left its screen")];
+    let (lines, row, col) = crate::ui::console::render_sized(drawn.as_bytes(), 24, 80);
+    assert_eq!(lines.len(), 24, "{:?}", lines);
+    assert_eq!(lines[0], "first line");
+    assert_eq!(lines[1], "second  line");
+    assert!(lines[2..23].iter().all(|l| l == "~"), "{:?}", lines);
+    assert_eq!(lines[23].trim(), "2,11-12");
+    assert_eq!((row, col), (1, 11));
+    remove_file(FILE);
 }
 
 /// termios on the console (kernel/src/tty.rs): a program started with
@@ -2925,6 +2997,7 @@ pub fn run() {
         &test_exec_hands_over_the_console,
         &test_termios_raw_mode,
         &test_terminal_follows_escape_codes,
+        &test_vi,
         &test_regex,
         &test_thread_local_storage,
         &test_dynamic_linking,
