@@ -472,7 +472,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 5 | → total heap bytes | `mem_total` |
 | | 6 | pointer → 0 | `free` |
 | | 7 | pointer → its size, or 0 | `mem_size`, `realloc` |
-| | 8 | addr, len, prot, fixed → an mmap region's address (its pages are mapped when first touched) | `mmap` |
+| | 8 | addr, len, prot, fixed → an mmap region's address (its pages are mapped when first touched; without fixed, a free addr is honored as a hint) | `mmap` |
 | | 9 | addr, len → 0 | `munmap` |
 | | 10 | addr, len, prot → 0 | `mprotect` |
 | | 11 | addr, len → 0; frees the pages, which read as zeros again | `madvise` |
@@ -570,6 +570,7 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 41 | `u64[5]` → 0; the TLS image, as 40 takes it | `pthread_create` |
 | | 42 | buf, max → the length of the absolute path of the file the caller was loaded from | `ld.so` (`$ORIGIN`, `dladdr`) |
 | | 43 | `const stack_t*` new or 0, `stack_t*` old or 0 → 0; the calling thread's alternate signal stack | `sigaltstack` |
+| | 44 | which (0 or 1) → Linux's `AT_HWCAP` or `AT_HWCAP2` bits for this CPU, from its ID registers (never SVE or pointer authentication) | `getauxval` |
 | 14 | | buf → 0 (fills a `utsname_t`) | `uname` |
 | 15 crypto | 0 | data, len, out → 0 (32-byte SHA-256) | `sha256` |
 | | 1 | data, len, out → 0 (64-byte SHA-512) | `sha512` |
@@ -875,7 +876,7 @@ zlib 1.3.1 (`ports/zlib/`) is the second library after the C library: `/.kos/lib
 
 Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `erl` starts Erlang's shell, and `erl -noshell -eval io:format("hi~n"),halt().` runs Erlang code. With Elixir installed on the Mac too, `make otp` adds Elixir 1.20: `elixir -e IO.puts(1+1)` and `iex`. Under emulation, Erlang takes about 0.25s and Elixir 0.6s.
 
-OpenJDK 27 (`ports/openjdk/`) runs on KOS too: HotSpot's Zero interpreter (no JIT) with `java.base`, headless. `make openjdk` cross-compiles it (it needs JDK 27.0.1.1 and GNU make 4 on the Mac, and takes about an hour the first time: see `ports/openjdk/KOS.md`), and then `make disk` puts `/jdk`, `/bin/java` and `/bin/javac` on the disk. `java -version`, `javac -d classes Main.java`, `java -cp <folder> Main`, `java Main.java` and `java -jar app.jar` work (slowly: there's no JIT). `java -cp /jdk/demo JavaDemo` runs the test program (threads, files, exceptions, sockets on loopback through a Selector).
+OpenJDK 27 (`ports/openjdk/`) runs on KOS too: HotSpot's server VM, with its C1 and C2 JITs compiling hot code to AArch64 machine code at run time, and `java.base`, headless. `make openjdk` cross-compiles it (it needs JDK 27.0.1.1 and GNU make 4 on the Mac, and takes about an hour the first time: see `ports/openjdk/KOS.md`), and then `make disk` puts `/jdk`, `/bin/java` and `/bin/javac` on the disk. `java -version`, `javac -d classes Main.java`, `java -cp <folder> Main`, `java Main.java` and `java -jar app.jar` work. Compiled code runs about 15–20 times faster than interpreted (`-Xint`), close to the Mac's own JVM. `java -cp /jdk/demo JavaDemo` runs the test program (threads, files, exceptions, sockets on loopback through a Selector).
 
 ### In C++
 
@@ -994,7 +995,7 @@ ports/zlib/            zlib 1.3.1, unchanged, as /.kos/lib/libz.dylib
 ports/libffi/          libffi 3.8.3 (AArch64), as /.kos/lib/libffi.dylib
 ports/libcxx/          LLVM 21's libc++, libc++abi and libunwind, as /.kos/lib/libc++.dylib and friends
 ports/otp/             Erlang/OTP 29.2: build script, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
-ports/openjdk/         OpenJDK 27 (Zero; java.base and javac): build script, compiler wrapper, patches, /bin/java and /bin/javac launchers, JavaDemo (make openjdk)
+ports/openjdk/         OpenJDK 27 (server VM with C1/C2 JITs; java.base and javac): build script, compiler wrappers, patches, /bin/java and /bin/javac launchers, JavaDemo (make openjdk)
 disk/                  files that go on disk.img
 tools/mkdisk/          host tool that builds disk.img (and puts files into an existing one)
 tools/pkg/             kos-pkg: builds and signs the package repository, installs packages into disk images; packages.spec

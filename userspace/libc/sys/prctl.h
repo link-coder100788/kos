@@ -14,6 +14,7 @@ __KOS_BEGIN_C
 #define PR_GET_TIMERSLACK 30
 #define PR_SET_TIMERSLACK 29
 #define PR_SET_THP_DISABLE 41
+#define PR_SVE_SET_VL 50
 #define PR_SVE_GET_VL 51
 
 int prctl(int option, ...) __KOS_NOTHROW;

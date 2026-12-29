@@ -413,3 +413,17 @@ struct mntent* getmntent(FILE* f) { (void)f; return NULL; }
 struct mntent* getmntent_r(FILE* f, struct mntent* m, char* buf, int size) { (void)f, (void)m, (void)buf, (void)size; return NULL; }
 int endmntent(FILE* f) { (void)f; return 1; }
 char* hasmntopt(const struct mntent* m, const char* opt) { (void)m, (void)opt; return NULL; }
+
+// ---- getauxval -------------------------------------------------------------------
+#include "sys/auxv.h"
+
+unsigned long getauxval(unsigned long type) {
+    switch (type) {
+        case AT_HWCAP: return (unsigned long)KOS_SVC(0xd, 44, 0, 0, 0, 0, 0);
+        case AT_HWCAP2: return (unsigned long)KOS_SVC(0xd, 44, 1, 0, 0, 0, 0);
+        case AT_PAGESZ: return 4096;
+        case AT_CLKTCK: return 100;
+        case AT_SECURE: return 0;
+        default: errno = ENOENT; return 0;
+    }
+}

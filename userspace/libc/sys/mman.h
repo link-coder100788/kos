@@ -15,8 +15,11 @@ __KOS_BEGIN_C
 // run code; mprotect changes pages already in use too. Breaking the rules
 // is a SIGSEGV with si_code SEGV_ACCERR (see signal.h: a handler can deal
 // with it), and a syscall handed such memory fails with EFAULT. PROT_EXEC
-// alone can be read as well. After writing code to run, call
-// __builtin___clear_cache on it.
+// alone can be read as well. A page can be writable and executable at
+// once. After writing code to run, call __builtin___clear_cache on it.
+//
+// An address without MAP_FIXED is a hint, as on Linux: the mapping goes
+// there if it's in the mmap area and nothing is there yet, else anywhere.
 
 __KOS_END_C
 #include "sys/types.h"

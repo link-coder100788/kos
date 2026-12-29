@@ -1010,11 +1010,11 @@ swift-lsp: $(SWIFT_LSP_DEPS)
 # wrote to it. `make disk` rebuilds it from scratch.
 
 # Erlang (make otp) and Java (make openjdk), once they're built, go on
-# the disk too: /otp and /bin/erl, /jdk and /bin/java. Each makes the disk
-# 64 MiB bigger.
+# the disk too: /otp and /bin/erl, /jdk and /bin/java. Erlang makes the
+# disk 64 MiB bigger, Java 96 MiB.
 OTP_DISK := $(BUILD)/otp/disk
 JDK_DISK := $(BUILD)/openjdk/disk
-DISK_MIB := $(shell expr 64 $(if $(wildcard $(OTP_DISK)),+ 64) $(if $(wildcard $(JDK_DISK)),+ 64))
+DISK_MIB := $(shell expr 64 $(if $(wildcard $(OTP_DISK)),+ 64) $(if $(wildcard $(JDK_DISK)),+ 96))
 
 $(DISK):
 	$(MAKE) disk
@@ -1092,7 +1092,7 @@ openjdk:
 	ports/openjdk/build.sh
 
 clean-openjdk:
-	rm -rf $(BUILD)/openjdk/out $(BUILD)/openjdk/disk
+	rm -rf $(BUILD)/openjdk/out-* $(BUILD)/openjdk/disk
 
 # ---- K-AI ---------------------------------------------------------------
 # Training runs on this computer (see tools/assistant/README.md); the model

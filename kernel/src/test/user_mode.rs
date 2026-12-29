@@ -2605,8 +2605,8 @@ fn test_commands_can_be_plain_elfs() {
 }
 
 /// Java runs (make openjdk, then make disk): /bin/java starts the JVM
-/// (HotSpot's Zero interpreter) from /jdk, which says its version and then
-/// runs JavaDemo (ports/openjdk/JavaDemo.java: records and streams, the
+/// (HotSpot's server VM) from /jdk, which says its version and then runs
+/// JavaDemo, interpreted, with C1 and with C2 too (ports/openjdk/JavaDemo.java: records and streams, the
 /// JVM's own exceptions and a stack overflow, threads, files, sockets on
 /// loopback through a Selector, big numbers, Unicode). A disk built
 /// without `make openjdk` has no /bin/java, and the test is skipped.
@@ -2618,9 +2618,21 @@ fn test_java_runs() {
     }
     let (status, printed) = run_program(PROGRAM, "-version", 120_000);
     assert_eq!(status, 0, "java -version said:\n{}", printed);
-    assert!(printed.contains("OpenJDK 64-Bit Zero VM"), "java -version said:\n{}", printed);
-    let (status, printed) = run_program(PROGRAM, "-cp /jdk/demo JavaDemo", 300_000);
-    assert_eq!((status, printed.as_str()), (0, "java ok\n"));
+    assert!(printed.contains("OpenJDK 64-Bit Server VM") && printed.contains("mixed mode"), "java -version said:\n{}", printed);
+    // The template interpreter alone, C1 alone, and both JITs (the default).
+    for args in ["-Xint", "-XX:TieredStopAtLevel=1", ""] {
+        let (status, printed) = run_program(PROGRAM, &alloc::format!("{} -cp /jdk/demo JavaDemo", args), 300_000);
+        assert_eq!((status, printed.as_str()), (0, "java ok\n"), "java {}", args);
+    }
+    // C2 (tier 4) compiles JavaDemo's hot loop.
+    let (status, printed) = run_program(PROGRAM, "-XX:+PrintCompilation -cp /jdk/demo JavaDemo", 300_000);
+    assert_eq!(status, 0);
+    // (The compiler threads may print more after it.)
+    assert!(printed.lines().any(|l| l == "java ok"), "{}", printed);
+    assert!(
+        printed.lines().any(|l| l.contains("JavaDemo::sieve") && l.split_whitespace().any(|w| w == "4")),
+        "C2 never compiled JavaDemo::sieve:\n{}", printed
+    );
 }
 
 /// javac runs on KOS (make openjdk, then make disk): /bin/javac compiles

@@ -4,7 +4,8 @@
 # it again only rebuilds what changed.
 #
 #   build/openjdk/jdk27u-jdk-<vsn>-ga/  the source, patched
-#   build/openjdk/out/                  OpenJDK's build (configured here)
+#   build/openjdk/out-<vm>/             OpenJDK's build (configured here) for
+#                                       JDK_VM=server (the default) or zero
 #   build/openjdk/disk/jdk/             /jdk on KOS's disk: java.base, javac
 #   build/openjdk/disk/jdk/demo/       JavaDemo (JavaDemo.java), for the tests
 #   build/openjdk/disk/bin/java.elf     /bin/java (and javac.elf)
@@ -24,6 +25,9 @@ JDK_VSN=27.0.1.1
 JDK_SHA256=024dd1810fd02991a02e9ca1f5f74f69b3e9c5f1d35e926bddea033704397bb0
 JDK_URL=https://github.com/openjdk/jdk27u/archive/refs/tags/jdk-$JDK_VSN-ga.tar.gz
 JOBS=${JDK_JOBS:-6}
+# The VM: server (HotSpot's template interpreter and JITs) or zero (its
+# portable interpreter). Each is built in its own folder.
+VM=${JDK_VM:-server}
 # The modules /jdk has: java.base, and javac's (jdk.compiler and what it
 # needs). They're all Java but java.base, and the javac launcher.
 MODULES="java.base java.compiler jdk.internal.opt jdk.zipfs jdk.compiler"
@@ -34,7 +38,7 @@ PORT=$(cd "$(dirname "$0")" && pwd)
 KOS=$(cd "$PORT/../.." && pwd)
 OUT=$KOS/build/openjdk
 SRC=$OUT/jdk27u-jdk-$JDK_VSN-ga
-BUILD=$OUT/out
+BUILD=$OUT/out-$VM
 DISK=$OUT/disk
 
 say() { printf '== %s\n' "$*"; }
@@ -96,8 +100,8 @@ fi
 if [ ! -f "$BUILD/.kos-configured" ] || [ "$PORT/configure-kos.sh" -nt "$BUILD/.kos-configured" ]; then
     say "configuring"
     mkdir -p "$BUILD"
-    (cd "$BUILD" && "$PORT/configure-kos.sh" "$SRC" "$HOST_JDK" > "$OUT/configure.log" 2>&1) \
-        || die "configure failed: see $OUT/configure.log"
+    (cd "$BUILD" && "$PORT/configure-kos.sh" "$SRC" "$HOST_JDK" "$VM" > "$OUT/configure-$VM.log" 2>&1) \
+        || die "configure failed: see $OUT/configure-$VM.log"
     touch "$BUILD/.kos-configured"
 fi
 
@@ -108,12 +112,15 @@ GENSRC=$BUILD/support/gensrc/java.base
 if [ -f "$GENSRC/sun/nio/fs/UnixConstants.java" ] && \
    [ -n "$(find "$KOS/userspace/libc" -name '*.h' -newer "$GENSRC/sun/nio/fs/UnixConstants.java" | head -1)" ]; then
     say "KOS's headers changed: generating java.base's constants again"
-    rm -rf "$GENSRC" "$BUILD/support/java.base" "$BUILD/jdk/modules/java.base"
+    # (Finder can drop a .DS_Store into a folder while it's being deleted:
+    # try twice.)
+    rm -rf "$GENSRC" "$BUILD/support/java.base" "$BUILD/jdk/modules/java.base" 2>/dev/null ||
+        { sleep 1; rm -rf "$GENSRC" "$BUILD/support/java.base" "$BUILD/jdk/modules/java.base"; }
 fi
 
-say "building HotSpot and the modules with $JOBS jobs at low priority (log: $OUT/build.log)"
-(cd "$BUILD" && quiet "$GMAKE" $MODULES JOBS="$JOBS" > "$OUT/build.log" 2>&1) \
-    || die "building the modules failed: see $OUT/build.log"
+say "building HotSpot ($VM) and the modules with $JOBS jobs at low priority (log: $OUT/build-$VM.log)"
+(cd "$BUILD" && quiet "$GMAKE" $MODULES JOBS="$JOBS" > "$OUT/build-$VM.log" 2>&1) \
+    || die "building the modules failed: see $OUT/build-$VM.log"
 
 # ---- the runtime image -------------------------------------------------------------
 

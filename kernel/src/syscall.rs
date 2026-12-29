@@ -1585,11 +1585,12 @@ mod proc {
     pub const TLS_LAYOUT: u64 = 41; // (u64 out[5]) -> 0; the TLS image as TLS_SET takes it
     pub const SIGALTSTACK: u64 = 43; // (const stack_t* new or 0, stack_t* old or 0) -> 0; the calling thread's alternate signal stack
     pub const EXE_PATH: u64 = 42;   // (buf, max) -> the length of the absolute path of the file the caller was loaded from
+    pub const HWCAP: u64 = 44;      // (which: 0 or 1) -> Linux's AT_HWCAP or AT_HWCAP2 bits for this CPU (arch::hwcap)
 
     const_unique!(SPAWN, WAIT, KILL, SELF_ID, RUNNING, LAST_ERROR, SPAWN_IO, TASKS, UID, USER_NAME, USER_ID, USER_LOGIN, SET_UID, SPAWN_V, PARENT,
         SIGNAL, SIG_SETUP, SIG_MASK, SIG_RETURN, SIG_PENDING, SIG_SUSPEND, THREAD_CREATE, THREAD_EXIT, FUTEX_WAIT, FUTEX_WAKE,
         THREAD_SELF, TLS_INFO, THREAD_SIGNAL, SIG_WAIT, PROGRAM_CORES, FORK, EXEC, TIMER_SET, TIMER_GET,
-        SET_PGID, GET_PGID, SET_SID, GET_SID, SIGNAL_GROUP, DL_INFO, TLS_SET, TLS_LAYOUT, EXE_PATH, SIGALTSTACK);
+        SET_PGID, GET_PGID, SET_SID, GET_SID, SIGNAL_GROUP, DL_INFO, TLS_SET, TLS_LAYOUT, EXE_PATH, SIGALTSTACK, HWCAP);
 
     /// What SPAWN_V's second argument points at (libc's struct kos_spawn).
     #[repr(C)]
@@ -1845,6 +1846,10 @@ pub fn syscall_process(frame: &mut SyscallContext) {
                 }
                 Err(e) => fail(e),
             }
+        }
+        proc::HWCAP => {
+            let (cap, cap2) = crate::arch::hwcap::hwcaps();
+            if frame[0] == 0 { cap } else { cap2 }
         }
         proc::EXE_PATH => {
             let path = crate::process::exe_path().unwrap_or_default();

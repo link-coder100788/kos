@@ -1,7 +1,8 @@
 // Java on KOS: the language and java.base, tried. Records, lambdas and
 // streams; exceptions, including the ones the JVM throws itself (null
 // pointers, array bounds, a stack overflow); threads; files; sockets on
-// loopback (127.0.0.1), through a Selector; time; big numbers; Unicode.
+// loopback (127.0.0.1), through a Selector; a loop hot enough for the JIT;
+// time; big numbers; Unicode.
 // Prints "java ok" if everything worked, else what didn't. build.sh
 // compiles it into /jdk/demo, and the kernel's tests run it.
 import java.math.BigInteger;
@@ -38,6 +39,19 @@ public class JavaDemo {
     record Point(int x, int y) {}
 
     static int depth;
+
+    // Hot enough that the JIT compiles it (C1, then C2): the primes up to n.
+    static int sieve(int n) {
+        boolean[] composite = new boolean[n + 1];
+        int count = 0;
+        for (int i = 2; i <= n; i++) {
+            if (!composite[i]) {
+                count++;
+                for (long j = (long) i * i; j <= n; j += i) composite[(int) j] = true;
+            }
+        }
+        return count;
+    }
 
     static void recurse() {
         depth++;
@@ -144,6 +158,11 @@ public class JavaDemo {
 
         // Sockets on loopback, through a Selector (poll underneath).
         sockets();
+
+        // Compiled code: the same answer every time, however it's run.
+        int primes = 0;
+        for (int r = 0; r < 20; r++) primes += sieve(1_000_000);
+        check(primes == 20 * 78498, "sieve: " + primes);
 
         // Time, big numbers, Unicode.
         check(LocalDate.now().getYear() >= 2026 && System.nanoTime() > 0, "time");

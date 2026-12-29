@@ -98,20 +98,21 @@ double fabs(double x) __KOS_NOTHROW;
 double fmin(double a, double b) __KOS_NOTHROW;
 double fmax(double a, double b) __KOS_NOTHROW;
 
-// (float.h may have defined these already.)
+// (float.h may have defined these already.) Floats, as C says they are
+// (C++ overloads choose by it).
 #ifndef INFINITY
 #ifdef __TINYC__
 // tcc has no builtins for these: a too-big constant is infinity, 0/0 is NaN.
-#define INFINITY (1e500)
+#define INFINITY ((float)1e500)
 #else
-#define INFINITY (__builtin_inf())
+#define INFINITY (__builtin_inff())
 #endif
 #endif
 #ifndef NAN
 #ifdef __TINYC__
-#define NAN (0.0/0.0)
+#define NAN ((float)(0.0/0.0))
 #else
-#define NAN (__builtin_nan(""))
+#define NAN (__builtin_nanf(""))
 #endif
 #endif
 #define HUGE_VAL ((double)INFINITY)

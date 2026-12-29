@@ -1,0 +1,21 @@
+#!/bin/sh
+# The compiler for the tools OpenJDK's build makes and runs on this Mac
+# (adlc, C2's code generator generator): Apple's clang, without the GNU
+# linker flags OpenJDK gives every executable when the target is Linux
+# (an $ORIGIN rpath, --disable-new-dtags), which Apple's linker refuses.
+# host-c++ is the same script for C++.
+case $0 in
+    *c++) CC=/usr/bin/clang++ ;;
+    *) CC=/usr/bin/clang ;;
+esac
+n=$#
+while [ $n -gt 0 ]; do
+    a=$1
+    shift
+    n=$((n - 1))
+    case $a in
+        -Wl,--disable-new-dtags|-Wl,-z,origin|-Wl,-rpath,*ORIGIN*|-Wl,--exclude-libs,*) ;;
+        *) set -- "$@" "$a" ;;
+    esac
+done
+exec "$CC" "$@"

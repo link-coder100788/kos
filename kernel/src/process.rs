@@ -1357,8 +1357,10 @@ fn prot_entry(entry: u64, prot: u8, cow: bool) -> u64 {
 }
 
 /// Adds a region of `len` bytes with `prot` to the calling program: at
-/// `addr` if `fixed` (replacing whatever was there), else wherever there's
-/// room. Its pages are mapped as they're touched, zero-filled. Returns its
+/// `addr` if `fixed` (replacing whatever was there), else at `addr` if it's
+/// a hint (nonzero) and nothing is there, as on Linux (JITs ask for
+/// addresses their code can encode cheaply), else wherever there's room.
+/// Its pages are mapped as they're touched, zero-filled. Returns its
 /// address.
 pub fn mmap(addr: usize, len: usize, prot: u8, fixed: bool) -> Result<usize, &'static str> {
     if len == 0 {
@@ -1373,7 +1375,14 @@ pub fn mmap(addr: usize, len: usize, prot: u8, fixed: bool) -> Result<usize, &'s
         munmap(addr, len)?;
     }
     with_current(|p| {
+        let hint_free = |maps: &BTreeMap<usize, (usize, u8)>| {
+            let Some(end) = addr.checked_add(len) else { return false };
+            addr != 0 && addr % PAGE_SIZE == 0 && addr >= MMAP_BASE && end <= MMAP_LIMIT
+                && maps.range(..end).next_back().is_none_or(|(&s, &(l, _))| s + l <= addr)
+        };
         let at = if fixed {
+            addr
+        } else if hint_free(&p.maps) {
             addr
         } else {
             let mut at = MMAP_BASE;

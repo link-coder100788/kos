@@ -8,6 +8,7 @@ core::arch::global_asm!(".set PI5, 1", include_str!("boot.s"));
 
 pub mod exceptions;
 pub mod gic;
+pub mod hwcap;
 pub mod irq;
 pub mod mmu;
 pub mod psci;

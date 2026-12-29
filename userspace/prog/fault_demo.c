@@ -2,7 +2,8 @@
 // SIGILL, SIGTRAP) with the fault's address and the registers, which the
 // handler can change to carry on elsewhere; mprotect that really
 // protects (guard pages, write protection, execute permission); code a
-// program writes and then runs; an alternate signal stack for a thread
+// program writes and then runs, and rewrites in a read-write-execute page;
+// mmap honoring an address hint; an alternate signal stack for a thread
 // whose stack overflowed; EFAULT instead of a crash for bad buffers.
 // Prints "faults ok" if everything worked, else what didn't.
 #include <errno.h>
@@ -192,6 +193,30 @@ int main(void) {
     segv_mode = SKIP;
     CHECK(fn() == -1 && got_sig == SIGSEGV && got_code == SEGV_ACCERR && got_addr == (uintptr_t)code,
           "running a page without PROT_EXEC: sig %d code %d", got_sig, got_code);
+
+    // mmap's address hint is honored when nothing is there, as on Linux:
+    // a JIT asks for addresses its code can encode cheaply. (This one is
+    // in KOS's mmap area.)
+    void* want = (void*)0x3800000000UL;
+    void* got = mmap(want, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(got == want, "mmap hint: asked for %p, got %p", want, got);
+    void* again = mmap(want, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(again != MAP_FAILED && again != want, "mmap hint that's taken: got %p", again);
+    munmap(got, PAGE);
+    munmap(again, PAGE);
+
+    // A page that's writable and executable at once: code rewritten in
+    // place and run again, with only the cache maintenance in between.
+    uint32_t* rwx = mmap(NULL, PAGE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    rwx[0] = 0x528000e0;  // mov w0, #7
+    rwx[1] = 0xd65f03c0;  // ret
+    __builtin___clear_cache((char*)rwx, (char*)rwx + 8);
+    int (*gen)(void) = (int (*)(void))(void*)rwx;
+    int first = gen();
+    rwx[0] = 0x52800120;  // mov w0, #9
+    __builtin___clear_cache((char*)rwx, (char*)rwx + 8);
+    CHECK(first == 7 && gen() == 9, "rewriting code in a read-write-execute page");
+    munmap(rwx, PAGE);
 
     // A thread overflowing its stack: its guard page faults, and the
     // handler runs on its alternate stack.
