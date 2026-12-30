@@ -188,6 +188,51 @@ pub fn status() -> Status {
     STATUS.lock().clone().unwrap_or_default()
 }
 
+// ---- /.kos/resolv.conf -------------------------------------------------------
+
+/// Where the kernel keeps the DNS servers it's using, as `nameserver` lines,
+/// for programs that do their own lookups (dig and the like).
+pub const RESOLV_FILE: &str = "/.kos/resolv.conf";
+
+/// Counts changes to `Status::dns`; the resolv.conf task wakes on each.
+static DNS_CHANGES: AtomicUsize = AtomicUsize::new(0);
+static DNS_CHANGE_WAIT: WaitQueue = WaitQueue::new();
+
+fn dns_changed() {
+    DNS_CHANGES.fetch_add(1, Ordering::Release);
+    DNS_CHANGE_WAIT.wake_all();
+}
+
+fn resolv_text(servers: &[Ipv4Address]) -> String {
+    let mut text = String::from("# Written by the kernel: the DNS servers KOS is using now\n# (the net.dns setting's, or else DHCP's). Changes here are overwritten.\n");
+    for server in servers {
+        text.push_str(&format!("nameserver {}\n", server));
+    }
+    text
+}
+
+/// Keeps `/.kos/resolv.conf` up to date. A task of its own so the network
+/// never waits on the disk (or on there being one).
+pub extern "C" fn resolv_task() -> ! {
+    use crate::filesys::fs_ipc::{fs_call_as, FsRequest, FsResponse};
+    use crate::users::ROOT;
+    crate::filesys::fs_task::wait_until_ready();
+    // Starting different from DNS_CHANGES writes the file once at boot, so
+    // the last boot's servers don't linger before DHCP answers.
+    let mut written = usize::MAX;
+    loop {
+        DNS_CHANGE_WAIT.wait_until(|| DNS_CHANGES.load(Ordering::Acquire) != written);
+        written = DNS_CHANGES.load(Ordering::Acquire);
+        let text = resolv_text(&status().dns);
+        let _ = fs_call_as(ROOT, FsRequest::Mkdir { cwd: "/".into(), path: "/.kos".into() });
+        match fs_call_as(ROOT, FsRequest::Write { cwd: "/".into(), path: RESOLV_FILE.into(), data: text.into_bytes() }) {
+            FsResponse::Ok => {}
+            FsResponse::Err(e) => log::warn!("can't write {}: {}", RESOLV_FILE, e),
+            _ => log::warn!("can't write {}", RESOLV_FILE),
+        }
+    }
+}
+
 // ---- waiting -------------------------------------------------------------------
 
 /// How long reading from a connection or socket may wait for data.
@@ -1543,6 +1588,7 @@ impl Stack {
                 status.dns.clear();
                 log::warn!("lost DHCP configuration");
                 *STATUS.lock() = Some(status.clone());
+                dns_changed();
             }
             _ => {}
         }
@@ -1563,8 +1609,12 @@ impl Stack {
         if status.dns != servers {
             log::info!("dns servers: {:?}{}", servers, if crate::settings::dns_servers().is_some() { " (from settings)" } else { "" });
         }
+        let changed = status.dns != servers;
         status.dns = servers;
         *STATUS.lock() = Some(status.clone());
+        if changed {
+            dns_changed();
+        }
     }
 
     /// Chooses the DNS servers again if a setting changed.

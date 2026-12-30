@@ -55,7 +55,7 @@ defmodule Tree do
     |> Enum.with_index()
     |> Enum.each(fn {{name, full_path}, index} ->
       last? = index == total - 1
-      branch = if last?, do: "└── ", else: "├── "
+      branch = if last?, do: "`-- ", else: "|-- "
 
       label = if options.full_path, do: Path.expand(full_path), else: name
 

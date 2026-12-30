@@ -220,6 +220,7 @@ fn scheduler() {
     scheduler::spawn("fs", filesys::fs_task::fs_task);
     scheduler::spawn("loader", loader::user_task_runner_1);
     scheduler::spawn("net", crate::net::net_task);
+    scheduler::spawn("resolv.conf", crate::net::resolv_task);
     // Elliptic-curve maths and TLS records are stack-hungry.
     scheduler::spawn_with_stack("tls", crate::net::tls_task, 256 * 1024);
     scheduler::spawn("ui", ui::task::ui_task);

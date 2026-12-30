@@ -491,14 +491,14 @@ impl Object {
     /// its bound port first, if it isn't yet) to `host:port`.
     pub fn send_datagram(&self, host: &str, port: u16, data: &[u8]) -> Result<(), String> {
         let Object::Socket(sock) = self else { return Err(String::from("not a socket")) };
-        let (opened, port) = match &*sock.lock() {
+        let (opened, local) = match &*sock.lock() {
             Socket::Udp { sock, port, .. } => (sock.clone(), *port),
             _ => return Err(String::from("not a UDP socket")),
         };
         let u = match opened {
             Some(u) => u,
             None => {
-                let u = crate::net::sock_open(port, None)?;
+                let u = crate::net::sock_open(local, None)?;
                 if let Socket::Udp { sock: slot, .. } = &mut *sock.lock() {
                     *slot = Some(u.clone());
                 }

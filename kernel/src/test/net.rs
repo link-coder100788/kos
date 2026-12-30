@@ -174,6 +174,27 @@ fn test_udp_loopback() {
     assert_eq!(&buf[..n], b"back");
 }
 
+// sendto's path: a socket descriptor, unbound or bound to any port, sends
+// to the port it's given, not its own.
+fn test_udp_sendto_descriptor() {
+    let b = UdpSocket::bind("0.0.0.0:0").unwrap();
+    b.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let b_port = b.local_addr().unwrap().port();
+    let unbound = crate::fd::socket(false);
+    unbound.send_datagram("127.0.0.1", b_port, b"first").unwrap();
+    let bound = crate::fd::socket(false);
+    if let crate::fd::Object::Socket(s) = &*bound {
+        // As bind(0) leaves it: open, with port 0 remembered.
+        *s.lock() = crate::fd::Socket::Udp { sock: Some(crate::net::sock_open(0, None).unwrap()), port: 0, peer: None };
+    }
+    bound.send_datagram("127.0.0.1", b_port, b"second").unwrap();
+    let mut buf = [0u8; 16];
+    for want in [&b"first"[..], b"second"] {
+        let (n, _) = b.recv_from(&mut buf).unwrap();
+        assert_eq!(&buf[..n], want);
+    }
+}
+
 fn test_ping_loopback() {
     let pending = crate::net::ping("127.0.0.1");
     let start = uptime_ms();
@@ -185,6 +206,23 @@ fn test_ping_loopback() {
         sleep_ms(10);
     };
     assert!(result.is_ok(), "ping 127.0.0.1: {:?}", result);
+}
+
+fn test_resolv_conf() {
+    use crate::filesys::fs_ipc::{fs_call_as, FsRequest, FsResponse};
+    let want = alloc::format!("nameserver {}\n", crate::net::status().dns.first().expect("DHCP gave no DNS server"));
+    let start = uptime_ms();
+    loop {
+        let text = match fs_call_as(crate::users::ROOT, FsRequest::Read { cwd: "/".into(), path: crate::net::RESOLV_FILE.into() }) {
+            FsResponse::Data(bytes) => alloc::string::String::from_utf8_lossy(&bytes).into_owned(),
+            _ => alloc::string::String::new(),
+        };
+        if text.contains(&want) {
+            break;
+        }
+        assert!(uptime_ms() - start < 5_000, "{} never said {:?}; it has {:?}", crate::net::RESOLV_FILE, want, text);
+        sleep_ms(20);
+    }
 }
 
 pub fn run() {
@@ -207,6 +245,8 @@ pub fn run() {
         &test_tcp_accept_round_trip,
         &test_tcp_loopback,
         &test_udp_loopback,
+        &test_udp_sendto_descriptor,
         &test_ping_loopback,
+        &test_resolv_conf,
     ]);
 }
