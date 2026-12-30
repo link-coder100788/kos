@@ -6,7 +6,7 @@
 #   build/openjdk/jdk27u-jdk-<vsn>-ga/  the source, patched
 #   build/openjdk/out-<vm>/             OpenJDK's build (configured here) for
 #                                       JDK_VM=server (the default) or zero
-#   build/openjdk/disk/jdk/             /jdk on KOS's disk: java.base, javac
+#   build/openjdk/disk/jdk/             /jdk on KOS's disk: java.base, javac and more (MODULES)
 #   build/openjdk/disk/jdk/demo/       JavaDemo (JavaDemo.java), for the tests
 #   build/openjdk/disk/bin/java.elf     /bin/java (and javac.elf)
 #
@@ -28,9 +28,14 @@ JOBS=${JDK_JOBS:-6}
 # The VM: server (HotSpot's template interpreter and JITs) or zero (its
 # portable interpreter). Each is built in its own folder.
 VM=${JDK_VM:-server}
-# The modules /jdk has: java.base, and javac's (jdk.compiler and what it
-# needs). They're all Java but java.base, and the javac launcher.
-MODULES="java.base java.compiler jdk.internal.opt jdk.zipfs jdk.compiler"
+# The modules /jdk has: java.base; javac's (jdk.compiler and what it
+# needs); and the libraries programs commonly use that are all Java (no
+# native code to port): HttpClient (java.net.http), java.util.logging,
+# XML, the JDBC API, JNDI, javax.script, the small HTTP server and Unsafe. Each module's own requirements must be
+# here too (jlink says if one isn't). Only java.base has native code.
+MODULES="java.base java.compiler jdk.internal.opt jdk.zipfs jdk.compiler
+    java.net.http java.logging java.xml java.transaction.xa java.sql
+    java.security.sasl java.naming java.scripting jdk.httpserver jdk.unsupported"
 # The JDK's commands that get a /bin/<name> (see java.c).
 TOOLS="java javac"
 
@@ -133,7 +138,9 @@ rm -rf "$OUT/classes" "$OUT/jmods" "$OUT/host-release"
 mkdir -p "$OUT/jmods"
 "$HOST_JDK/bin/jimage" extract --dir "$OUT/host-release" --include 'regex:.*/release\.txt' "$HOST_JDK/lib/modules"
 for m in $MODULES; do
-    rsync -a --exclude='_the.*' "$BUILD/jdk/modules/$m/" "$OUT/classes/$m/"
+    # (Without Finder's .DS_Store files: jlink would take one for a class
+    # in package "com" of every module that has one.)
+    rsync -a --exclude='_the.*' --exclude='.DS_Store' "$BUILD/jdk/modules/$m/" "$OUT/classes/$m/"
     [ "$m" = java.base ] && cp "$OUT/host-release/java.base/jdk/internal/misc/resources/release.txt" \
         "$OUT/classes/java.base/jdk/internal/misc/resources/release.txt"
     set -- --class-path "$OUT/classes/$m"

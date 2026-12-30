@@ -16,7 +16,8 @@
 #
 # Compiled with this computer's JDK (JDK_HOME, or Homebrew's openjdk),
 # which must be KOS's release, and its kotlinc (KOTLINC) or scalac
-# (SCALAC).
+# (SCALAC). Every JDK module it uses must be in KOS's /jdk (checked with
+# jdeps against build/openjdk/disk/jdk/release).
 set -e
 
 OUT=$1
@@ -62,6 +63,23 @@ for f in $(cd "$TMP/classes" && find . -name '*.class' ! -name '*$*' | sed 's|^\
     fi
 done
 [ -n "$MAIN" ] || die "$OUT: no class has public static void main(String[])"
+
+# It's compiled against this computer's whole JDK, but KOS's /jdk has only
+# some of its modules (build.sh's MODULES): a command using another one
+# would build fine and then fail on KOS with NoClassDefFoundError. jdeps
+# says which modules the classes use (its language's runtime isn't here,
+# hence --ignore-missing-deps); each must be in /jdk, once it's built.
+KOS_RELEASE=${KOS_JDK_RELEASE:-$(cd "$(dirname "$0")/../.." && pwd)/build/openjdk/disk/jdk/release}
+if [ -f "$KOS_RELEASE" ]; then
+    HAVE=$(sed -n 's/^MODULES="\(.*\)"$/\1/p' "$KOS_RELEASE")
+    NEED=$("$HOST_JDK/bin/jdeps" --multi-release "$JDK_VSN" --ignore-missing-deps --print-module-deps "$TMP/classes" | tr , ' ')
+    for m in $NEED; do
+        case " $HAVE " in
+            *" $m "*) ;;
+            *) die "$OUT uses the module $m, which KOS's /jdk doesn't have: add it to MODULES in ports/openjdk/build.sh and run make openjdk" ;;
+        esac
+    done
+fi
 
 {
     echo "Main-Class: $MAIN"
