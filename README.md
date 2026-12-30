@@ -874,6 +874,8 @@ A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd
 
 libffi 3.8.3 (`ports/libffi/`) calls C functions whose types are only known at run time, and makes closures (C function pointers to code made at run time): `/.kos/lib/libffi.dylib`, with `ffi.h` in `/.kos/include`, and one KOS patch so closures live in executable `mmap`'d memory. `/programs/ffi_demo` tries it.
 
+Capstone 5.0.9 (`ports/capstone/`), unchanged and cut down to its AArch64 disassembler, is `/.kos/lib/libcapstone.dylib`, with its headers in `/.kos/include/capstone`. `disasm` uses it to show the instructions in a program, library or object file, since `tcc` can't write assembly itself: `tcc -c prog.c && disasm prog.o` shows the code with the calls and addresses the linker will fill in (`R_AARCH64_CALL26 printf`), `disasm /bin/ls.elf.b64` a program (base64 too), with calls named (`bl 0x11230 <exit@plt>`), `-s NAME` one section, `-r` raw code, and `disasm -x d65f03c0` instruction words.
+
 zlib 1.3.1 (`ports/zlib/`) is the second library after the C library: `/.kos/lib/libz.dylib`, with `zlib.h` in `/.kos/include`. `pkg` uses it to unpack packages; link it with `build/libz.dylib` (see `CMD_LIBS_<name>` in the Makefile).
 
 Erlang/OTP 29.2 (`ports/otp/`) runs on KOS: BEAM's interpreter, with `kernel`, `stdlib` and `compiler`. It isn't built by default. `make otp` cross-compiles its runtime (it needs Erlang/OTP 29.2 and GNU make 4 on the Mac: see `ports/otp/KOS.md`), and then `make disk` puts `/otp` and `/bin/erl` on the disk. `erl` starts Erlang's shell, and `erl -noshell -eval io:format("hi~n"),halt().` runs Erlang code. With Elixir installed on the Mac too, `make otp` adds Elixir 1.20: `elixir -e IO.puts(1+1)` and `iex`. Under emulation, Erlang takes about 0.25s and Elixir 0.6s.
@@ -997,6 +999,7 @@ ports/dash/            dash 0.5.12, unchanged, as /bin/sh (system, popen, sh -c)
 ports/lua/             Lua 5.4.7, unchanged, as /bin/lua
 ports/zlib/            zlib 1.3.1, unchanged, as /.kos/lib/libz.dylib
 ports/libffi/          libffi 3.8.3 (AArch64), as /.kos/lib/libffi.dylib
+ports/capstone/        Capstone 5.0.9 (AArch64 only), as /.kos/lib/libcapstone.dylib, for /bin/disasm
 ports/libcxx/          LLVM 21's libc++, libc++abi and libunwind, as /.kos/lib/libc++.dylib and friends
 ports/otp/             Erlang/OTP 29.2: build script, /bin/erl launcher (make otp), Elixir and Gleam commands' compilers and runner (elixir_cmd.exs, gleam_cmd.sh + gleam/ + pack_beams.escript, kos_cmd.erl)
 ports/openjdk/         OpenJDK 27 (server VM with C1/C2 JITs; java.base and javac): build script, compiler wrappers, patches, /bin/java and /bin/javac launchers, JavaDemo (make openjdk)

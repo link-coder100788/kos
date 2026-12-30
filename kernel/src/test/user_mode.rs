@@ -2357,6 +2357,35 @@ fn test_vi() {
     remove_file(FILE);
 }
 
+/// disasm (userspace/cmd/disasm.c, with /.kos/lib/libcapstone.dylib):
+/// instruction words, a program in /bin with its .plt stubs named, and an
+/// object file from `tcc -c` with its relocations.
+fn test_disasm() {
+    const DISASM: &str = "/bin/disasm.elf.b64";
+    let (status, printed) = run_program(DISASM, "-x d503201f 0xd65f03c0 ffffffff", 20_000);
+    let lines: Vec<&str> = printed.lines().map(str::trim_end).collect();
+    assert_eq!((status, lines.as_slice()), (0, &[
+        "       0:  d503201f  nop",
+        "       4:  d65f03c0  ret",
+        "       8:  ffffffff  .inst   0xffffffff   // not an instruction",
+    ][..]), "{}", printed);
+
+    let (status, printed) = run_program(DISASM, &alloc::format!("-s .plt {}", DISASM), 20_000);
+    assert_eq!(status, 0, "{}", printed);
+    assert!(printed.contains("AArch64 program") && printed.contains("<cs_open@plt>:"), "{}", printed);
+
+    remove_file("/disasm_test.o");
+    write_file("/disasm_test.c", "int printf(const char*, ...);\nint main(void) { printf(\"hi\\n\"); return 0; }\n");
+    let (status, printed) = run_program(TCC, "-c -o /disasm_test.o /disasm_test.c", 30_000);
+    assert_eq!(status, 0, "tcc: {}", printed);
+    let (status, printed) = run_program(DISASM, "/disasm_test.o", 20_000);
+    assert_eq!(status, 0, "{}", printed);
+    assert!(printed.contains("AArch64 object file") && printed.contains("<main>:") && printed.contains("R_AARCH64_CALL26 printf"), "{}", printed);
+    assert!(printed.contains("  ret"), "{}", printed);
+    remove_file("/disasm_test.c");
+    remove_file("/disasm_test.o");
+}
+
 /// termios on the console (kernel/src/tty.rs): a program started with
 /// `run` switches it to raw mode and gets bytes as they're typed, with
 /// VMIN and VTIME; with ISIG off, Ctrl+C is just a byte (it isn't
@@ -2998,6 +3027,7 @@ pub fn run() {
         &test_termios_raw_mode,
         &test_terminal_follows_escape_codes,
         &test_vi,
+        &test_disasm,
         &test_regex,
         &test_thread_local_storage,
         &test_dynamic_linking,

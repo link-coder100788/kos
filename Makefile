@@ -15,7 +15,8 @@
 #                   if every test passed (the log is in build/test.log)
 #   make user       build the userspace example programs into build/user/
 #   make libc       build the C library into a static library, build/libc.a
-#   make syslibs    build libc.dylib, libz.dylib and the dynamic linker (ld.so)
+#   make syslibs    build libc.dylib, libz.dylib, libcapstone.dylib and the
+#                   dynamic linker (ld.so)
 #   make cxx        build C++'s runtime: libc++, libc++abi, libunwind (.dylib)
 #   make games      build every game in games/ into build/user/games/
 #   make tcc-libs   build the libraries programs compiled by tcc link with
@@ -357,6 +358,10 @@ ZLIB_DYLIB    := $(BUILD)/libz.dylib
 # libffi (ports/libffi): calling C functions whose types are only known at
 # run time, and closures. /.kos/lib/libffi.dylib, ffi.h in /.kos/include.
 FFI_DYLIB     := $(BUILD)/libffi.dylib
+# Capstone (ports/capstone): disassembling AArch64, for /bin/disasm.
+# /.kos/lib/libcapstone.dylib, its headers in /.kos/include/capstone.
+CAPSTONE_DYLIB := $(BUILD)/libcapstone.dylib
+CAPSTONE_H    := $(wildcard ports/capstone/src/include/capstone/*.h)
 # C++'s runtime (ports/libcxx, LLVM's): libc++, libc++abi and libunwind,
 # each a library in /.kos/lib. See "C++" below.
 CXX_DYLIBS    := $(BUILD)/libc++.dylib $(BUILD)/libc++abi.dylib $(BUILD)/libunwind.dylib
@@ -365,7 +370,8 @@ SYSLIB_DISK   := $(USER_OUT)/disk/.kos/lib
 SYSLIBS       := $(SYSLIB_DISK)/libc.dylib $(SYSLIB_DISK)/ld.so $(SYSLIB_DISK)/libz.dylib \
 	$(USER_OUT)/disk/.kos/include/zlib.h $(USER_OUT)/disk/.kos/include/zconf.h \
 	$(patsubst $(BUILD)/%,$(SYSLIB_DISK)/%,$(CXX_DYLIBS)) $(SYSLIB_DISK)/libffi.dylib \
-	$(USER_OUT)/disk/.kos/include/ffi.h $(USER_OUT)/disk/.kos/include/ffitarget.h
+	$(USER_OUT)/disk/.kos/include/ffi.h $(USER_OUT)/disk/.kos/include/ffitarget.h \
+	$(SYSLIB_DISK)/libcapstone.dylib $(patsubst ports/capstone/src/include/%,$(USER_OUT)/disk/.kos/include/%,$(CAPSTONE_H))
 # How C++ programs are compiled and what they link (see "C++" below).
 CXX_INC       := $(BUILD)/cxx/include
 CLANG_RES     := $(shell clang -print-resource-dir 2>/dev/null)
@@ -514,6 +520,23 @@ $(USER_OUT)/disk/.kos/include/ffi.h: ports/libffi/kos/ffi.h
 	cp $< $@
 
 $(USER_OUT)/disk/.kos/include/ffitarget.h: ports/libffi/src/aarch64/ffitarget.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+# Capstone, built like zlib (see ports/capstone/KOS.md): its core and the
+# AArch64 disassembler, nothing else.
+CAPSTONE_SRC   := $(wildcard ports/capstone/src/*.c ports/capstone/src/arch/AArch64/*.c)
+CAPSTONE_OBJS  := $(patsubst ports/capstone/src/%.c,$(BUILD)/capstone/%.o,$(CAPSTONE_SRC))
+CAPSTONE_FLAGS := -DCAPSTONE_HAS_ARM64 -DCAPSTONE_USE_SYS_DYN_MEM -I ports/capstone/src/include -I ports/capstone/src
+
+$(BUILD)/capstone/%.o: ports/capstone/src/%.c $(wildcard ports/capstone/src/*.h ports/capstone/src/arch/AArch64/*.h ports/capstone/src/arch/AArch64/*.inc) $(CAPSTONE_H) $(LIBC_H)
+	@mkdir -p $(@D)
+	clang -target aarch64-none-elf -fPIC $(USER_CFLAGS) -O2 $(CAPSTONE_FLAGS) -c $< -o $@
+
+$(CAPSTONE_DYLIB): $(CAPSTONE_OBJS) $(LIBC_DYLIB)
+	$(DYLIB_CC) -Wl,-soname,libcapstone.dylib -Wl,-z,defs -o $@ $^
+
+$(USER_OUT)/disk/.kos/include/capstone/%.h: ports/capstone/src/include/capstone/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -872,6 +895,8 @@ CMD_BUILD_c   = $(DYN_CC) $(USER_CFLAGS) $(CMD_CFLAGS_$(basename $(@F))) -o $@ $
 # CMD_LIBS_<name> (and the flags their headers need in CMD_CFLAGS_<name>).
 CMD_LIBS_pkg   := $(ZLIB_DYLIB)
 CMD_CFLAGS_pkg := -I ports/zlib/src
+CMD_LIBS_disasm   := $(CAPSTONE_DYLIB)
+CMD_CFLAGS_disasm := -I ports/capstone/src/include
 
 # C++: linked with libc++ (and libc++abi, libunwind) and the C library.
 CMD_DEPS_cxx := $(USER_CXXLIBS) $(CXX_HEADERS) $(LIBC_H)

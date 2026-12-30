@@ -31,6 +31,12 @@ description libffi: calling C functions chosen at run time, and closures
 depends libc
 files .kos/lib/libffi.dylib .kos/include/ffi.h .kos/include/ffitarget.h
 
+package capstone
+version 5.0.9
+description Capstone, the disassembler library (AArch64), its headers, and disasm
+depends libc
+files .kos/lib/libcapstone.dylib .kos/include/capstone/** bin/disasm.elf.b64
+
 package pkg
 version 1.0
 description The package manager, its sources and trusted keys
