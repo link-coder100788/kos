@@ -9,10 +9,10 @@
 // method). Host keys are remembered in /.kos/ssh/known_hosts the first
 // time, and a changed key is refused.
 //
-// The Terminal works a line at a time, so this does too: each line you type
-// is sent with a newline, and what comes back is printed with the remote
-// terminal's escape codes taken out. Full-screen programs (vim, top) don't
-// work. Typing "~." on its own disconnects.
+// It works a line at a time (it asks the server for no terminal): each line
+// you type is sent with a newline, and what comes back is printed with the
+// remote terminal's escape codes taken out. Full-screen programs (vim, top)
+// don't work through it. Typing "~." on its own disconnects.
 
 #include "../libc/sys.h"
 #include "../libc/net.h"

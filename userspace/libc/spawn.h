@@ -4,8 +4,8 @@
 #include "__kos_c.h"
 __KOS_BEGIN_C
 
-// Starting another program (process.c). KOS has no fork, so this is the
-// way to run one: it starts beside this one, which carries on, and its id
+// Starting another program (process.c) without copying this one (fork +
+// exec does that): it starts beside this one, which carries on, and its id
 // is what waitpid (sys/wait.h) waits for.
 //
 // The new program gets only descriptors 0, 1 and 2, so file actions only

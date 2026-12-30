@@ -60,7 +60,7 @@ int dup(int fd) __KOS_NOTHROW;
 int dup2(int fd, int to) __KOS_NOTHROW;
 // A pipe: fds[0] reads what's written to fds[1]. 0, or -1.
 int pipe(int fds[2]) __KOS_NOTHROW;
-// 1 if fd is the console, else 0 (with errno ENOTTY).
+// 1 if fd is a terminal (the console or a pty), else 0 (with errno ENOTTY).
 int isatty(int fd) __KOS_NOTHROW;
 
 // ---- files and folders ---------------------------------------------------------

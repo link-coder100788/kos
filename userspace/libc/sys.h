@@ -409,7 +409,7 @@ long fd_dup2(long fd, long to) __KOS_NOTHROW;
 // A pipe: fds[1] writes, fds[0] reads it. Returns 0.
 long fd_pipe(int fds[2]) __KOS_NOTHROW;
 
-// 1 if fd is the console, else 0.
+// 1 if fd is a terminal (the console or a pty), else 0.
 int fd_isatty(long fd) __KOS_NOTHROW;
 
 // Fills *st for an open descriptor; a file's size is what it is now,

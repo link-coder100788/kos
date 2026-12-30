@@ -212,7 +212,7 @@ int raise(int sig) __KOS_NOTHROW;
 // user's programs). sig 0 only checks pid is there. 0, or -1 with errno
 // ESRCH, EPERM or EINVAL.
 int kill(pid_t pid, int sig) __KOS_NOTHROW;
-// KOS has no process groups: kill(pgrp, sig).
+// Sends sig to every program in process group pgrp: kill(-pgrp, sig).
 int killpg(pid_t pgrp, int sig) __KOS_NOTHROW;
 
 // Blocks (SIG_BLOCK), unblocks (SIG_UNBLOCK) or sets (SIG_SETMASK) the

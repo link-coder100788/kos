@@ -4,11 +4,13 @@
 #include "__kos_c.h"
 __KOS_BEGIN_C
 
-// Terminal settings (posix.c). KOS's console is always line by line with
-// echo (the shell's line editor does both), so these settings are kept
-// and handed back but change nothing: a program asking for raw mode still
-// gets whole lines. Only the console is a terminal (isatty); for anything
-// else these fail with ENOTTY.
+// Terminal settings (posix.c). The console (kernel/src/tty.rs) and each
+// pseudo-terminal (pty.h, kernel/src/pty.rs) has its own. The console acts
+// on ICANON (off: raw reads with VMIN and VTIME), ECHO, ISIG and the
+// ICRNL/INLCR/IGNCR translations; a pty has a full line discipline (erase,
+// word-erase, kill, ^C and ^\ to the foreground group, OPOST/ONLCR). The
+// rest are kept and handed back but change nothing. For a descriptor that
+// isn't a terminal these fail with ENOTTY.
 
 __KOS_END_C
 #include "sys/types.h"

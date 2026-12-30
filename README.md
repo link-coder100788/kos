@@ -854,7 +854,7 @@ A `.c` file in `userspace/cmd/` is a system command instead: `make disk` puts it
 
 A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd/<name>/`, whose files are built together. The extension says the language, one per command: C or assembly (`.c`, `.s`, `.S`), Embedded Swift (`.swift`, with the frameworks: see [In Swift](#in-swift)), Rust (`.rs`), V (`.v`: [In V](#in-v)), Elixir (`.ex`) or Gleam (`.gleam`). A Rust command is `#![no_std]` and `#![no_main]`, with a panic handler and either `#[unsafe(no_mangle)] extern "C" fn main(argc: i32, argv: *const *const c_char) -> i32`, which the libc's `_start` calls, or a `_start` of its own; a folder's crate root is `main.rs`, and it can't have dependencies. Commands whose toolchain is missing (swift.org's Swift, `v`, `elixir`, `gleam`) are left out of the disk. The Makefile's "system commands" section has the details, including how to add another language.
 
-`ssh [-p port] user@host [command]` logs in to another computer with a password (OpenSSH servers work out of the box: curve25519-sha256, ssh-ed25519 host keys, aes256-gcm@openssh.com), or runs one command there. The Terminal is line-based, so it is too: each line typed goes to the remote shell and the output comes back with escape codes stripped, so full-screen programs like vim don't work; `~.` on its own disconnects. Host keys are remembered in `/.kos/ssh/known_hosts`, and a changed one is refused. X25519 and Ed25519 are in the libc's `crypto.c`, alongside the kernel's hashes and ciphers.
+`ssh [-p port] user@host [command]` logs in to another computer with a password (OpenSSH servers work out of the box: curve25519-sha256, ssh-ed25519 host keys, aes256-gcm@openssh.com), or runs one command there. It works a line at a time (it doesn't ask the server for a terminal yet): each line typed goes to the remote shell and the output comes back with escape codes stripped, so full-screen programs like vim don't work through it, though the Terminal itself could show them; `~.` on its own disconnects. Host keys are remembered in `/.kos/ssh/known_hosts`, and a changed one is refused. X25519 and Ed25519 are in the libc's `crypto.c`, alongside the kernel's hashes and ciphers.
 
 `sshd` (`userspace/cmd/sshd.c`) is the other end: an SSH server, so you can log in to KOS. Start it as root (`su`, then `bg sshd [-p port]`); it serves on port 22 or the one given, and keeps running when you log out of KOS. You log in with a KOS account's name and password (three wrong ones disconnect you), and the session acts as that user, while sshd itself stays root (programs root starts may change who they act as: `set_uid`). The Ed25519 host key is made the first time, in `/.kos/ssh/sshd_host_key`, and its fingerprint goes in `/.kos/ssh/sshd.log`, where sshd notes connections and logins (a `bg` program's output is thrown away); only root can read `/.kos/ssh`. A session runs `/bin/sh` (dash) as that user, in their home folder, with `user@kos:folder$` as its prompt. When the client asks for a terminal (as `ssh host` does), the shell gets a pseudo-terminal of its own, so line editing, Ctrl+C (which interrupts the foreground program, not the shell), and programs that read the keyboard raw, like `vi`, work as on the console, at the client's window size. `ssh host command` runs `sh -c command` with its stdin, stdout and stderr on pipes, so `cat file | ssh host 'wc'` works and errors come back as stderr; the exit status comes back too. When a client disconnects, everything its session left running gets SIGHUP. Each connection gets its own copy of sshd (`fork`), so several people can be logged in at once (a client gets 60 seconds to log in). Under QEMU, forward a port to it, e.g. `make run-gui FWD="tcp::2222-:22"` and `ssh -p 2222 me@localhost`.
 
@@ -870,7 +870,7 @@ A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd
 
 ### Ports
 
-`ports/` holds software from elsewhere, built unchanged against KOS's C library, as the yardstick for how much of POSIX and standard C it has. Each folder's `KOS.md` says where it came from. The first is Lua 5.4.7 (`ports/lua/`): `lua script.lua` runs a script. Strings, tables, coroutines, `io` files, `os.time`/`os.date` and the whole `math` library work; `os.execute` doesn't yet, since KOS has no shell that runs a command line without a window.
+`ports/` holds software from elsewhere, built unchanged against KOS's C library, as the yardstick for how much of POSIX and standard C it has. Each folder's `KOS.md` says where it came from. The first is Lua 5.4.7 (`ports/lua/`): `lua script.lua` runs a script. Strings, tables, coroutines, `io` files, `os.time`/`os.date`, the whole `math` library and `os.execute` (through `/bin/sh -c`) work; `io.popen` is left out by Lua's plain-C configuration.
 
 libffi 3.8.3 (`ports/libffi/`) calls C functions whose types are only known at run time, and makes closures (C function pointers to code made at run time): `/.kos/lib/libffi.dylib`, with `ffi.h` in `/.kos/include`, and one KOS patch so closures live in executable `mmap`'d memory. `/programs/ffi_demo` tries it.
 
@@ -922,7 +922,7 @@ A command can also be Java (`<name>.java`, or a folder of them), Kotlin (`<name>
 
 ### In K
 
-K is a small statically typed language compiled to AArch64 by a compiler built into the kernel (`kernel/src/k/`).
+K is a small statically typed language compiled to AArch64 by a compiler built into the kernel (`kernel/crates/k/`).
 
 It reads a bit like a stripped-down Rust: a file starts with `module name;`, functions are `fn add(a: u64, b: u64) -> u64 { ... }`, and variables are `let` (immutable) or `mut`, always with a type. The types are the fixed-size integers (`u8`–`u64`, `i8`–`i64`, `usize`, `isize`), `bool`, `char`, string literals, fixed arrays (`u64[4]`) and pointers (`u64 pointer`, with `&x` and `*p`), plus your own `struct`s and `enum`s (matched with `match`). Control flow is `if`/`else`, `while`, `loop`, `break` and `continue`. There's no standard library: after `import kernel;` a program talks to the OS through a handful of built-ins, `kernel.print("...")`, `kernel.write_byte`, `kernel.write_bytes(ptr, len)`, `kernel.read_line`, `kernel.sleep_ms(ms)`, `kernel.dump()` and `kernel.exit(code)`, plus sound with `kernel.snd(hz)`, `kernel.beep()`, `kernel.play("notes")` and `kernel.play_file("file.wav")`, which compile to syscalls. The compiler goes lexer → parser → type checker → IR → AArch64 machine code and packs the result into a KBIN file, which `k run` loads into user memory and runs as an ordinary process, just like a C program.
 
@@ -938,9 +938,9 @@ kos:/k> k run out.kbin
 ## How it works
 
 - **Boot:** QEMU runs `bootloader.bin` from flash. It copies the kernel (embedded in it) to `0x4020_0000` and starts it. A small assembly stub (`kernel/src/arch/boot.s`) turns on the MMU and jumps into the kernel at its high address, then the boot steps registered with `#[initcall]` run in order and core 0 starts the scheduler. The other cores are started via PSCI.
-- **Memory:** the kernel runs in the higher half (`0xFFFF_FF80_0000_0000` + physical) through TTBR1, with separate permissions for code, read-only data and writable data. The low half (TTBR0) is the running program's own address space (see Programs below). The kernel heap (a free-list allocator that merges freed blocks) and the page frames share all the RAM above the kernel, with no fixed split: the heap starts at 32 MiB and grows upward into free memory when it runs out (and shrinks back when the end of it is free again), while page frames, for page tables and programs, are handed out from the top of RAM down. So the Browser can use most of the 512 MiB, or programs can.
+- **Memory:** the kernel runs in the higher half (`0xFFFF_FF80_0000_0000` + physical) through TTBR1, with separate permissions for code, read-only data and writable data. The low half (TTBR0) is the running program's own address space (see Programs below). The kernel heap (a free-list allocator that merges freed blocks) and the page frames share all the RAM above the kernel, with no fixed split: the heap starts at 32 MiB and grows upward into free memory when it runs out (and shrinks back when the end of it is free again), while page frames, for page tables and programs, are handed out from the top of RAM down. So the Browser can use most of the RAM (2 GiB under QEMU by default), or programs can.
 - **Tasks:** each core that runs tasks has its own preemptive round-robin scheduler, with 10 ms time slices: core 0 runs the kernel's tasks (shell, filesystem, network, UI), and cores 3 and 4 run programs, each new one going to whichever has fewer. (Core 1 runs `std::thread` work and core 2 async work, outside any scheduler.) Tasks block on wait queues until an interrupt or another task wakes them, and waking a task on another core sends that core an interrupt (a GIC SGI) so it switches right away. A core sleeps (`wfi`) when nothing is ready, and it's "tickless" while it does: instead of an interrupt every 10 ms, its timer is set for the earliest deadline among its sleeping tasks (at most 1 s away), so an idle core really stays asleep. CPU accounting counts elapsed time in ticks, so idle stretches still add up. (On the Pi, core 0 keeps ticking, because its tick polls the serial port for input.) Every switch saves the full register state, including floating-point/SIMD registers.
-- **Drivers:** interrupts come through a GICv2. The PL011 UART, virtio-blk and virtio-net raise interrupts; virtio-input provides the keyboard and tablet; the screen is a framebuffer shown through virtio-gpu (2D), or QEMU's ramfb if there's no GPU (`make run-gui DISPLAY_DEV=ramfb`); KOS's own QEMU adds kos-gl, which draws programs' OpenGL with the Mac's GPU (see [3D on the GPU](#3d-on-the-gpu)); the PL031 real-time clock gives the date and time (in UTC, with the host's time zone passed in at boot); random numbers come from ChaCha20, seeded by the CPU's `RNDR` or, on CPUs without it (Apple's, under `hvf`), by virtio-rng.
+- **Drivers:** interrupts come through a GICv2 (a GICv3 under `hvf` and on the Pi). The PL011 UART, virtio-blk and virtio-net raise interrupts; virtio-input provides the keyboard and tablet (and xHCI, with `USB=1` or on the Pi, USB keyboards and mice); the screen is a framebuffer shown through virtio-gpu (2D), or QEMU's ramfb if there's no GPU (`make run-gui DISPLAY_DEV=ramfb`); KOS's own QEMU adds kos-gl, which draws programs' OpenGL with the Mac's GPU (see [3D on the GPU](#3d-on-the-gpu)); the PL031 real-time clock gives the date and time (in UTC, with the host's time zone passed in at boot); random numbers come from ChaCha20, seeded by the CPU's `RNDR` or, on CPUs without it (Apple's, under `hvf`), by virtio-rng.
 - **Network:** a network task owns the network device (virtio-net under QEMU, RP1's Ethernet on the Pi) and the smoltcp TCP/IP stack. It configures itself over DHCP and handles DNS lookups, HTTP requests and pings for the rest of the kernel, and TCP connections (outgoing, and incoming through listeners) and UDP sockets for programs, each as a small state machine so they don't block each other. HTTPS runs TLS 1.3 (`embedded-tls`) in a separate `tls` task, keyed by the kernel's random number generator (ChaCha20, seeded and reseeded from the CPU's hardware one, `RNDR`, or from virtio-rng on a CPU without it), with the network task carrying its encrypted bytes.
 - **Browser:** pages are rendered by [lighthouse](kernel/crates/lighthouse), a small HTML/CSS engine ported to `no_std`: parse, style, lay out (with word wrapping), then paint into a display list. The Browser keeps only that list and draws just the part in view. It draws images and form fields itself, as boxes lighthouse leaves room for.
 - **K-AI:** the `kai` crate (`kernel/crates/kai`) runs the model, a tokenizer and transformer written to match the PyTorch original exactly. `kernel/src/assistant` loads it from the disk and turns what it understood into actions.
@@ -958,6 +958,7 @@ kernel/
   crates/kai/          K-AI's tokenizer and model inference (no_std)
   crates/embedded-tls/ TLS 1.3 client (vendored), for HTTPS
   crates/rust_h264/    H.264 video decoder (vendored), for video playback (ui/video.rs)
+  crates/k/            the K compiler (lexer → parser → typecheck → IR → AArch64 → KBIN)
   src/
     main.rs            rust_main: run initcalls, start the scheduler
     init/              initcall runner and the boot initcalls (calls.rs)
@@ -965,28 +966,28 @@ kernel/
     mm/                page frames, address spaces (vm.rs), kernel heap, memory map (layout.rs)
     scheduler/         tasks, trap frame, wait queues, async executor
     syscall.rs         syscall handlers (svc #N)
-    process.rs         programs: address spaces, heaps, exit statuses, file descriptor tables
-    fd.rs              file descriptors: open files, pipes, the console
+    process.rs         programs: address spaces, heaps, exit statuses, signals, fork/exec, process groups
+    fd.rs              file descriptors: open files, pipes, sockets, the console
+    tty.rs, pty.rs     the console's termios; pseudo-terminals and their line discipline
+    timers.rs          alarm, setitimer and POSIX timers
     loader/            ELF loading and the program runner task
-    drivers/           UART, display (virtio-gpu or ramfb + fw_cfg), virtio (blk, gpu, input, net, snd, kgl), input events, panic screen
-    net/               network task: DHCP, DNS, HTTP client, TLS, ping, TCP + UDP sockets (on smoltcp)
+    drivers/           UART, display (virtio-gpu or ramfb + fw_cfg), virtio (blk, gpu, input, net, snd, kgl, rng), USB (xHCI + HID), RTC, input events, panic screen; the Pi's mailbox, SD card, RP1, Ethernet (gem.rs) and LED
+    net/               network task: DHCP, DNS, HTTP client, TLS, ping, NTP, TCP + UDP sockets and loopback (on smoltcp)
     sound/             the one-voice sound system: tones, tunes and their notation, WAV decoding (wav.rs), the task feeding the sound device
     rand/              random numbers (ChaCha20, seeded by RNDR)
     crypto/            hashes, HMAC, AES-GCM for the crypto syscall; Argon2id for passwords (argon.rs)
     users.rs           user accounts (/.kos/users) and permissions
     klog.rs            kernel logging (the LOG filters)
     stats.rs           system-wide counters for the shell's `stats` command
-    module/            a kernel module descriptor (a stub; nothing uses it yet)
     test/              the in-kernel test suite (make test)
     assistant/         K-AI: loading the model, its tools, confirmations
     filesys/           fs_task server, FAT and SimpleFS backends
     shell/             the shell: line input, commands
     settings.rs        global settings (/.kos/settings) and the `settings` command
     ui/                compositor + window manager (wm.rs), apps/, drawing (gfx.rs), console mirror
-    k/                 the K compiler (lexer → parser → typecheck → IR → AArch64 → KBIN)
     std/               in-kernel std: locks, Rc/RefCell, hash map, channels, threads, io::{Read, Write}, net::{TcpStream, TcpListener, UdpSocket}
 userspace/
-  libc/                the C library: syscalls (sys.h), printf (print/print.h), canvases (canvas.h), maths (math.h), OpenGL (gl.h); libc.a and libc.dylib
+  libc/                the C library: standard C, POSIX, and KOS's own (sys.h, canvas.h, gl.h...); libc.a and libc.dylib (README.md is the index)
   ld/                  the dynamic linker, /.kos/lib/ld.so: loads libraries, relocates, dlopen
   prog/                programs; every .c / .s file here is built and put on the disk (lib/: their libraries)
   cmd/                 system commands, in /bin (pkg/: the package manager)
