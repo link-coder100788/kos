@@ -471,6 +471,7 @@ fn setting_range(s: &crate::settings::Setting) -> String {
         Kind::Number { min, max, unit, .. } => format!("{} to {}{}", min, max, unit),
         Kind::Offset => String::from("auto, or an offset like +01:00"),
         Kind::Text { .. } => String::from("any text"),
+        Kind::Font => format!("one of {}", crate::ui::font::available().join(", ")),
     }
 }
 

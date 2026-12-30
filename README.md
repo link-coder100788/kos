@@ -161,7 +161,10 @@ Idle cores also stop ticking (see "How it works"), which saves the most power.
 KOS boots into a desktop (1024x768 unless the settings say otherwise) with a Terminal open.
 
 - Click **KOS** in the taskbar for the menu: **Terminal**, **Browser**, **Programs**, **Task Manager**, **Paint**, **K-AI**, **Settings**, **About KOS**.
-- Windows overlap: click one to raise it, drag it by the title bar, close it with the red box. The blue box next to it rolls the window up to just its title bar; click it again, or the window's taskbar button, to unroll it. The taskbar has a button per window and the date and local time. Most windows (Terminal, Browser, Task Manager, Programs, Paint, images and videos) resize: drag any edge or corner, or maximize with the box between the other two, or by double-clicking the title bar. Dragging a maximized window by its title bar brings it back to its old size.
+- Windows overlap: click one to raise it, drag it by the title bar, close it with the red box (or Alt+F4). The title bar's other buttons, right to left: maximize (resizable windows), minimize (the line at the bottom: the window hides, leaving its taskbar button), and shade (rolls the window up to just its title bar; click it again, or the window's taskbar button, to unroll it). A taskbar button brings its window to the front, or minimizes it if it's in front already; a minimized window's is greyed. Most windows (Terminal, Browser, Task Manager, Programs, Paint, images and videos) resize: drag any edge or corner, or maximize with its button or by double-clicking the title bar. Dragging a maximized window by its title bar brings it back to its old size.
+- **Alt+Tab** (or Cmd+Tab, where the Mac lets it through, and Option+Tab on a Mac keyboard) switches windows: hold Alt and press Tab to step through them, most recently used first (Shift+Tab goes back, Esc cancels), and let go of Alt to bring that one to the front, minimized or not. Cmd+M minimizes the focused window.
+- **Copy and paste** go through one clipboard for the whole desktop. In text boxes (the Browser's address bar and forms, Settings, K-AI) Ctrl+C copies the box's text (K-AI's last answer if its box is empty) and Ctrl+V pastes; the Login window takes pastes only. In the Terminal, drag to select text, then Ctrl+Shift+C copies it and Ctrl+Shift+V or the middle button pastes it as if typed (plain Ctrl+C is still ^C). Cmd+C and Cmd+V (the Meta key) do the same everywhere, when QEMU passes the key through to KOS rather than keeping it for its own menus. Programs share it too: `edit`'s copies paste elsewhere, `clip` reads and writes it from the shell, and C programs have `clipboard_get` / `clipboard_set` (`sys.h`).
+- **Notifications** pop up in the top right for a few seconds (an urgent one stays until clicked; a click puts any away): when a program crashes, or when a program sends one (`notify` in `sys.h`, or `notify "Build done" "all tests passed"` in the shell). The bell left of the clock counts the ones that came since you last looked; click it for the last 30, and Clear to empty the list. The `notifications` setting makes them quiet or keeps them off the screen.
 - The keyboard goes to the focused window.
 - **Programs** lists the programs on the disk; click one to run it. Its output appears in the Terminal.
 - **Task Manager** lists every task: programs first, with how they were started, their CPU use over the last second and their heap, then the kernel's own tasks. A line under the title shows the GPU (with KOS's QEMU): open GL contexts, frames per second and how busy it is. Select a program and click **End task** (or press Delete) to kill it; its windows close with it.
@@ -181,6 +184,10 @@ KOS has one set of settings for the whole computer, not one per user, and anyone
 | `display.resolution` | The screen size: 800x600 to 1920x1200 (default 1024x768). Windows that no longer fit shrink and move onto the screen. |
 | `desktop.wallpaper` | dusk, ocean, forest, sunset or graphite |
 | `desktop.logo` | The big KOS on the desktop, on or off |
+| `font.ui` | The desktop's font, for window titles, menus, buttons and the Browser: a font in `/.kos/fonts` (default `DejaVuSans`), or `classic`, the original 8x8 bitmap font |
+| `font.mono` | The Terminal's font: a fixed-width one (default `DejaVuSansMono`), or `classic` |
+| `font.terminal_size` | The Terminal font's size, 9 to 28 pixels (default 13): the window keeps its size and fits more or fewer characters |
+| `notifications` | `on` (pop up with a sound), `quiet` (pop up silently) or `off` (only in the bell's list) |
 | `clock.format`, `clock.seconds`, `clock.date` | The taskbar clock: 24h or 12h, with or without seconds and the date |
 | `clock.utc_offset` | The time zone, like `+01:00`; `auto` takes the host's |
 | `mouse.double_click` | How fast (ms) a double click on a title bar has to be to maximize |
@@ -190,11 +197,13 @@ KOS has one set of settings for the whole computer, not one per user, and anyone
 | `net.dns` | `dhcp`, or up to 4 IPv4 DNS servers |
 | `power.cpu` | Raspberry Pi only: `ondemand`, `performance` or `powersave` (see Power) |
 
+Fonts are TrueType or OpenType files in `/.kos/fonts`: KOS comes with DejaVu Sans, Sans Bold, Sans Mono and Serif (the `fonts` package, under DejaVu's free licence, `DejaVu-LICENSE.txt` there), and any `.ttf` or `.otf` copied into the folder (as root, e.g. with `kos-mkdisk --put` or `curl`) shows up in the font settings by its file name. They're drawn anti-aliased by [fontdue](https://github.com/mooman219/fontdue) (`kernel/src/ui/font.rs`), each glyph rasterized once per size and cached. The desktop font is sized to fit the layouts made for the 8x8 font (13 pixels for normal text), so every window works with any font; text beyond ASCII (accents, Greek, Cyrillic, arrows, box drawing...) shows wherever the font has it. A font that won't load falls back to `classic`, with a warning in the log.
+
 They're kept in `/.kos/settings` as `name = value` lines. Root can edit the file and then run `settings reload`. Adding a setting means adding an entry to `ALL` in `kernel/src/settings.rs` and reading it with `settings::get` wherever it applies.
 
 ### The shell
 
-The shell runs on the serial console and in the Terminal window at the same time; type in either. Ctrl+C ends the program started with `run`, or at the prompt throws away the line you're typing; Ctrl+D on an empty line ends a program's typed input. A program can change that with termios (`tcsetattr`): turn off echo for a password, or read raw, getting each key as it's typed (arrow keys as VT100 escape sequences) and Ctrl+C as a byte if it turns off `ISIG`. The shell puts the console back to normal when the program ends. The Terminal window is a real terminal to such programs, as xterm would be: it follows the ANSI escape codes they draw with (moving the cursor anywhere on the screen, erasing, inserting and deleting characters and lines, colours and reverse video, hiding the cursor, and the alternate screen, which goes away when the program ends and gives back what was there), and its size is the window's (`TIOCGWINSZ`; resizing it sends SIGWINCH). So `erl` and `iex` have line editing and history, and full-screen programs like `vi` work. Text beyond ASCII shows as `?`, a column per character (the font is ASCII). `keys` shows what each key sends.
+The shell runs on the serial console and in the Terminal window at the same time; type in either. Ctrl+C ends the program started with `run`, or at the prompt throws away the line you're typing; Ctrl+D on an empty line ends a program's typed input. A program can change that with termios (`tcsetattr`): turn off echo for a password, or read raw, getting each key as it's typed (arrow keys as VT100 escape sequences) and Ctrl+C as a byte if it turns off `ISIG`. The shell puts the console back to normal when the program ends. The Terminal window is a real terminal to such programs, as xterm would be: it follows the ANSI escape codes they draw with (moving the cursor anywhere on the screen, erasing, inserting and deleting characters and lines, colours and reverse video, hiding the cursor, and the alternate screen, which goes away when the program ends and gives back what was there), and its size is the window's (`TIOCGWINSZ`; resizing it sends SIGWINCH). So `erl` and `iex` have line editing and history, and full-screen programs like `vi` work. Output is UTF-8: characters beyond ASCII show in the Terminal font (a column each), or as `?` in the classic one. `keys` shows what each key sends.
 
 Programs also get terminals of their own: a pseudo-terminal (`kernel/src/pty.rs`, `openpty`/`forkpty` in the libc) is a pair of descriptors, where what's written to the master is typed into the slave, through the same line discipline as the console's (echo, erase, `^W`, `^U`, `^D`, `^V`, and termios to change it), and what the slave writes comes out of the master. Processes have groups and sessions as on Unix: a program joins its starter's (the shell and desktop start each in new ones), a session leader takes a pty as its controlling terminal (`login_tty`), and `^C` / `^\` there send SIGINT / SIGQUIT to its foreground group. Closing the master hangs up: everything in the session gets SIGHUP. sshd gives each session one.
 
@@ -497,6 +506,9 @@ Under the library, a program talks to the kernel with `svc #n`, where `n` picks 
 | | 5 | id, pixels, count → 0 | `canvas_present` |
 | | 6 | id, event → 1 event, 0 none | `canvas_poll` |
 | | 7 | id → | `canvas_close` |
+| | 8 | text, len → 0; puts UTF-8 text (up to 1 MiB) on the desktop's clipboard | `clipboard_set` |
+| | 9 | buf, max → the clipboard's length (copies what fits) | `clipboard_get`, `clipboard_text` |
+| | 10 | title, len, body, len, flags (1: urgent) → its id; a notification from this program | `notify`, `notify_urgent` |
 | 7 time | 0 | ms → (sleeps) | `sleep_ms` |
 | | 1 | seconds → (sleeps) | `sleep_s` |
 | | 2 | → ms since boot | `uptime_ms` |
@@ -866,7 +878,9 @@ A command is one file, `userspace/cmd/<name>.<ext>`, or a folder, `userspace/cmd
 
 `vi [+N | +/pattern] [file]` (`userspace/cmd/vi.cpp`, in C++) is vi, in the Terminal (or over ssh): normal mode's moves (`w b e`, `f t ; ,`, `/ ? n N * #`, `%`, `{ }`, marks...), operators with any move or text object (`dw`, `c3w`, `ci(`, `da"`, `yap`, `>j`, `gUiw`), visual mode (`v`, `V`), registers (`"a`, appending with `"A`), counts, `.` to repeat, `u` and Ctrl+R with no limit, macros (`qa`...`q`, `@a`), Ctrl+A / Ctrl+X, and ex commands with ranges (`:w`, `:q`, `:e`, `:r`, `:%s/pat/rep/g` with `\1` and `&`, `:g/pat/d`, `:v`, `:m`, `:t`, `:norm`, `:set nu ai ic et ts= sw=`). Patterns are POSIX basic regular expressions, with `\<`, `\>`, `\+`, `\?` and `\|`. It redraws only the lines that change. The top of `vi.cpp` lists every command. With its input not a terminal it reads keys from it, as a script, which is how `make test` checks it.
 
-`edit` (`userspace/cmd/edit.c`) is a text editor in its own window: `edit [file]` (a new file is made when you save). Click to place the cursor, drag or double-click to select, scroll with the wheel. Ctrl+S saves, Ctrl+F finds (Enter again for the next match), Ctrl+G goes to a line, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+A selects all, Ctrl+X / Ctrl+C / Ctrl+V cut, copy and paste (the whole line when nothing is selected), and Ctrl+Q quits, asking first about unsaved changes. Programs' canvas windows get Ctrl+letter as 1-26 (`CANVAS_CTRL('s')`) and the mouse wheel as `CANVAS_SCROLL`.
+`edit` (`userspace/cmd/edit.c`) is a text editor in its own window: `edit [file]` (a new file is made when you save). Click to place the cursor, drag or double-click to select, scroll with the wheel. Ctrl+S saves, Ctrl+F finds (Enter again for the next match), Ctrl+G goes to a line, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+A selects all, Ctrl+X / Ctrl+C / Ctrl+V cut, copy and paste (the whole line when nothing is selected) through the desktop's clipboard, so text moves between it and the Terminal, the Browser and other windows, and Ctrl+Q quits, asking first about unsaved changes.
+
+`clip` (`userspace/cmd/clip.c`) is that clipboard in the shell, like macOS's `pbcopy` and `pbpaste`: `clip` prints it, `clip some words` copies them, `ls | clip -i` copies its input and `clip -c` empties it. `notify [-u] title [body...]` (`userspace/cmd/notify.c`) puts up a notification, like Linux's `notify-send` (`-u`: stays until clicked), say at the end of something long. Programs' canvas windows get Ctrl+letter as 1-26 (`CANVAS_CTRL('s')`) and the mouse wheel as `CANVAS_SCROLL`.
 
 ### Ports
 
@@ -984,7 +998,7 @@ kernel/
     filesys/           fs_task server, FAT and SimpleFS backends
     shell/             the shell: line input, commands
     settings.rs        global settings (/.kos/settings) and the `settings` command
-    ui/                compositor + window manager (wm.rs), apps/, drawing (gfx.rs), console mirror
+    ui/                compositor + window manager (wm.rs: windows, taskbar, Alt+Tab, notifications), apps/, drawing (gfx.rs), TrueType fonts (font.rs), the clipboard (window.rs), notifications (notify.rs), console mirror
     std/               in-kernel std: locks, Rc/RefCell, hash map, channels, threads, io::{Read, Write}, net::{TcpStream, TcpListener, UdpSocket}
 userspace/
   libc/                the C library: standard C, POSIX, and KOS's own (sys.h, canvas.h, gl.h...); libc.a and libc.dylib (README.md is the index)

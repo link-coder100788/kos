@@ -292,12 +292,14 @@ pub fn draw(s: &mut Surface, f: &Field, r: Rect, focused: bool, caret: bool) {
             s.rect_outline(r, outline);
             let text: String = match f.kind {
                 Kind::Text { password: true } => f.value.chars().map(|_| '*').collect(),
-                _ => f.label().chars().map(|c| if c.is_ascii() { c } else { '?' }).collect(),
+                _ => f.label().chars().map(super::page::ascii).collect(),
             };
             // Show the end of text too long for the box, as you type.
-            let room = ((r.w - 12) / GLYPH_W).max(0) as usize;
-            let skip = if f.is_text() { text.chars().count().saturating_sub(room) } else { 0 };
-            let shown: String = text.chars().skip(skip).take(room).collect();
+            let shown = if f.is_text() {
+                String::from(crate::ui::gfx::text_tail(&text, r.w - 12, 1, 2))
+            } else {
+                crate::ui::gfx::fit_text(&text, r.w - 20, 1, 2)
+            };
             let old_clip = s.clip;
             s.set_clip(r.inset(1).intersect(old_clip));
             let ty = r.y + (r.h - 16) / 2;

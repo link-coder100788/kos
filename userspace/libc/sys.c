@@ -222,6 +222,43 @@ long ui_poll_event(long id) {
     return (long)SVC(0x6, 3, id, 0, 0, 0);
 }
 
+long clipboard_set(const char* text, size_t len) {
+    return (long)SVC(0x6, 8, text, len, 0, 0);
+}
+
+long clipboard_get(char* buf, size_t max) {
+    return (long)SVC(0x6, 9, buf, max, 0, 0);
+}
+
+static long notify_with(const char* title, const char* body, long flags) {
+    if (!body) body = "";
+    return (long)KOS_SVC(0x6, 10, title, c_strlen(title), body, c_strlen(body), flags);
+}
+
+long notify(const char* title, const char* body) {
+    return notify_with(title, body, 0);
+}
+
+long notify_urgent(const char* title, const char* body) {
+    return notify_with(title, body, 1);
+}
+
+char* clipboard_text(void) {
+    // It may change between asking its size and copying it: try again.
+    for (;;) {
+        long n = clipboard_get(0, 0);
+        if (n < 0) return 0;
+        char* s = alloc((size_t)n + 1);
+        if (!s) return 0;
+        long got = clipboard_get(s, (size_t)n);
+        if (got == n) {
+            s[n] = 0;
+            return s;
+        }
+        free(s);
+    }
+}
+
 size_t mem_size(void* ptr) {
     struct __kos_aligned* h = __kos_aligned_header(ptr);
     if (h) return h->size;

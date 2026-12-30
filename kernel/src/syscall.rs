@@ -960,9 +960,15 @@ mod ui {
     pub const UI_CANVAS_PRESENT: u64 = 5;  // (id, pixels, count) -> 0, or u64::MAX
     pub const UI_CANVAS_POLL: u64 = 6;     // (id, *event) -> 1 event, 0 none, u64::MAX no such canvas
     pub const UI_CANVAS_CLOSE: u64 = 7;    // (id)
+    // The desktop's clipboard (ui/window.rs), shared with every window.
+    pub const UI_CLIPBOARD_SET: u64 = 8;   // (text, len) -> 0; UTF-8, up to 1 MiB
+    pub const UI_CLIPBOARD_GET: u64 = 9;   // (buf, max) -> the clipboard's length
+    // A notification on the desktop (ui/notify.rs), from the calling program.
+    pub const UI_NOTIFY: u64 = 10;         // (title, len, body, len, flags: 1 urgent) -> its id
 
     const_unique!(UI_CREATE_WINDOW, UI_CLOSE_WINDOW, UI_TEST_WINDOW, UI_POLL_EVENT,
-        UI_CANVAS_OPEN, UI_CANVAS_PRESENT, UI_CANVAS_POLL, UI_CANVAS_CLOSE);
+        UI_CANVAS_OPEN, UI_CANVAS_PRESENT, UI_CANVAS_POLL, UI_CANVAS_CLOSE, UI_CLIPBOARD_SET, UI_CLIPBOARD_GET,
+        UI_NOTIFY);
 }
 
 // typedef struct {
@@ -1140,6 +1146,41 @@ pub fn syscall_ui(frame: &mut SyscallContext) {
                 process::remove_window(id);
                 crate::ui::apps::canvas::close(id);
             }
+        }
+        ui::UI_CLIPBOARD_SET => {
+            frame[0] = match user_bytes(frame, frame[0], frame[1]) {
+                Some(bytes) if bytes.len() <= crate::ui::window::CLIPBOARD_MAX => match core::str::from_utf8(bytes) {
+                    Ok(text) => {
+                        crate::ui::window::set_clipboard(text);
+                        0
+                    }
+                    Err(_) => fail("the clipboard takes UTF-8 text"),
+                },
+                Some(_) => fail("too much for the clipboard (1 MiB at most)"),
+                None => fail("bad address"),
+            };
+        }
+        ui::UI_CLIPBOARD_GET => {
+            let text = crate::ui::window::clipboard();
+            frame[0] = copy_out(frame, frame[0], frame[1], text.as_bytes());
+        }
+        ui::UI_NOTIFY => {
+            let (Some(title), Some(body)) = (user_str(frame, frame[0], frame[1]), user_str(frame, frame[2], frame[3])) else {
+                frame[0] = fail("a notification is UTF-8 text");
+                return;
+            };
+            if title.trim().is_empty() {
+                frame[0] = fail("a notification needs a title");
+                return;
+            }
+            let mut name = [0u8; 12];
+            crate::scheduler::current_task_label(&mut name);
+            let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+            let from = core::str::from_utf8(&name[..len]).unwrap_or("a program");
+            frame[0] = match crate::ui::notify::post(from, title, body, frame[4] & 1 != 0) {
+                0 => fail("too many notifications waiting"),
+                id => id,
+            };
         }
         _ => { log::warn!("ui syscall: unknown sub-command {}", frame[16]); }
     }

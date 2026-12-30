@@ -54,11 +54,33 @@ pub trait App: Send {
 
     fn on_mouse(&mut self, _event: MouseEvent) -> bool { false }
 
+    /// The text to copy (Ctrl+C, Cmd+C; Ctrl+Shift+C in the Terminal):
+    /// what's selected, or None if nothing is.
+    fn copy(&mut self) -> Option<String> { None }
+
+    /// Inserts pasted text (Ctrl+V, Cmd+V). Returns whether the app took
+    /// it (and needs redrawing); if not, the key goes to `on_key`.
+    fn paste(&mut self, _text: &str) -> bool { false }
+
+    /// Whether plain Ctrl+C / Ctrl+V copy and paste. The Terminal and
+    /// programs' canvases say no: those keys are theirs (^C ends a
+    /// program), and they get Ctrl+Shift+C / V (or Cmd) instead.
+    fn ctrl_clipboard(&self) -> bool { true }
+
     /// Called about 30 times a second.
     fn tick(&mut self) -> bool { false }
 
     /// Called when the user closes the window.
     fn on_close(&mut self) {}
+}
+
+/// Pasted text made fit for a one-line text box: line breaks and tabs
+/// become spaces, other control characters go.
+pub fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .collect()
 }
 
 pub const BG: u32 = 0x00f0f0f0;

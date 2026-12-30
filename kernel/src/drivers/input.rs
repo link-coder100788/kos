@@ -25,6 +25,8 @@ pub enum Key {
     Shift,
     Ctrl,
     Alt,
+    /// The Windows / Command key.
+    Meta,
     CapsLock,
     /// A key with no mapping here: the raw Linux key code.
     Other(u16),
@@ -108,6 +110,7 @@ pub fn translate_key(code: u16, shift: bool, caps: bool) -> Key {
         29 | 97 => Key::Ctrl,
         42 | 54 => Key::Shift,
         56 | 100 => Key::Alt,
+        125 | 126 => Key::Meta,
         58 => Key::CapsLock,
         102 => Key::Home,
         103 => Key::Up,

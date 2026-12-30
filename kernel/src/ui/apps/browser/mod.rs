@@ -548,7 +548,7 @@ impl Browser {
     fn draw_source(&self, s: &mut Surface) {
         let (rows, content) = (self.rows(), self.content());
         for (row, line) in self.lines.iter().skip(self.scroll).take(rows).enumerate() {
-            s.draw_text(PAD, content.y + PAD / 2 + row as i32 * LINE_H, line, FG, 1, 2);
+            s.draw_mono(PAD, content.y + PAD / 2 + row as i32 * LINE_H, line, FG);
         }
         if self.lines.len() > rows {
             draw_scrollbar(s, content, rows as i32, self.lines.len() as i32, self.scroll as i32, self.max_scroll() as i32);
@@ -604,12 +604,11 @@ impl App for Browser {
         draw_button(s, FORWARD, ">", false);
         s.fill_rect(address, 0x00ffffff);
         s.rect_outline(address, if self.focus == Focus::Address { ACCENT } else { 0x008a8f99 });
-        let max_chars = ((address.w - 12) / GLYPH_W) as usize;
-        let count = self.address.chars().count();
-        let visible: String = self.address.chars().skip(count.saturating_sub(max_chars)).collect();
+        let address_text: String = self.address.chars().map(page::ascii).collect();
+        let visible = crate::ui::gfx::text_tail(&address_text, address.w - 12, 1, 2);
         let tx = address.x + 6;
         let ty = address.y + 5;
-        let text_w = s.draw_text(tx, ty, &visible, FG, 1, 2);
+        let text_w = s.draw_text(tx, ty, visible, FG, 1, 2);
         if self.caret_visible && self.focus == Focus::Address {
             s.fill_rect(Rect::new(tx + text_w + 1, ty, 2, 16), FG);
         }
@@ -637,10 +636,41 @@ impl App for Browser {
         let status = Rect::new(0, self.h - STATUS_H, self.w, STATUS_H);
         s.fill_rect(status, 0x00e4e6ea);
         s.fill_rect(Rect::new(0, status.y, self.w, 1), 0x00c0c4cc);
-        let max_chars = ((self.w - 2 * PAD) / GLYPH_W) as usize;
         let line = self.hover.as_deref().unwrap_or(&self.status);
-        let text: String = line.chars().map(page::ascii).take(max_chars).collect();
+        let text: String = line.chars().map(page::ascii).collect();
+        let text = crate::ui::gfx::fit_text(&text, self.w - 2 * PAD, 1, 2);
         s.draw_text(PAD, status.y + 4, &text, 0x00404040, 1, 2);
+    }
+
+    /// The address (when it has the keyboard), a text field's value, or
+    /// else the page's address.
+    fn copy(&mut self) -> Option<String> {
+        if let (Focus::Field(i), Some(page)) = (self.focus, &self.page) {
+            if let Some(f) = page.fields.get(i) {
+                if f.is_text() && !matches!(f.kind, Kind::Text { password: true }) {
+                    return Some(f.value.clone());
+                }
+            }
+        }
+        (!self.address.is_empty()).then(|| self.address.clone())
+    }
+
+    fn paste(&mut self, text: &str) -> bool {
+        let text = crate::ui::apps::one_line(text);
+        match self.focus {
+            Focus::Address => {
+                self.address += text.trim();
+                true
+            }
+            Focus::Field(i) => match self.page.as_mut().and_then(|p| p.fields.get_mut(i)) {
+                Some(f) if f.is_text() => {
+                    f.value += &text;
+                    true
+                }
+                _ => false,
+            },
+            Focus::Page => false,
+        }
     }
 
     fn on_key(&mut self, key: Key, ctrl: bool) -> bool {

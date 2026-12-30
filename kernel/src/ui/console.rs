@@ -12,7 +12,7 @@
 //! (J K), insert and delete characters (@ P) and lines (L M), colours and
 //! reverse video (m), showing and hiding the cursor (? 25 h/l), the
 //! alternate screen (? 1049 / 1047 / 47 h/l), and saving the cursor (ESC 7,
-//! ESC 8). Text beyond ASCII takes a column per character, shown as '?'.
+//! ESC 8). Text is UTF-8: each character takes one column (wide ones too).
 //!
 //! Writers never wait: printing happens from panics and interrupts, so if
 //! the buffer is busy the text only goes to the serial port.
@@ -35,7 +35,7 @@ pub const ATTR_REVERSE: Attr = 1 << 10;
 pub const ATTR_BOLD: Attr = 1 << 11;
 
 struct Console {
-    lines: [[u8; COLS]; ROWS],
+    lines: [[char; COLS]; ROWS],
     attrs: [[Attr; COLS]; ROWS],
     lens: [u8; ROWS],
     /// Ring index of the last line.
@@ -55,6 +55,9 @@ struct Console {
     private: bool,
     /// What characters written now look like.
     attr: Attr,
+    /// A UTF-8 character being put together: its value so far, and how
+    /// many more bytes it needs.
+    utf8: (u32, u8),
     /// The screen: the Terminal window's rows and columns.
     rows: usize,
     cols: usize,
@@ -95,7 +98,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 impl Console {
     const fn new() -> Self {
         Console {
-            lines: [[0; COLS]; ROWS],
+            lines: [['\0'; COLS]; ROWS],
             attrs: [[0; COLS]; ROWS],
             lens: [0; ROWS],
             current: 0,
@@ -108,6 +111,7 @@ impl Console {
             n_params: 0,
             private: false,
             attr: 0,
+            utf8: (0, 0),
             rows: DEFAULT_SIZE.0,
             cols: DEFAULT_SIZE.1,
             cursor_shown: true,
@@ -170,7 +174,7 @@ impl Console {
         if to >= len {
             self.lens[row] = from.min(len) as u8;
         } else if from < to {
-            self.lines[row][from..to].fill(b' ');
+            self.lines[row][from..to].fill(' ');
             self.attrs[row][from..to].fill(0);
         }
     }
@@ -356,7 +360,7 @@ impl Console {
                     let keep = (len + n).min(COLS) - self.col - n;
                     self.lines[row].copy_within(self.col..self.col + keep, self.col + n);
                     self.attrs[row].copy_within(self.col..self.col + keep, self.col + n);
-                    self.lines[row][self.col..self.col + n].fill(b' ');
+                    self.lines[row][self.col..self.col + n].fill(' ');
                     self.attrs[row][self.col..self.col + n].fill(0);
                     self.lens[row] = (self.col + n + keep) as u8;
                 }
@@ -367,7 +371,7 @@ impl Console {
     }
 
     /// Writes one character cell at the cursor.
-    fn put_char(&mut self, byte: u8) {
+    fn put_char(&mut self, c: char) {
         if self.col >= self.width() {
             self.newline();
         }
@@ -376,16 +380,29 @@ impl Console {
         // between.
         let len = self.lens[line] as usize;
         if self.col > len {
-            self.lines[line][len..self.col].fill(b' ');
+            self.lines[line][len..self.col].fill(' ');
             self.attrs[line][len..self.col].fill(0);
         }
-        self.lines[line][self.col] = byte;
+        self.lines[line][self.col] = c;
         self.attrs[line][self.col] = self.attr;
         self.col += 1;
         self.lens[line] = self.lens[line].max(self.col as u8);
     }
 
     fn put(&mut self, byte: u8) {
+        // The rest of a UTF-8 character.
+        if self.utf8.1 > 0 {
+            if byte & 0xc0 == 0x80 {
+                self.utf8 = (self.utf8.0 << 6 | (byte & 0x3f) as u32, self.utf8.1 - 1);
+                if self.utf8.1 == 0 {
+                    self.put_char(char::from_u32(self.utf8.0).unwrap_or('\u{fffd}'));
+                }
+                return;
+            }
+            // Cut short: show that, then take this byte afresh.
+            self.utf8 = (0, 0);
+            self.put_char('\u{fffd}');
+        }
         match self.esc {
             Esc::Start => {
                 self.esc = Esc::None;
@@ -443,13 +460,15 @@ impl Console {
             b'\t' => {
                 let to = ((self.col / 8 + 1) * 8).min(self.width());
                 while self.col < to {
-                    self.put_char(b' ');
+                    self.put_char(' ');
                 }
             }
-            0x20..=0x7e => self.put_char(byte),
-            // A UTF-8 character's first byte: one column (the font is
-            // ASCII). The bytes after it (0x80-0xbf) take none.
-            0xc0..=0xf7 => self.put_char(b'?'),
+            0x20..=0x7e => self.put_char(byte as char),
+            // A UTF-8 character's first byte.
+            0xc2..=0xdf => self.utf8 = ((byte & 0x1f) as u32, 1),
+            0xe0..=0xef => self.utf8 = ((byte & 0x0f) as u32, 2),
+            0xf0..=0xf4 => self.utf8 = ((byte & 0x07) as u32, 3),
+            0x80..=0xff => self.put_char('\u{fffd}'),
             _ => {}
         }
     }
@@ -496,7 +515,7 @@ pub struct Tail {
 
 /// Copies the last `out.len()` lines (oldest first) into `out`, with their
 /// characters' looks in `attrs` and lengths in `lens`.
-pub fn tail(out: &mut [[u8; COLS]], attrs: &mut [[Attr; COLS]], lens: &mut [usize]) -> Tail {
+pub fn tail(out: &mut [[char; COLS]], attrs: &mut [[Attr; COLS]], lens: &mut [usize]) -> Tail {
     let console = CONSOLE.lock();
     let n = out.len().min(console.count);
     for i in 0..n {
@@ -538,7 +557,7 @@ pub fn render_sized(bytes: &[u8], rows: usize, cols: usize) -> (alloc::vec::Vec<
     let lines = (0..c.count)
         .map(|i| {
             let line = (c.current + ROWS + 1 - c.count + i) % ROWS;
-            alloc::string::String::from_utf8_lossy(&c.lines[line][..c.lens[line] as usize]).into_owned()
+            c.lines[line][..c.lens[line] as usize].iter().collect::<alloc::string::String>()
         })
         .collect();
     (lines, c.count - 1 - c.up, c.col)

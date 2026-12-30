@@ -119,6 +119,12 @@ version = "0.6.0"
 default-features = false
 features = ["alloc", "password-hash"]
 
+# TrueType / OpenType fonts for the desktop (ui/font.rs), from /.kos/fonts.
+[dependencies.fontdue]
+version = "0.9.3"
+default-features = false
+features = ["hashbrown"]
+
 [features]
 test_exec = []
 test_alloc_overflow = []

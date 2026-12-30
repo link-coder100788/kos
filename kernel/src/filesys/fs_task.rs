@@ -24,6 +24,11 @@ static READY: AtomicBool = AtomicBool::new(false);
 static READY_WAIT: WaitQueue = WaitQueue::new();
 
 /// Blocks until fs_task has mounted the disk (or found there isn't one).
+/// Whether the file system is up (requests won't wait for it).
+pub fn is_ready() -> bool {
+    READY.load(Ordering::Acquire)
+}
+
 pub fn wait_until_ready() {
     READY_WAIT.wait_until(|| READY.load(Ordering::Acquire));
 }

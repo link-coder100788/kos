@@ -38,7 +38,7 @@ __KOS_BEGIN_C
 //    5   files          fs_write, fs_read, fs_list, fs_remove, fs_mkdir, fs_cwd,
 //                       fs_attrs, fs_chmod, fs_chown, fs_chdir, fs_stat,
 //                       fs_rename
-//    6   windows        ui_*, canvas_*
+//    6   windows        ui_*, canvas_*, clipboard_*
 //    7   time           sleep_ms, sleep_s, uptime_ms, unix_time, utc_offset
 //    8   dump           dump
 //    9   yield          yield
@@ -461,6 +461,26 @@ long ui_poll_event(long id) __KOS_NOTHROW;
 
 // Opens the kernel's built-in test window. Returns its id.
 long ui_test_window(void) __KOS_NOTHROW;
+
+// The desktop's clipboard, shared by every window: what's copied in the
+// Terminal, the Browser, a text box or another program can be pasted here,
+// and the other way round. Text is UTF-8, up to 1 MiB.
+//
+// Puts len bytes of text on the clipboard. 0, or -1 (last_error says why).
+long clipboard_set(const char* text, size_t len) __KOS_NOTHROW;
+// Copies up to max bytes of the clipboard into buf (not NUL-terminated),
+// and returns its whole length: pass max 0 to ask how big it is.
+long clipboard_get(char* buf, size_t max) __KOS_NOTHROW;
+// The clipboard as a NUL-terminated string from malloc (free it), or NULL.
+char* clipboard_text(void) __KOS_NOTHROW;
+
+// Notifications: a title and a body (either may be several words; the body
+// may be "") that pop up in the desktop's corner for a few seconds and stay
+// in the list behind the taskbar's bell, marked as from this program.
+// notify_urgent's stays up until clicked. Returns its id, or -1
+// (last_error says why: no title, or too many waiting).
+long notify(const char* title, const char* body) __KOS_NOTHROW;
+long notify_urgent(const char* title, const char* body) __KOS_NOTHROW;
 
 // ---- the system ------------------------------------------------------------------
 

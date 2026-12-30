@@ -91,3 +91,25 @@ pub(crate) fn take_requests() -> VecDeque<Request> {
 pub(crate) fn has_requests() -> bool {
     !REQUESTS.lock().is_empty()
 }
+
+/// The clipboard: text copied in any window (or by a program, window
+/// syscall 8) for pasting in any other. One for the whole desktop.
+static CLIPBOARD: IrqMutex<String> = IrqMutex::new(String::new());
+
+/// The most text the clipboard holds.
+pub const CLIPBOARD_MAX: usize = 1 << 20;
+
+/// What's on the clipboard.
+pub fn clipboard() -> String {
+    CLIPBOARD.lock().clone()
+}
+
+/// Puts `text` on the clipboard (cut to `CLIPBOARD_MAX` bytes, at a
+/// character's edge).
+pub fn set_clipboard(text: &str) {
+    let mut end = text.len().min(CLIPBOARD_MAX);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    *CLIPBOARD.lock() = String::from(&text[..end]);
+}

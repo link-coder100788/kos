@@ -97,6 +97,22 @@ impl App for Login {
         s.draw_text(20, H - 26, "Or log in at the console. Tab: next field", MUTED, 1, 1);
     }
 
+    fn paste(&mut self, text: &str) -> bool {
+        if self.checking.is_some() {
+            return false;
+        }
+        let field = match self.field {
+            Field::Name => &mut self.name,
+            Field::Password => &mut self.password,
+        };
+        for c in crate::ui::apps::one_line(text).chars().filter(|c| (' '..='~').contains(c)) {
+            if field.len() < 64 {
+                field.push(c);
+            }
+        }
+        true
+    }
+
     fn on_key(&mut self, key: Key, _ctrl: bool) -> bool {
         if self.checking.is_some() {
             return false;

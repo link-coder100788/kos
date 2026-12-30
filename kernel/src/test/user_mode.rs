@@ -2303,12 +2303,15 @@ fn test_terminal_follows_escape_codes() {
     assert_eq!(lines, ["abc", "d", "", ""]);
     assert_eq!((row, col), (1, 1));
     // Lines wrap at the screen's width; colours and the cursor's showing
-    // aren't text; a character beyond ASCII is one column.
+    // aren't text; a character beyond ASCII (UTF-8) is itself, in one
+    // column, and a broken one is U+FFFD.
     let (lines, _, _) = render_sized(b"abcdefgh", 5, 4);
     assert_eq!(lines, ["abcd", "efgh"]);
-    let (lines, row, col) = render_sized("\x1b[?25l\x1b[1;31mr\u{e9}d\x1b[0m\x1b[?25h".as_bytes(), 5, 20);
-    assert_eq!(lines, ["r?d"]);
-    assert_eq!((row, col), (0, 3));
+    let (lines, row, col) = render_sized("\x1b[?25l\x1b[1;31mr\u{e9}d\x1b[0m\x1b[?25h \u{2192}\u{1f600}".as_bytes(), 5, 20);
+    assert_eq!(lines, ["r\u{e9}d \u{2192}\u{1f600}"]);
+    assert_eq!((row, col), (0, 6));
+    let (lines, _, _) = render_sized(b"a\xc3b\xff", 5, 20);
+    assert_eq!(lines, ["a\u{fffd}b\u{fffd}"]);
 }
 
 /// vi (userspace/cmd/vi.cpp), run with its keys from a script: editing

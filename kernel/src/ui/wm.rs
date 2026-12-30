@@ -4,8 +4,15 @@
 //! buffer, then copies just the changed region ("damage") to the screen.
 //! The mouse cursor is drawn straight onto the screen on top of that, so
 //! moving it only costs a couple of small copies.
+//!
+//! Keyboard shortcuts it keeps for itself: Alt+Tab (or Cmd+Tab) switches
+//! windows, most recently used first (Shift goes back; letting go of Alt
+//! picks one); Alt+F4 closes the focused window and Cmd+M minimizes it;
+//! Ctrl+C / Ctrl+V (Ctrl+Shift or Cmd in the Terminal) copy and paste
+//! through the apps' `copy` and `paste`.
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -13,7 +20,8 @@ use crate::arch::timer;
 use crate::drivers::input::{InputEvent, Key, MouseButton};
 use crate::drivers::display;
 use crate::ui::apps::{self, App, MouseEvent};
-use crate::ui::gfx::{rgb, text_width, Rect, Surface};
+use crate::ui::gfx::{fit_text, rgb, text_width, text_width_sized, Rect, Surface};
+use crate::ui::notify::{self, Notification};
 use crate::ui::window::{Request, WindowId};
 
 const TITLE_H: i32 = 24;
@@ -27,6 +35,22 @@ const GRAB: i32 = 4;
 /// Along an edge, this close to a corner grabs the corner.
 const CORNER: i32 = 14;
 const MENU_ITEM_H: i32 = 30;
+/// The Alt+Tab switcher: its width and each window's row.
+const SWITCHER_W: i32 = 380;
+const SWITCHER_ROW_H: i32 = 30;
+/// Linux's key code for F4 (`Key::Other`).
+const KEY_F4: u16 = 62;
+/// Notification pop-ups ("toasts"): their width, how many show at once,
+/// and how long one stays (an urgent one stays until clicked).
+const TOAST_W: i32 = 320;
+const TOASTS_MAX: usize = 4;
+const TOAST_MS: u64 = 6000;
+/// Lines of a notification's text a toast shows.
+const TOAST_LINES: usize = 3;
+/// Notifications the list behind the bell keeps.
+const NOTES_MAX: usize = 30;
+const PANEL_W: i32 = 360;
+const PANEL_ROW_H: i32 = 58;
 
 // The screen's size follows the display's mode (see `Wm::apply_settings`).
 fn screen_w() -> i32 { display::width() as i32 }
@@ -149,6 +173,8 @@ struct Window {
     resizable: bool,
     /// While maximized: the frame to go back to.
     restore: Option<Rect>,
+    /// Hidden, with just its taskbar button left.
+    minimized: bool,
 }
 
 impl Window {
@@ -179,10 +205,21 @@ impl Window {
         self.close_box().offset(-CLOSE_SIZE - 4, 0)
     }
 
-    /// The button that rolls the window up to its title bar and back.
-    fn shade_box(&self) -> Rect {
+    /// The button that hides the window, leaving its taskbar button.
+    fn minimize_box(&self) -> Rect {
         let buttons = if self.resizable { 2 } else { 1 };
         self.close_box().offset(-(CLOSE_SIZE + 4) * buttons, 0)
+    }
+
+    /// The button that rolls the window up to its title bar and back.
+    fn shade_box(&self) -> Rect {
+        let buttons = if self.resizable { 3 } else { 2 };
+        self.close_box().offset(-(CLOSE_SIZE + 4) * buttons, 0)
+    }
+
+    /// How many buttons its title bar has.
+    fn buttons(&self) -> i32 {
+        if self.resizable { 4 } else { 3 }
     }
 
     /// Which edges (if any) of the window's frame (x, y) is close enough to
@@ -213,7 +250,7 @@ impl Window {
     fn min_frame(&self) -> (i32, i32) {
         let (w, h) = self.app.min_size();
         // Room for the title and its buttons, whatever the app says.
-        (w.max(4 * CLOSE_SIZE + 60) + 2 * BORDER, h.max(0) + TITLE_H + 2 * BORDER)
+        (w.max(5 * (CLOSE_SIZE + 4) + 60) + 2 * BORDER, h.max(0) + TITLE_H + 2 * BORDER)
     }
 
     fn redraw_content(&mut self) {
@@ -251,6 +288,22 @@ pub struct Wm {
     cascade: i32,
     /// `settings::generation()` when the desktop last applied them.
     settings_seen: u32,
+    /// Modifier keys held now.
+    alt: bool,
+    meta: bool,
+    shift: bool,
+    /// Window ids, the most recently focused first (for Alt+Tab).
+    recent: Vec<WindowId>,
+    /// While Alt+Tab is held: which of `recent` is picked.
+    switcher: Option<usize>,
+    /// Notifications on screen, and when each came up.
+    toasts: Vec<(Notification, u64)>,
+    /// Every notification lately, newest first, and how many came since
+    /// the list was last looked at.
+    notes: VecDeque<Notification>,
+    unread: usize,
+    /// The list is open (the bell was clicked).
+    panel_open: bool,
 }
 
 fn draw_background(s: &mut Surface) {
@@ -292,6 +345,7 @@ fn clock_text() -> String {
 
 impl Wm {
     pub fn new() -> Self {
+        crate::ui::font::apply_settings();
         let mut background = Surface::new(screen_w(), screen_h(), 0);
         draw_background(&mut background);
         Self {
@@ -314,6 +368,15 @@ impl Wm {
             clock_second: u64::MAX,
             cascade: 0,
             settings_seen: crate::settings::generation(),
+            alt: false,
+            meta: false,
+            shift: false,
+            recent: Vec::new(),
+            switcher: None,
+            toasts: Vec::new(),
+            notes: VecDeque::new(),
+            unread: 0,
+            panel_open: false,
         }
     }
 
@@ -361,6 +424,7 @@ impl Wm {
         let resizable = app.resizable();
         let mut window = Window {
             id, title: app.title(), x, y, surface: Surface::new(w, h, apps::BG), app, shaded: false, resizable, restore: None,
+            minimized: false,
         };
         window.redraw_content();
         self.damage(window.frame());
@@ -375,24 +439,43 @@ impl Wm {
         log::debug!("close window {} '{}'", id, window.title);
         window.app.on_close();
         self.taskbar.retain(|&t| t != id);
-        self.damage(window.frame());
+        self.recent.retain(|&t| t != id);
+        if window.minimized {
+            self.damage(taskbar());
+        } else {
+            self.damage(window.frame());
+        }
         self.damage(taskbar());
+        if self.switcher.is_some() {
+            self.end_switcher(false);
+        }
         if self.focused == Some(id) {
             self.focused = None;
-            if let Some(top) = self.windows.last() {
-                let top = top.id;
-                self.focus(top);
-            }
+            self.focus_top();
         }
         if self.capture == Some(id) { self.capture = None; }
         if matches!(self.dragging, Some((d, _, _)) if d == id) { self.dragging = None; }
         if matches!(self.resizing, Some((r, ..)) if r == id) { self.resizing = None; }
     }
 
-    /// Raises a window to the top and gives it the keyboard.
+    /// Gives the keyboard to the topmost window that isn't minimized.
+    fn focus_top(&mut self) {
+        if let Some(top) = self.windows.iter().rev().find(|w| !w.minimized).map(|w| w.id) {
+            self.focus(top);
+        }
+    }
+
+    /// Raises a window to the top (bringing it back if it was minimized)
+    /// and gives it the keyboard.
     fn focus(&mut self, id: WindowId) {
         let Some(i) = self.index_of(id) else { return };
-        let window = self.windows.remove(i);
+        let mut window = self.windows.remove(i);
+        if window.minimized {
+            window.minimized = false;
+            log::trace!("restore window {} '{}'", id, window.title);
+        }
+        self.recent.retain(|&r| r != id);
+        self.recent.insert(0, id);
         self.damage(window.frame());
         if let Some(old) = self.focused.and_then(|f| self.index_of(f)) {
             let frame = self.windows[old].frame();
@@ -404,6 +487,27 @@ impl Wm {
         self.windows.push(window);
         self.focused = Some(id);
         self.damage(taskbar());
+    }
+
+    /// Hides window `i`, leaving its taskbar button; the keyboard goes to
+    /// the next window down.
+    fn minimize(&mut self, i: usize) {
+        let window = &mut self.windows[i];
+        if window.minimized {
+            return;
+        }
+        window.minimized = true;
+        let (id, frame) = (window.id, window.frame());
+        log::trace!("minimize window {} '{}'", id, window.title);
+        self.damage(frame);
+        self.damage(taskbar());
+        if self.capture == Some(id) { self.capture = None; }
+        if matches!(self.dragging, Some((d, _, _)) if d == id) { self.dragging = None; }
+        if matches!(self.resizing, Some((r, ..)) if r == id) { self.resizing = None; }
+        if self.focused == Some(id) {
+            self.focused = None;
+            self.focus_top();
+        }
     }
 
     fn toggle_shade(&mut self, i: usize) {
@@ -462,14 +566,14 @@ impl Wm {
     }
 
     fn window_at(&self, x: i32, y: i32) -> Option<usize> {
-        self.windows.iter().rposition(|w| w.frame().contains(x, y))
+        self.windows.iter().rposition(|w| !w.minimized && w.frame().contains(x, y))
     }
 
     /// The window the mouse is on, and the edges it would grab there. Just
     /// outside a resizable window's border still counts as on it, unless
     /// another window is on top there.
     fn hit(&self, x: i32, y: i32) -> Option<(usize, u8)> {
-        let i = self.windows.iter().rposition(|w| w.frame().contains(x, y) || w.edges_at(x, y) != 0)?;
+        let i = self.windows.iter().rposition(|w| !w.minimized && (w.frame().contains(x, y) || w.edges_at(x, y) != 0))?;
         Some((i, self.windows[i].edges_at(x, y)))
     }
 
@@ -494,16 +598,167 @@ impl Wm {
                     self.send_mouse(i, MouseEvent::Scroll(clicks));
                 }
             }
-            InputEvent::Key { key, pressed: true, ctrl } => {
-                if key == Key::Escape && self.menu_open {
-                    self.set_menu(false);
-                } else if let Some(i) = self.focused.and_then(|f| self.index_of(f)) {
-                    if self.windows[i].app.on_key(key, ctrl) {
-                        self.redraw_window(i);
+            InputEvent::Key { key, pressed: true, ctrl } => self.key_down(key, ctrl),
+            InputEvent::Key { key, pressed: false, .. } => match key {
+                Key::Alt => {
+                    self.alt = false;
+                    if !self.meta { self.end_switcher(true); }
+                }
+                Key::Meta => {
+                    self.meta = false;
+                    if !self.alt { self.end_switcher(true); }
+                }
+                Key::Shift => self.shift = false,
+                _ => {}
+            },
+        }
+    }
+
+    fn key_down(&mut self, key: Key, ctrl: bool) {
+        match key {
+            Key::Alt => self.alt = true,
+            Key::Meta => self.meta = true,
+            Key::Shift => self.shift = true,
+            _ => {}
+        }
+        // Alt+Tab / Cmd+Tab: through the windows, most recent first.
+        if key == Key::Tab && (self.alt || self.meta) {
+            self.step_switcher(!self.shift);
+            return;
+        }
+        if self.switcher.is_some() {
+            match key {
+                Key::Escape => self.end_switcher(false),
+                Key::Left | Key::Up => self.step_switcher(false),
+                Key::Right | Key::Down => self.step_switcher(true),
+                Key::Enter => self.end_switcher(true),
+                _ => {}
+            }
+            return;
+        }
+        if key == Key::Escape && self.menu_open {
+            self.set_menu(false);
+            return;
+        }
+        let Some(i) = self.focused.and_then(|f| self.index_of(f)) else { return };
+        match key {
+            Key::Other(KEY_F4) if self.alt => {
+                let id = self.windows[i].id;
+                self.close(id);
+                return;
+            }
+            Key::Char('m' | 'M') if self.meta => {
+                self.minimize(i);
+                return;
+            }
+            Key::Char(c) if self.clipboard_key(i, c, ctrl) => return,
+            // Other Cmd shortcuts aren't typing.
+            Key::Char(_) if self.meta => return,
+            _ => {}
+        }
+        if self.windows[i].app.on_key(key, ctrl) {
+            self.redraw_window(i);
+        }
+    }
+
+    /// Copy (C) or paste (V) for window `i`, if `c` with the modifiers
+    /// held asks for it: Cmd or Ctrl+Shift always, plain Ctrl where the app
+    /// wants it. Returns whether the key was used up.
+    fn clipboard_key(&mut self, i: usize, c: char, ctrl: bool) -> bool {
+        let wanted = self.meta || (ctrl && (c.is_ascii_uppercase() || self.windows[i].app.ctrl_clipboard()));
+        if !wanted {
+            return false;
+        }
+        match c.to_ascii_lowercase() {
+            'c' => match self.windows[i].app.copy() {
+                Some(text) => {
+                    crate::ui::window::set_clipboard(&text);
+                    true
+                }
+                // Nothing to copy: Cmd and Ctrl+Shift still use the key up.
+                None => self.meta || c.is_ascii_uppercase(),
+            },
+            'v' => {
+                let text = crate::ui::window::clipboard();
+                if !text.is_empty() && self.windows[i].app.paste(&text) {
+                    self.redraw_window(i);
+                    true
+                } else {
+                    self.meta || c.is_ascii_uppercase()
+                }
+            }
+            _ => false,
+        }
+    }
+
+    // ---- Alt+Tab -----------------------------------------------------------
+
+    /// Where the switcher goes: the middle of the screen, a row a window.
+    fn switcher_rect(&self) -> Rect {
+        let h = 44 + self.recent.len() as i32 * SWITCHER_ROW_H + 10;
+        Rect::new((screen_w() - SWITCHER_W) / 2, (work_area().h - h) / 2, SWITCHER_W, h)
+    }
+
+    /// Opens the switcher on the window after the focused one, or moves its
+    /// pick on (or back).
+    fn step_switcher(&mut self, forward: bool) {
+        let n = self.recent.len();
+        if n == 0 {
+            return;
+        }
+        if self.menu_open {
+            self.set_menu(false);
+        }
+        let next = match self.switcher {
+            // Window 0 is the one in front, unless it's minimized or nothing
+            // has the keyboard: then it's the one to go to.
+            None if self.focused != Some(self.recent[0]) => 0,
+            None => if forward { 1 % n } else { n - 1 },
+            Some(at) if forward => (at + 1) % n,
+            Some(at) => (at + n - 1) % n,
+        };
+        self.switcher = Some(next);
+        self.damage(self.switcher_rect());
+    }
+
+    /// Closes the switcher, going to the window picked if `go`.
+    fn end_switcher(&mut self, go: bool) {
+        let Some(at) = self.switcher.take() else { return };
+        self.damage(self.switcher_rect());
+        if go {
+            if let Some(&id) = self.recent.get(at) {
+                self.focus(id);
+                if let Some(i) = self.index_of(id) {
+                    if self.windows[i].shaded {
+                        self.toggle_shade(i);
                     }
                 }
             }
-            InputEvent::Key { .. } => {}
+        }
+    }
+
+    fn draw_switcher(&mut self, picked: usize) {
+        let r = self.switcher_rect();
+        let titles: Vec<(String, bool)> = self.recent.iter()
+            .filter_map(|&id| self.windows.iter().find(|w| w.id == id))
+            .map(|w| (w.title.clone(), w.minimized))
+            .collect();
+        let s = &mut self.back;
+        s.fill_rect(r, rgb(0x24, 0x28, 0x32));
+        s.rect_outline(r, rgb(0x5a, 0x60, 0x70));
+        s.draw_text(r.x + 14, r.y + 12, "Switch to", rgb(0xa0, 0xa8, 0xb8), 1, 2);
+        for (i, (title, minimized)) in titles.iter().enumerate() {
+            let row = Rect::new(r.x + 8, r.y + 40 + i as i32 * SWITCHER_ROW_H, r.w - 16, SWITCHER_ROW_H - 2);
+            if i == picked {
+                s.fill_rect(row, apps::ACCENT);
+            }
+            let note = if *minimized { "  (minimized)" } else { "" };
+            let room = row.w - 20 - text_width(note, 1);
+            let title = crate::ui::gfx::fit_text(title, room, 1, 2);
+            let w = s.draw_text(row.x + 10, row.y + 7, &title, 0x00ffffff, 1, 2);
+            if *minimized {
+                s.draw_text(row.x + 10 + w, row.y + 7, note, rgb(0xb0, 0xb8, 0xc8), 1, 2);
+            }
         }
     }
 
@@ -562,6 +817,29 @@ impl Wm {
     }
 
     fn mouse_down(&mut self, x: i32, y: i32, button: MouseButton) {
+        if self.panel_open {
+            if self.panel_clear().contains(x, y) {
+                self.notes.clear();
+                self.damage(self.panel_rect());
+                return;
+            }
+            if self.panel_rect().contains(x, y) {
+                return;
+            }
+            self.set_panel(false);
+            if self.bell().contains(x, y) {
+                return;
+            }
+        }
+        // A click on a notification puts it away.
+        if let Some(i) = self.toast_rects().iter().position(|r| r.contains(x, y)) {
+            self.dismiss_toast(i);
+            return;
+        }
+        if self.bell().contains(x, y) {
+            self.set_panel(true);
+            return;
+        }
         if self.menu_open {
             let item = self.menu_item_at(x, y);
             self.set_menu(false);
@@ -580,11 +858,17 @@ impl Wm {
                     self.set_menu(true);
                 }
             } else if let Some(i) = self.task_button_at(x, y) {
+                // The window in front minimizes; any other comes to the front.
                 let id = self.taskbar[i];
-                self.focus(id);
-                let top = self.windows.len() - 1;
-                if self.windows[top].shaded {
-                    self.toggle_shade(top);
+                let Some(w) = self.index_of(id) else { return };
+                if self.focused == Some(id) && !self.windows[w].minimized {
+                    self.minimize(w);
+                } else {
+                    self.focus(id);
+                    let top = self.windows.len() - 1;
+                    if self.windows[top].shaded {
+                        self.toggle_shade(top);
+                    }
                 }
             }
             return;
@@ -606,6 +890,8 @@ impl Wm {
             self.close(id);
         } else if window.resizable && window.maximize_box().contains(x, y) {
             self.toggle_maximize(i);
+        } else if window.minimize_box().contains(x, y) {
+            self.minimize(i);
         } else if window.shade_box().contains(x, y) {
             self.toggle_shade(i);
         } else if edges != 0 && button == MouseButton::Left {
@@ -681,6 +967,7 @@ impl Wm {
     }
 
     fn draw_taskbar(&mut self) {
+        let bell_x = self.bell().x;
         let s = &mut self.back;
         s.fill_gradient(taskbar(), rgb(0x2a, 0x2e, 0x38), rgb(0x16, 0x18, 0x1e));
         s.fill_rect(Rect::new(0, taskbar().y, screen_w(), 1), rgb(0x50, 0x56, 0x64));
@@ -690,17 +977,201 @@ impl Wm {
         for (i, &id) in self.taskbar.iter().enumerate() {
             let Some(w) = self.windows.iter().find(|w| w.id == id) else { continue };
             let r = Rect::new(start_button().right() + 8 + i as i32 * (TASK_BUTTON_W + 4), start_button().y, TASK_BUTTON_W, start_button().h);
-            // Leave room for the clock at the right.
-            if r.right() > screen_w() - 160 { break; }
+            // Leave room for the bell and the clock at the right.
+            if r.right() > bell_x - 8 { break; }
             let focused = self.focused == Some(w.id);
             s.fill_rect(r, if focused { rgb(0x4a, 0x50, 0x60) } else { rgb(0x32, 0x36, 0x40) });
             s.rect_outline(r, rgb(0x5a, 0x60, 0x70));
-            let max_chars = ((TASK_BUTTON_W - 16) / 8) as usize;
-            let title: String = w.title.chars().take(max_chars).collect();
-            s.draw_text(r.x + 8, r.y + 4, &title, 0x00ffffff, 1, 2);
+            let title = crate::ui::gfx::fit_text(&w.title, TASK_BUTTON_W - 16, 1, 2);
+            let color = if w.minimized { rgb(0x98, 0x9e, 0xac) } else { 0x00ffffff };
+            s.draw_text(r.x + 8, r.y + 4, &title, color, 1, 2);
         }
         let clock = clock_text();
         s.draw_text(screen_w() - text_width(&clock, 1) - 12, start_button().y + 4, &clock, rgb(0xd0, 0xd4, 0xdc), 1, 2);
+        self.draw_bell();
+    }
+
+    // ---- notifications -----------------------------------------------------
+
+    /// Takes new notifications and puts away toasts whose time is up.
+    fn notifications(&mut self) {
+        let before = self.toasts_area();
+        let mode = crate::settings::get("notifications");
+        let mut changed = false;
+        for n in notify::take() {
+            changed = true;
+            self.notes.push_front(n.clone());
+            self.notes.truncate(NOTES_MAX);
+            if self.panel_open {
+                self.damage(self.panel_rect());
+            } else {
+                self.unread += 1;
+            }
+            if mode != "off" {
+                if mode == "on" {
+                    crate::sound::ui_beep();
+                }
+                self.toasts.insert(0, (n, timer::uptime_ms()));
+                self.toasts.truncate(TOASTS_MAX);
+            }
+        }
+        let now = timer::uptime_ms();
+        let count = self.toasts.len();
+        self.toasts.retain(|(n, at)| n.urgent || now - at < TOAST_MS);
+        if changed || self.toasts.len() != count {
+            self.damage(before.union(self.toasts_area()));
+            self.damage(self.bell());
+        }
+    }
+
+    /// The lines of `text` that fit `width` pixels, word by word (at most
+    /// `max`, the last cut short with "...").
+    fn wrap(text: &str, width: i32, max: usize) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let candidate = if line.is_empty() { String::from(word) } else { format!("{} {}", line, word) };
+            if text_width_sized(&candidate, 1, 2) <= width || line.is_empty() {
+                line = candidate;
+            } else {
+                lines.push(core::mem::replace(&mut line, String::from(word)));
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+        if lines.len() > max {
+            lines.truncate(max);
+            let last = lines[max - 1].clone() + " ...";
+            lines[max - 1] = fit_text(&last, width, 1, 2);
+        }
+        lines.iter().map(|l| fit_text(l, width, 1, 2)).collect()
+    }
+
+    fn toast_height(n: &Notification) -> i32 {
+        let lines = Self::wrap(&n.body, TOAST_W - 28, TOAST_LINES).len() as i32;
+        30 + lines * 18 + 10
+    }
+
+    /// Where each toast is, newest at the top right.
+    fn toast_rects(&self) -> Vec<Rect> {
+        let mut y = 10;
+        self.toasts.iter().map(|(n, _)| {
+            let h = Self::toast_height(n);
+            let r = Rect::new(screen_w() - TOAST_W - 10, y, TOAST_W, h);
+            y += h + 8;
+            r
+        }).collect()
+    }
+
+    fn toasts_area(&self) -> Rect {
+        self.toast_rects().iter().fold(Rect::EMPTY, |a, r| a.union(*r))
+    }
+
+    fn dismiss_toast(&mut self, i: usize) {
+        let before = self.toasts_area();
+        self.toasts.remove(i);
+        self.damage(before);
+    }
+
+    fn draw_toasts(&mut self) {
+        let rects = self.toast_rects();
+        let s = &mut self.back;
+        for ((n, _), r) in self.toasts.iter().zip(rects) {
+            s.fill_rect(r, rgb(0x26, 0x2a, 0x34));
+            s.rect_outline(r, rgb(0x50, 0x56, 0x64));
+            s.fill_rect(Rect::new(r.x, r.y, 4, r.h), if n.urgent { rgb(0xd0, 0x6a, 0x40) } else { apps::ACCENT });
+            let meta = if n.time.is_empty() { n.from.clone() } else { format!("{}  {}", n.from, n.time) };
+            let meta_w = text_width_sized(&meta, 1, 1);
+            s.draw_text(r.right() - 10 - meta_w, r.y + 10, &meta, rgb(0x90, 0x98, 0xa8), 1, 1);
+            let title = fit_text(&n.title, r.w - 34 - meta_w, 1, 2);
+            s.draw_text(r.x + 14, r.y + 7, &title, 0x00ffffff, 1, 2);
+            for (i, line) in Self::wrap(&n.body, TOAST_W - 28, TOAST_LINES).iter().enumerate() {
+                s.draw_text(r.x + 14, r.y + 30 + i as i32 * 18, line, rgb(0xc8, 0xcc, 0xd4), 1, 2);
+            }
+        }
+    }
+
+    /// The bell in the taskbar, left of the clock: opens the list.
+    fn bell(&self) -> Rect {
+        let clock_x = screen_w() - text_width(&clock_text(), 1) - 12;
+        Rect::new(clock_x - 40, start_button().y, 30, start_button().h)
+    }
+
+    fn draw_bell(&mut self) {
+        let r = self.bell();
+        let s = &mut self.back;
+        if self.panel_open {
+            s.fill_rect(r, rgb(0x4a, 0x50, 0x60));
+        }
+        let color = rgb(0xd0, 0xd4, 0xdc);
+        let (cx, top) = (r.x + r.w / 2, r.y + 5);
+        // A bell: a knob, a dome widening down, a rim and a clapper.
+        s.fill_rect(Rect::new(cx - 1, top, 2, 2), color);
+        for row in 0..9 {
+            let half = 3 + row / 3;
+            s.fill_rect(Rect::new(cx - half, top + 2 + row, 2 * half, 1), color);
+        }
+        s.fill_rect(Rect::new(cx - 7, top + 11, 14, 2), color);
+        s.fill_rect(Rect::new(cx - 2, top + 14, 4, 2), color);
+        if self.unread > 0 {
+            let label = if self.unread > 9 { String::from("9+") } else { format!("{}", self.unread) };
+            let w = text_width_sized(&label, 1, 1).max(8) + 6;
+            let badge = Rect::new(r.right() - w + 2, r.y, w, 13);
+            s.fill_rect(badge, rgb(0xd0, 0x4a, 0x4a));
+            s.draw_text(badge.x + (badge.w - text_width_sized(&label, 1, 1)) / 2, badge.y + 2, &label, 0x00ffffff, 1, 1);
+        }
+    }
+
+    fn panel_rect(&self) -> Rect {
+        let rows = self.notes.len().clamp(1, 10) as i32;
+        let h = 40 + rows * PANEL_ROW_H + 6;
+        let x = (self.bell().right() - PANEL_W).max(0);
+        Rect::new(x, taskbar().y - h - 4, PANEL_W, h)
+    }
+
+    fn panel_clear(&self) -> Rect {
+        let p = self.panel_rect();
+        Rect::new(p.right() - 70, p.y + 8, 60, 24)
+    }
+
+    fn set_panel(&mut self, open: bool) {
+        // Its size changes with what's in it: put back what it covered.
+        self.damage(self.panel_rect());
+        self.panel_open = open;
+        if open {
+            self.unread = 0;
+            if self.menu_open {
+                self.set_menu(false);
+            }
+        }
+        self.damage(self.panel_rect());
+        self.damage(self.bell());
+    }
+
+    fn draw_panel(&mut self) {
+        let p = self.panel_rect();
+        let clear = self.panel_clear();
+        let s = &mut self.back;
+        s.fill_rect(p, rgb(0xf4, 0xf5, 0xf7));
+        s.rect_outline(p, rgb(0x30, 0x34, 0x40));
+        s.draw_text(p.x + 12, p.y + 12, "Notifications", apps::FG, 1, 2);
+        if self.notes.is_empty() {
+            s.draw_text(p.x + 12, p.y + 52, "Nothing new", rgb(0x80, 0x80, 0x80), 1, 2);
+            return;
+        }
+        apps::draw_button(s, clear, "Clear", false);
+        for (i, n) in self.notes.iter().take(10).enumerate() {
+            let row = Rect::new(p.x + 6, p.y + 40 + i as i32 * PANEL_ROW_H, p.w - 12, PANEL_ROW_H - 4);
+            s.fill_rect(row, 0x00ffffff);
+            s.fill_rect(Rect::new(row.x, row.y, 3, row.h), if n.urgent { rgb(0xd0, 0x6a, 0x40) } else { apps::ACCENT });
+            let meta = if n.time.is_empty() { n.from.clone() } else { format!("{}  {}", n.from, n.time) };
+            let meta_w = text_width_sized(&meta, 1, 1);
+            s.draw_text(row.right() - 8 - meta_w, row.y + 8, &meta, rgb(0x80, 0x80, 0x80), 1, 1);
+            s.draw_text(row.x + 10, row.y + 5, &fit_text(&n.title, row.w - 28 - meta_w, 1, 2), apps::FG, 1, 2);
+            let body = fit_text(&n.body.replace('\n', " "), row.w - 20, 1, 2);
+            s.draw_text(row.x + 10, row.y + 27, &body, rgb(0x50, 0x50, 0x50), 1, 2);
+        }
     }
 
     fn draw_menu(&mut self) {
@@ -726,6 +1197,12 @@ impl Wm {
             match display::set_mode(w, h) {
                 Ok(()) => self.screen_resized(),
                 Err(e) => log::warn!("can't switch to {}x{}: {}", w, h, e),
+            }
+        }
+        // A new font: every window's text is drawn again with it.
+        if crate::ui::font::apply_settings() {
+            for i in 0..self.windows.len() {
+                self.windows[i].redraw_content();
             }
         }
         draw_background(&mut self.background);
@@ -783,6 +1260,7 @@ impl Wm {
                 self.redraw_window(i);
             }
         }
+        self.notifications();
         let second = timer::uptime_ms() / 1000;
         if second != self.clock_second {
             self.clock_second = second;
@@ -796,9 +1274,7 @@ impl Wm {
         let bar = w.title_bar();
         let (top, bottom) = if focused { TITLE_FOCUSED } else { TITLE_UNFOCUSED };
         back.fill_gradient(bar, top, bottom);
-        let buttons = if w.resizable { 3 } else { 2 };
-        let max_chars = ((bar.w - buttons * (CLOSE_SIZE + 4) - 20) / 8).max(0) as usize;
-        let title: String = w.title.chars().take(max_chars).collect();
+        let title = crate::ui::gfx::fit_text(&w.title, bar.w - w.buttons() * (CLOSE_SIZE + 4) - 20, 1, 2);
         back.draw_text(bar.x + 8, bar.y + 4, &title, 0x00ffffff, 1, 2);
         let close = w.close_box();
         back.fill_rect(close, if focused { rgb(0xd0, 0x4a, 0x4a) } else { rgb(0x8a, 0x8e, 0x98) });
@@ -819,6 +1295,11 @@ impl Wm {
                 back.fill_rect(Rect::new(max.x + 3, max.y + 3, CLOSE_SIZE - 6, 2), 0x00ffffff);
             }
         }
+        // Minimize button: a line along its bottom.
+        let min = w.minimize_box();
+        back.fill_rect(min, if focused { rgb(0x5c, 0x8e, 0xc8) } else { rgb(0x8a, 0x8e, 0x98) });
+        back.rect_outline(min, if focused { rgb(0x20, 0x40, 0x70) } else { rgb(0x5c, 0x61, 0x6b) });
+        back.fill_rect(Rect::new(min.x + 4, min.bottom() - 6, CLOSE_SIZE - 8, 2), 0x00ffffff);
         // Shade button: a bar while open, a downward chevron while shaded.
         let shade = w.shade_box();
         back.fill_rect(shade, if focused { rgb(0x5c, 0x8e, 0xc8) } else { rgb(0x8a, 0x8e, 0x98) });
@@ -849,7 +1330,7 @@ impl Wm {
             self.back.set_clip(damage);
             self.back.blit(&self.background, 0, 0);
             for w in &self.windows {
-                if !w.frame().intersect(damage).is_empty() {
+                if !w.minimized && !w.frame().intersect(damage).is_empty() {
                     Self::draw_window(&mut self.back, w, self.focused == Some(w.id));
                 }
             }
@@ -858,6 +1339,13 @@ impl Wm {
             }
             if self.menu_open {
                 self.draw_menu();
+            }
+            self.draw_toasts();
+            if self.panel_open {
+                self.draw_panel();
+            }
+            if let Some(picked) = self.switcher {
+                self.draw_switcher(picked);
             }
             self.back.reset_clip();
             self.copy_to_screen(fb, damage);

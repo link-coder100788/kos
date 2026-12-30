@@ -84,6 +84,17 @@ pub extern "C" fn rust_sync_handler(frame: &mut TrapFrame) -> *mut TrapFrame {
         log::error!("program fault: {} (ec={:#x}) at pc {:#x} (lr {:#x}), address {:#x}; killing the program", ec_name(ec), ec, frame.elr, frame.regs[30], far);
         crate::stats::inc(&crate::stats::PROGRAMS_KILLED);
         crate::sound::ui_bonk();
+        let mut name = [0u8; 12];
+        crate::scheduler::current_task_label(&mut name);
+        let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        let name = core::str::from_utf8(&name[..len]).unwrap_or("A program");
+        let what = match ec {
+            0x24 | 0x25 => alloc::format!("It touched memory it can't (address {:#x})", far),
+            0x20 | 0x21 => alloc::format!("It jumped to code that isn't there ({:#x})", far),
+            0x00 => alloc::string::String::from("It ran an instruction that doesn't exist"),
+            _ => alloc::string::String::from(ec_name(ec)),
+        };
+        crate::ui::notify::post("KOS", &alloc::format!("{} crashed", name), &alloc::format!("{}, so it was ended.", what), false);
         crate::process::exit_all_threads();
         return scheduler::exit_current(frame);
     }

@@ -49,7 +49,7 @@ const INT_RX: u32 = (1 << 4) | (1 << 6);
 /// Bytes received by the UART interrupt (its only producer).
 static RX: SpscQueue<u8, 1024> = SpscQueue::new();
 /// Bytes typed into the Terminal window (the UI task is the only producer).
-static TERMINAL_RX: SpscQueue<u8, 256> = SpscQueue::new();
+static TERMINAL_RX: SpscQueue<u8, 8192> = SpscQueue::new();
 static RX_WAIT: WaitQueue = WaitQueue::new();
 
 /// Turns on receive interrupts (or, on the Pi, polling from the timer

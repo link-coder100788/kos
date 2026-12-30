@@ -345,11 +345,15 @@ static int delete_selection(void) {
     return 1;
 }
 
+// What's copied goes on the desktop's clipboard too (sys.h), for pasting
+// in other windows; this keeps its own copy to know whether it was a whole
+// line.
 static void set_clipboard(char* text, int len, int whole_lines) {
     free(clipboard);
     clipboard = text;
     clip_len = len;
     clip_lines = whole_lines;
+    clipboard_set(text, (size_t)len);
 }
 
 // Copies the selection, or the cursor's whole line if there isn't one.
@@ -386,6 +390,16 @@ static void cut(void) {
 }
 
 static void paste(void) {
+    // Something copied elsewhere since: paste that, as plain text.
+    char* desktop = clipboard_text();
+    if (desktop && *desktop && (!clipboard || (int)strlen(desktop) != clip_len || memcmp(desktop, clipboard, clip_len))) {
+        free(clipboard);
+        clipboard = desktop;
+        clip_len = (int)strlen(desktop);
+        clip_lines = 0;
+    } else {
+        free(desktop);
+    }
     if (!clipboard) {
         set_status(DIM, "nothing to paste: Ctrl+C or Ctrl+X copies first");
         return;

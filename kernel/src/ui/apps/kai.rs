@@ -115,23 +115,26 @@ impl App for KAI {
     }
 
     fn draw(&mut self, s: &mut Surface) {
-        fn metrics(msg: &str, max_chars: usize) -> (usize, usize) {
+        // Text here is small (1x1 cells): its widths in pixels.
+        let tw = |t: &str| crate::ui::gfx::text_width_sized(t, 1, 1);
+        // How many lines `msg` wraps to in `max_w` pixels, and the widest.
+        let metrics = |msg: &str, max_w: i32| -> (usize, i32) {
+            let space = tw(" ");
             let mut lines = 1;
             let mut current = 0;
             let mut max_line = 0;
             for word in msg.split_whitespace() {
-                let len = word.chars().count();
-                if current > 0 && current + len + 1 > max_chars {
+                let len = tw(word);
+                if current > 0 && current + len + space > max_w {
                     max_line = max_line.max(current);
                     lines += 1;
                     current = len;
                 } else {
-                    current += len + if current > 0 { 1 } else { 0 };
+                    current += len + if current > 0 { space } else { 0 };
                 }
             }
-            max_line = max_line.max(current);
-            (lines, max_line)
-        }
+            (lines, max_line.max(current))
+        };
         let w = s.width;
         let h = s.height;
         let bg = rgb(20, 22, 29);
@@ -156,7 +159,7 @@ impl App for KAI {
         s.set_clip(chat_area);
         let padding = 14;
         let max_width = w - 50;
-        let max_chars = ((max_width - 24) / 8) as usize;
+        let max_chars = max_width - 24;
         let mut total_height = 0;
         for message in &self.chat {
             let (lines, _) = metrics(&message.msg, max_chars);
@@ -174,7 +177,7 @@ impl App for KAI {
             let outgoing = message.sender == Sender::User;
             let bubble_color = if outgoing { user_bubble } else { ai_bubble };
             let (line_count, max_line) = metrics(&message.msg, max_chars);
-            let bubble_width = max_width.min(max_line as i32 * 8 + 24).max(40);
+            let bubble_width = max_width.min(max_line + 24).max(40);
             let bubble_height = line_count as i32 * 12 + 16;
             let x = if outgoing { w - bubble_width - padding } else { padding };
             s.draw_text(if outgoing { x + bubble_width - 32 } else { x }, y, if outgoing { "You" } else { "K-AI" }, muted, 1, 1);
@@ -183,19 +186,20 @@ impl App for KAI {
             let mut line_x = x + 12;
             let mut line_y = y + 8;
             let mut current = 0;
+            let space = tw(" ");
             for word in message.msg.split_whitespace() {
-                let len = word.chars().count();
-                if current > 0 && current + len + 1 > max_chars {
+                let len = tw(word);
+                if current > 0 && current + len + space > max_chars {
                     line_x = x + 12;
                     line_y += 12;
                     current = 0;
                 }
                 if current > 0 {
-                    line_x += 8;
-                    current += 1;
+                    line_x += space;
+                    current += space;
                 }
                 s.draw_text(line_x, line_y, word, text, 1, 1);
-                line_x += len as i32 * 8;
+                line_x += len;
                 current += len;
             }
             y += bubble_height + 16;
@@ -211,9 +215,22 @@ impl App for KAI {
         s.fill_rect(Rect::new(w - 48, input_y + 12, 36, 40), accent);
         s.draw_text(w - 37, input_y + 28, ">", text, 1, 1);
         if self.cursor_visible {
-            let cursor_x = if self.message.is_empty() { 23 } else { 23 + self.message.chars().count() as i32 * 8 };
+            let cursor_x = if self.message.is_empty() { 23 } else { 23 + tw(&self.message) };
             s.draw_text(cursor_x, input_y + 28, "|", text, 1, 1);
         }
+    }
+
+    /// What's being typed, or else K-AI's last answer.
+    fn copy(&mut self) -> Option<String> {
+        if !self.message.is_empty() {
+            return Some(self.message.clone());
+        }
+        self.chat.iter().rev().find(|m| m.sender == Sender::Ai).map(|m| m.msg.clone())
+    }
+
+    fn paste(&mut self, text: &str) -> bool {
+        self.message += &crate::ui::apps::one_line(text);
+        true
     }
 
     fn on_key(&mut self, key: Key, _ctrl: bool) -> bool {

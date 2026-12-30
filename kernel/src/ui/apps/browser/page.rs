@@ -39,15 +39,22 @@ fn glyph_scale(font_size: f32) -> i32 {
 }
 
 /// What lighthouse should measure text with, so lines wrap where our
-/// fixed-width font actually ends.
+/// font actually ends.
 const METRICS: TextMetrics = TextMetrics {
-    char_width: |font_size| (GLYPH_W * glyph_scale(font_size)) as f32,
+    text_width: |text, font_size| {
+        let text: String = text.chars().map(ascii).collect();
+        crate::ui::gfx::text_width(&text, glyph_scale(font_size)) as f32
+    },
     line_height: |font_size| ((2 * GLYPH_H + 3) * glyph_scale(font_size)) as f32,
 };
 
-/// The font only has ASCII. Swap common symbols for a lookalike, one
-/// character for one so text stays as wide as layout measured it.
+/// The classic font only has ASCII. Swap common symbols for a lookalike,
+/// one character for one so text stays as wide as layout measured it. A
+/// TrueType font draws them as they are.
 pub fn ascii(c: char) -> char {
+    if crate::ui::font::active(crate::ui::font::Face::Ui) {
+        return c;
+    }
     match c {
         c if c.is_ascii() => c,
         '\u{a0}' => ' ',

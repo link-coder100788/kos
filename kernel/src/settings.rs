@@ -31,6 +31,9 @@ pub enum Kind {
     Offset,
     /// Free text, checked by `check` (which returns what's wrong).
     Text { max: usize, check: fn(&str) -> Option<&'static str> },
+    /// A font in /.kos/fonts (its file name without .ttf or .otf), or
+    /// "classic", the built-in bitmap font (`ui::font::available`).
+    Font,
 }
 
 pub struct Setting {
@@ -74,6 +77,26 @@ pub const ALL: &[Setting] = &[
         key: "desktop.logo", label: "KOS logo on desktop", default: "on",
         help: "The big KOS in the desktop's corner",
         kind: Kind::Switch,
+    },
+    Setting {
+        key: "font.ui", label: "Desktop font", default: "DejaVuSans",
+        help: "windows, menus and the Browser: a font in /.kos/fonts (add .ttf or .otf files), or classic",
+        kind: Kind::Font,
+    },
+    Setting {
+        key: "font.mono", label: "Terminal font", default: "DejaVuSansMono",
+        help: "the Terminal's: a fixed-width font in /.kos/fonts, or classic (8x16 bitmap)",
+        kind: Kind::Font,
+    },
+    Setting {
+        key: "font.terminal_size", label: "Terminal text size", default: "13",
+        help: "the Terminal font's size in pixels (not for classic)",
+        kind: Kind::Number { min: 9, max: 28, step: 1, unit: "px" },
+    },
+    Setting {
+        key: "notifications", label: "Notifications", default: "on",
+        help: "on: they pop up with a sound; quiet: without one; off: only in the bell's list",
+        kind: Kind::Choice(&["on", "quiet", "off"]),
     },
     Setting {
         key: "clock.format", label: "Clock", default: "24h",
@@ -271,6 +294,16 @@ pub fn normalize(s: &Setting, value: &str) -> Result<String, String> {
             Some(secs) => Ok(format_offset(secs)),
             None => wrong(String::from("auto, or an offset like +01:00 or -05:30")),
         },
+        // Before the file system is up (the unit tests), any plausible
+        // name: the desktop falls back to classic if there's no such font.
+        Kind::Font if !crate::filesys::fs_task::is_ready() => {
+            let plausible = !value.is_empty() && value.len() <= 64 && !value.contains('/');
+            if plausible { Ok(value.to_string()) } else { wrong(String::from("a font's name")) }
+        }
+        Kind::Font => match crate::ui::font::available().into_iter().find(|f| f.eq_ignore_ascii_case(value)) {
+            Some(f) => Ok(f),
+            None => wrong(format!("pick one of {}", crate::ui::font::available().join(", "))),
+        },
         Kind::Text { max, check } => {
             if value.len() > *max {
                 return wrong(format!("at most {} characters", max));
@@ -307,6 +340,11 @@ pub fn step(s: &Setting, value: &str, forward: bool) -> Option<String> {
                 None => String::from("auto"),
                 Some(h) => format_offset(h * 3600),
             })
+        }
+        Kind::Font => {
+            let fonts = crate::ui::font::available();
+            let at = fonts.iter().position(|f| f.eq_ignore_ascii_case(value)).unwrap_or(0);
+            Some(fonts[cycle(fonts.len(), at)].clone())
         }
         Kind::Text { .. } => None,
     }
@@ -426,6 +464,7 @@ pub fn shell(args: &str) {
                     Kind::Switch => println!("  on or off"),
                     Kind::Number { min, max, unit, .. } => println!("  {} to {} {}", min, max, unit),
                     Kind::Offset => println!("  auto, or like +01:00"),
+                    Kind::Font => println!("  one of: {}", crate::ui::font::available().join(", ")),
                     Kind::Text { .. } => {}
                 }
                 Ok(())

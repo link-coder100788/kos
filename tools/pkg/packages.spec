@@ -99,6 +99,12 @@ description The root certificates HTTPS trusts
 required yes
 files .kos/certs/**
 
+package fonts
+version 2.37
+description The desktop's fonts: DejaVu Sans, Sans Mono and Serif (add your own .ttf or .otf to /.kos/fonts)
+required yes
+files .kos/fonts/**
+
 package kai
 version 1.0
 description K-AI's model and Paint's digit reader

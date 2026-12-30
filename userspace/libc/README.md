@@ -74,7 +74,7 @@ A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, an
 
 | Header | What's in it |
 |---|---|
-| `sys.h` | The kernel's side: console I/O, memory, whole-file helpers (`fs_read_all`, `fs_write`...), file descriptors (`fd_*`), arguments, starting and waiting for programs (`spawn`, `spawn_io`, `proc_wait`), users, the clock, sound (`beep`, `play`), random numbers, simple windows, `uname`, and `last_error()` |
+| `sys.h` | The kernel's side: console I/O, memory, whole-file helpers (`fs_read_all`, `fs_write`...), file descriptors (`fd_*`), arguments, starting and waiting for programs (`spawn`, `spawn_io`, `proc_wait`), users, the clock, sound (`beep`, `play`), random numbers, simple windows, the desktop's clipboard (`clipboard_get`, `clipboard_set`, `clipboard_text`), notifications (`notify`, `notify_urgent`), `uname`, and `last_error()` |
 | `net.h` | HTTP and HTTPS requests, `ping`, TCP connections (out and listening) and UDP sockets |
 | `crypto.h` | SHA-256/512, HMAC-SHA256, AES-256-GCM, Argon2id passwords, X25519, Ed25519 and base64 |
 | `canvas.h` | Windows you draw pixels into, with mouse and keyboard events |

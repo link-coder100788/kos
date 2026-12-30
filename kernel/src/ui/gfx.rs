@@ -6,12 +6,30 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use crate::ui::font::{self, Face};
 use crate::ui::font8x8::FONT8X8;
 
 /// Glyph cell size at scale 1. Text can be drawn "tall" (8x16), which
 /// reads much better at normal sizes.
 pub const GLYPH_W: i32 = 8;
 pub const GLYPH_H: i32 = 8;
+
+/// The UI font's pixel size for text laid out in cells `8 * sy` tall (the
+/// classic font's), so a TrueType font fits the layouts made for that.
+pub fn ui_px(sy: i32) -> u16 {
+    match sy {
+        ..=1 => 10,
+        2 => 13,
+        _ => (sy * 8 * 4 / 5) as u16,
+    }
+}
+
+/// Where the UI font's baseline goes for a cell `cell_h` tall at `y`: the
+/// line (ascent + descent) centred in it.
+fn ui_baseline(y: i32, cell_h: i32, px: u16) -> i32 {
+    let (ascent, descent) = font::line_metrics(Face::Ui, px).unwrap_or((cell_h, 0));
+    y + (cell_h - ascent - descent) / 2 + ascent
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Rect {
@@ -159,7 +177,8 @@ impl Surface {
         }
     }
 
-    /// Draws one character with each font pixel `sx` x `sy` screen pixels.
+    /// Draws one character with each font pixel `sx` x `sy` screen pixels
+    /// (in the classic font: a TrueType one is drawn by `draw_text`).
     pub fn draw_char(&mut self, x: i32, y: i32, c: char, color: u32, sx: i32, sy: i32) {
         let glyph = FONT8X8[if (c as u32) < 128 { c as usize } else { b'?' as usize }];
         let cell = Rect::new(x, y, GLYPH_W * sx, GLYPH_H * sy);
@@ -190,12 +209,38 @@ impl Surface {
         }
     }
 
-    /// Draws `text` on one line; returns its width in pixels.
+    /// Draws `text` on one line, in the cell (`8 * sx` by `8 * sy` per
+    /// character) the classic font would take; returns its width in
+    /// pixels. With a TrueType UI font, that's drawn instead, sized to the
+    /// cell's height.
     pub fn draw_text(&mut self, x: i32, y: i32, text: &str, color: u32, sx: i32, sy: i32) -> i32 {
+        if font::active(Face::Ui) {
+            let px = ui_px(sy);
+            let baseline = ui_baseline(y, GLYPH_H * sy, px);
+            if let Some(w) = font::draw(self, Face::Ui, x, baseline, text, color, px) {
+                return w;
+            }
+        }
         let mut cx = x;
         for c in text.chars() {
             self.draw_char(cx, y, c, color, sx, sy);
             cx += GLYPH_W * sx;
+        }
+        cx - x
+    }
+
+    /// Draws `text` in the fixed-width font, a character to each 8x16
+    /// cell (the Terminal font at 13 pixels, or the classic one), for
+    /// source code and other text in columns. Returns its width.
+    pub fn draw_mono(&mut self, x: i32, y: i32, text: &str, color: u32) -> i32 {
+        let ttf = font::active(Face::Mono);
+        let baseline = y + font::line_metrics(Face::Mono, 13).map_or(12, |(ascent, descent)| (16 - ascent - descent) / 2 + ascent);
+        let mut cx = x;
+        for c in text.chars() {
+            if c != ' ' && !(ttf && font::draw_cell(self, Face::Mono, cx, baseline, GLYPH_W, c, color, 13)) {
+                self.draw_char(cx, y, if c.is_ascii() { c } else { '?' }, color, 1, 2);
+            }
+            cx += GLYPH_W;
         }
         cx - x
     }
@@ -237,9 +282,49 @@ impl Surface {
     }
 }
 
-/// Width in pixels of `text` drawn with horizontal scale `sx`.
+/// Width in pixels of `text` drawn with horizontal scale `sx` (and the
+/// usual tall cells, `sy = 2 * sx`).
 pub fn text_width(text: &str, sx: i32) -> i32 {
+    text_width_sized(text, sx, 2 * sx)
+}
+
+/// Width in pixels of `text` drawn by `draw_text` with scales `sx`, `sy`.
+pub fn text_width_sized(text: &str, sx: i32, sy: i32) -> i32 {
+    if let Some(w) = font::text_width(Face::Ui, text, ui_px(sy)) {
+        return w;
+    }
     text.chars().count() as i32 * GLYPH_W * sx
+}
+
+/// The longest end of `text` that fits in `width` pixels (drawn with
+/// `sx`, `sy`): what a text box shows of long text, so the caret at its
+/// end stays in view.
+pub fn text_tail(text: &str, width: i32, sx: i32, sy: i32) -> &str {
+    let mut tail = text;
+    while !tail.is_empty() && text_width_sized(tail, sx, sy) > width {
+        let mut chars = tail.chars();
+        chars.next();
+        tail = chars.as_str();
+    }
+    tail
+}
+
+/// The longest start of `text` that fits in `width` pixels (drawn with
+/// `sx`, `sy`), with "..." at its end if it had to be cut.
+pub fn fit_text(text: &str, width: i32, sx: i32, sy: i32) -> alloc::string::String {
+    if text_width_sized(text, sx, sy) <= width {
+        return text.into();
+    }
+    let room = width - text_width_sized("...", sx, sy);
+    let mut out = alloc::string::String::new();
+    for c in text.chars() {
+        out.push(c);
+        if text_width_sized(&out, sx, sy) > room {
+            out.pop();
+            break;
+        }
+    }
+    out + "..."
 }
 
 pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {

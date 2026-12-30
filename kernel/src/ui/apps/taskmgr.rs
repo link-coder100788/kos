@@ -201,7 +201,7 @@ impl App for TaskManager {
         let idle: Vec<String> = scheduler::scheduler_cores().iter()
             .map(|&c| format!("{}:{}%", c, scheduler::idle_percent_of(c))).collect();
         let idle = format!("idle {}", idle.join(" "));
-        s.draw_text(self.w - 12 - 8 * idle.len() as i32, 12, &idle, DIM, 1, 2);
+        s.draw_text(self.w - 12 - crate::ui::gfx::text_width(&idle, 1), 12, &idle, DIM, 1, 2);
         s.draw_text(12, GPU_Y, &self.gpu, DIM, 1, 2);
         for (x, label) in COLS.iter().zip(["ID", "Name", "Kind", "Core", "State", "CPU", "Memory"]) {
             s.draw_text(*x, HEADER_Y, label, DIM, 1, 2);

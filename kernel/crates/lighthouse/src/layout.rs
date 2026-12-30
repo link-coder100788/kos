@@ -126,12 +126,12 @@ pub struct TextFragment {
 }
 
 /// How big text is, for a given font size in px. Lighthouse has no fonts, so
-/// all characters are the same width. A renderer with a real (fixed-width)
+/// by default all characters are the same width. A renderer with a real
 /// font passes its own metrics so layout matches what it draws.
 #[derive(Debug, Clone, Copy)]
 pub struct TextMetrics {
-    /// The advance of one character.
-    pub char_width: fn(f32) -> f32,
+    /// The width of a run of text (a word, or a space).
+    pub text_width: fn(&str, f32) -> f32,
     /// The height of one line.
     pub line_height: fn(f32) -> f32,
 }
@@ -139,7 +139,7 @@ pub struct TextMetrics {
 impl Default for TextMetrics {
     fn default() -> Self {
         TextMetrics {
-            char_width: |font_size| font_size * CHAR_WIDTH_RATIO,
+            text_width: |text, font_size| text.chars().count() as f32 * font_size * CHAR_WIDTH_RATIO,
             line_height: |font_size| font_size * LINE_HEIGHT_RATIO,
         }
     }
@@ -536,7 +536,7 @@ fn is_text(node: &StyledNode) -> bool {
 
 fn inline_text_width(node: &StyledNode, font_size: f32, options: &LayoutOptions) -> f32 {
     match &node.node.node_type {
-        crate::dom::NodeType::Text(data) => data.trim().chars().count() as f32 * (options.metrics.char_width)(font_size),
+        crate::dom::NodeType::Text(data) => (options.metrics.text_width)(data.trim(), font_size),
         crate::dom::NodeType::Element(_) => node
             .children
             .iter()
@@ -629,7 +629,7 @@ impl Flow<'_> {
                     // One unbreakable box, like a very wide word.
                     b.children.clear();
                     let (left, right) = (edge("left"), edge("right"));
-                    let mut space = if self.pending_space && self.x > 0.0 { (self.options.metrics.char_width)(font_size) } else { 0.0 };
+                    let mut space = if self.pending_space && self.x > 0.0 { (self.options.metrics.text_width)(" ", font_size) } else { 0.0 };
                     if self.x > 0.0 && self.x + space + left + width + right > self.width {
                         self.new_line();
                         space = 0.0;
@@ -662,14 +662,15 @@ impl Flow<'_> {
 
     /// Lay out a text node's words, recording one fragment per line.
     fn place_text(&mut self, b: &mut LayoutBox, text: &str, font_size: f32, pre: bool) {
-        let char_width = (self.options.metrics.char_width)(font_size);
+        let text_width = |t: &str| (self.options.metrics.text_width)(t, font_size);
+        let space_width = text_width(" ");
         let line_height = (self.options.metrics.line_height)(font_size);
         let mut fragments = Vec::new();
         // The fragment being built on the current line: text and its x.
         let mut current: Option<(String, f32)> = None;
         let flush = |current: &mut Option<(String, f32)>, fragments: &mut Vec<TextFragment>, flow: &Self| {
             if let Some((text, x)) = current.take() {
-                let width = text.chars().count() as f32 * char_width;
+                let width = text_width(&text);
                 fragments.push(TextFragment {
                     text,
                     rect: Rect { x: flow.origin_x + x, y: flow.origin_y + flow.line_top, width, height: line_height },
@@ -688,7 +689,7 @@ impl Flow<'_> {
                 if !line.is_empty() {
                     let line = line.replace('\t', "    ");
                     current.get_or_insert_with(|| (String::new(), self.x)).0.push_str(&line);
-                    self.x += line.chars().count() as f32 * char_width;
+                    self.x += text_width(&line);
                     self.line_height = self.line_height.max(line_height);
                 }
             }
@@ -699,8 +700,8 @@ impl Flow<'_> {
                 self.pending_space = true;
             }
             for word in text.split_ascii_whitespace() {
-                let word_width = word.chars().count() as f32 * char_width;
-                let mut space = if self.pending_space && self.x > 0.0 { char_width } else { 0.0 };
+                let word_width = text_width(word);
+                let mut space = if self.pending_space && self.x > 0.0 { space_width } else { 0.0 };
                 if self.x > 0.0 && self.x + space + word_width > self.width {
                     flush(&mut current, &mut fragments, self);
                     self.new_line();

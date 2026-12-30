@@ -61,6 +61,6 @@ pub extern "C" fn ui_task() -> ! {
         wm.tick();
         wm.render();
         let next_frame = timer::deadline_after_ms(FRAME_MS);
-        UI_WAIT.wait_until_deadline(Some(next_frame), || !input::EVENTS.is_empty() || window::has_requests());
+        UI_WAIT.wait_until_deadline(Some(next_frame), || !input::EVENTS.is_empty() || window::has_requests() || crate::ui::notify::has_pending());
     }
 }
