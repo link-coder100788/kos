@@ -18,7 +18,7 @@ struct Sudo {
     static func main() {
         let info = ProcessInfo.processInfo
         let fm = FileManager.default
-        let words = Array(info.arguments.dropFirst())
+        let words = Array(info.arguments)
         guard let command = words.first else { fail("usage: sudo <command> [args...]") }
         let path = command.contains("/") ? command : "/bin/\(command).elf.b64"
         guard fm.fileExists(atPath: path) else { fail("sudo: \(command): no such program") }
