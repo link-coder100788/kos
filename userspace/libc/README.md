@@ -14,7 +14,7 @@ The headers are the reference: every function is documented where it's declared,
 
 `userspace/libc` is on the include path, so headers are `#include "stdio.h"` or `#include <stdio.h>`. Every header can be included from C++ too: its declarations have C linkage (`__kos_c.h`). clang's own `<stddef.h>`, `<stdarg.h>`, `<stdbool.h>`, `<float.h>` and `<stdatomic.h>` work alongside it.
 
-A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, and `exit()`s with what it returns), or at a `void _start(void)` of its own, which must call `exit()`. `argv[0]` is the name the program was started by, and the arguments are whatever its starter passed (`/bin/sh` splits and quotes them as any Unix shell does).
+A program starts at `int main(int argc, char** argv)` (`crt/crt1.c` calls it, after running a statically linked program's constructors, `.init_array`, and `exit()`s with what it returns), or at a `void _start(void)` of its own, which must call `exit()`. `argv[0]` is the name the program was started by, and the arguments are whatever its starter passed (`/bin/sh` splits and quotes them as any Unix shell does).
 
 ## The headers
 

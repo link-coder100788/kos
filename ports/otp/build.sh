@@ -85,8 +85,9 @@ fi
 
 # ---- configure and build --------------------------------------------------------
 
-# KOS's libc, which kos-clang links.
-(cd "$KOS" && make -s libc)
+# KOS's libc, which kos-clang links, and the static C++ runtime, which
+# kos-clang++ links (for the JIT).
+(cd "$KOS" && make -s libc build/libc++.a)
 
 if [ ! -f "$SRC/.kos-configured" ] || [ "$PORT/configure-kos.sh" -nt "$SRC/.kos-configured" ]; then
     say "configuring (a few minutes of configure's own checks)"

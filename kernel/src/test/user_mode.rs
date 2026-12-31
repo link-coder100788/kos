@@ -2793,8 +2793,9 @@ public class JavacHello {
 /// Erlang runs (make otp, then make disk): /bin/erl boots BEAM from /otp,
 /// which evaluates an expression and halts. It checks processes (10,000
 /// spawned), bignums, float printing and parsing, timers (timer:sleep is a
-/// receive with a timeout) and the scheduler count. A disk built without
-/// `make otp` has no /bin/erl, and the test is skipped.
+/// receive with a timeout), the scheduler count, and that BeamAsm, the JIT,
+/// runs it (emu_flavor). A disk built without `make otp` has no /bin/erl,
+/// and the test is skipped.
 fn test_erlang_runs() {
     const PROGRAM: &str = "/bin/erl.elf";
     if read_file(PROGRAM).is_none() {
@@ -2810,12 +2811,14 @@ fn test_erlang_runs() {
         "list_to_atom(float_to_list(0.1+0.2,[short])),",
         "list_to_float(\"2.5e-3\"),",
         "timer:sleep(10),",
-        "erlang:system_info(schedulers_online)}]),halt()."
+        "erlang:system_info(schedulers_online),",
+        // jit: BeamAsm compiled the code above to machine code.
+        "erlang:system_info(emu_flavor)}]),halt()."
     );
     let (status, printed) = run_program(PROGRAM, &alloc::format!("-noshell -eval {}", eval), 120_000);
     assert_eq!(
         (status, printed.as_str()),
-        (0, "{hello,5050,10000,7000000000000000000000000000000,'0.30000000000000004',0.0025,ok,2}\n"),
+        (0, "{hello,5050,10000,7000000000000000000000000000000,'0.30000000000000004',0.0025,ok,2,jit}\n"),
     );
 }
 

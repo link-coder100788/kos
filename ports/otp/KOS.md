@@ -12,8 +12,9 @@ downloads it into `build/otp/`.
 Everything is compiled on the Mac; nothing is compiled inside KOS.
 
 - **The runtime (erts).** `beam.smp`, `erlexec` and the small tools are
-  cross-compiled with clang against KOS's C library. Only the interpreter
-  is built (`--disable-jit`).
+  cross-compiled with clang against KOS's C library. `beam.smp` is the
+  JIT flavour (BeamAsm, `--enable-jit`): it compiles each module to
+  AArch64 code as it loads. See "The JIT" below.
 - **The Erlang code (`.beam` files).** These are the same on every
   machine, so they come from an Erlang of the **same release** on the Mac
   (Homebrew's `erlang`, 29.2). OTP's cross-build also uses that Erlang in
@@ -29,7 +30,8 @@ Everything is compiled on the Mac; nothing is compiled inside KOS.
 | File | What it is |
 |---|---|
 | `kos-clang` | The C compiler the OTP build uses: clang for aarch64 with KOS's libc. Its headers come in with `-isystem`, after OTP's own folders, because erts has a `sys.h` of its own. It links a static PIE like `make user` does. It defines `__KOS__`, and `KOS_STANDARD_HEADERS`, which keeps KOS's `sys.h` out of `stdlib.h`. |
-| `configure-kos.sh` | Runs OTP's `configure` for KOS: the interpreter, `poll` (no epoll or kqueue), no dynamic loading, no crypto or ssl, and the answers configure can't find out by running a test on the Mac. The archiver is `rust-ar`, because macOS's `ar` writes archives lld can't read. |
+| `configure-kos.sh` | Runs OTP's `configure` for KOS: the JIT, `poll` (no epoll or kqueue), no dynamic loading, no crypto or ssl, and the answers configure can't find out by running a test on the Mac. The archiver is `rust-ar`, because macOS's `ar` writes archives lld can't read. |
+| `kos-clang++` | The C++ compiler, for the JIT (BeamAsm and asmjit are C++17): clang++ with libc++'s headers (`make cxx`) and KOS's libc, linking `build/libc++.a` (libc++, libc++abi and libunwind in one static archive). It defines `ASMJIT_NO_DUAL_MAPPING` (see "The JIT"). |
 | `kos_cmd.erl` | Runs commands written in Elixir. `/bin/<name>.beams` is every module of `userspace/cmd/<name>.ex`, packed by `elixir_cmd.exs`. The loader starts it as `/bin/elixir --run-beams <file> <args>`, and `kos_cmd` loads the modules, starts Elixir and calls `main/1`. It goes in `/otp/lib/kos_cmd`. |
 | `elixir_cmd.exs` | `make disk` runs it on the Mac for each Elixir command. It compiles the command and packs its modules as `[{Module, Beam}]` in Erlang's term format. |
 
@@ -92,6 +94,40 @@ about 60, since Elixir loads many more modules. `test_elixir_runs` and `test_iex
 check Elixir and its shell. `test_erlang_runs`
 checks processes, bignums, floats, timers and the scheduler count (2: the
 program cores).
+
+## The JIT
+
+`beam.smp` is BeamAsm, the JIT flavour (`erlang:system_info(emu_flavor)`
+is `jit`; `test_erlang_runs` checks it). It turns each module's BEAM
+code into AArch64 machine code as it's loaded, with asmjit, so Erlang
+code runs about three times faster than the interpreter: a benchmark of
+calls and arithmetic loops under hvf took 3 ms and 18 ms against the
+interpreter's 8 and 55 (sorting, which is mostly C, 85 against 105). The price
+is start-up: compiling every module it loads makes `erl` and `elixir` start in
+about 0.65 s instead of 0.45 s under hvf.
+
+What it needs from KOS:
+
+- **Memory that is writable and executable.** asmjit prefers two
+  mappings of the same memory, one writable and one executable, made by
+  mapping a file `MAP_SHARED` twice. KOS's file mappings are copy-on-write,
+  so the two wouldn't stay the same: `kos-clang++` defines
+  `ASMJIT_NO_DUAL_MAPPING`, and the JIT writes its code straight into one
+  read-write-execute anonymous mapping (as `+JMsingle true` does on
+  Linux). KOS allows those (WXN is off).
+- **Cache maintenance from user mode.** After writing code, BEAM cleans
+  the data cache and invalidates the instruction cache itself (`dc cvau`,
+  `ic ivau`, reading the line sizes from `CTR_EL0`), then has every
+  scheduler thread run `isb`. KOS sets `SCTLR_EL1.UCI` and `UCT` so EL0 may.
+- **C++ constructors in a static program.** BEAM's JIT keeps tables in
+  global `std::map`s. crt1's `_start` now runs `.init_array` for statically
+  linked programs (dynamically linked ones get theirs from `ld.so`).
+- `open64` and `ftruncate64`, the large-file names asmjit calls.
+
+The interpreter can still be built from the same tree:
+`gmake emulator FLAVOR=emu` in `build/otp/otp_src_29.2` gives
+`bin/aarch64-unknown-elf/beam.emu`; put it on a disk as
+`/otp/erts-<vsn>/bin/beam.smp.elf` to compare.
 
 ## What KOS's C library gained for it
 

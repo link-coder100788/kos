@@ -42,6 +42,9 @@ __KOS_BEGIN_C
 int open(const char* path, int flags, ...) __KOS_NOTHROW;
 // open(path, O_WRONLY | O_CREAT | O_TRUNC); the mode is ignored.
 int creat(const char* path, int mode) __KOS_NOTHROW;
+// The large-file name (off_t is always 64 bits), as glibc has it with
+// _LARGEFILE64_SOURCE: the same as open.
+int open64(const char* path, int flags, ...) __KOS_NOTHROW;
 
 // fcntl() commands. F_DUPFD (and F_DUPFD_CLOEXEC) gives a copy of fd on
 // the lowest free descriptor >= its int argument. F_GETFL gives O_RDWR

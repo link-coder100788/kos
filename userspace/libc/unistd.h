@@ -187,6 +187,8 @@ void sync(void) __KOS_NOTHROW;
 // Changes a file's length: the file is a copy in memory until it's closed.
 int ftruncate(int fd, off_t length) __KOS_NOTHROW;
 int truncate(const char* path, off_t length) __KOS_NOTHROW;
+// The large-file name (off_t is always 64 bits): the same as ftruncate.
+int ftruncate64(int fd, off_t length) __KOS_NOTHROW;
 // KOS has no links: readlink fails with EINVAL (nothing is a link) except
 // for /proc/self/exe, which gives the file the program was loaded from; link
 // and symlink with ENOSYS.

@@ -5,6 +5,9 @@
 # archiver is rust-ar (llvm-ar): macOS's ar writes archives lld can't read.
 # termcap is KOS's libc's (term.h, terminfo.c), for the line-editing
 # shell: TERMCAP_LIB=-lc names it, and kos-clang drops the -lc again.
+# The JIT (BeamAsm) is C++: kos-clang++ compiles it against libc++ and
+# links build/libc++.a. KOS has no dual-mapped memory, so the JIT writes
+# its code into one read-write-execute mapping (as +JMsingle true does).
 set -e
 PORT=$(cd "$(dirname "$0")" && pwd)
 ./configure \
@@ -13,10 +16,12 @@ PORT=$(cd "$(dirname "$0")" && pwd)
     --prefix=/otp \
     CC="$PORT/kos-clang" \
     CPP="$PORT/kos-clang -E" \
+    CXX="$PORT/kos-clang++" \
+    CXXCPP="$PORT/kos-clang++ -E" \
     LD="$PORT/kos-clang" \
     AR=rust-ar RANLIB="rust-ar s" \
     CFLAGS="-O2 -g" \
-    --disable-jit \
+    --enable-jit \
     --disable-kernel-poll \
     --disable-dynamic-ssl-lib --without-ssl --without-crypto \
     --disable-esock --disable-sctp \

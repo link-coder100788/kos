@@ -612,7 +612,13 @@ $(BUILD)/libc++abi.dylib: $(CXXABI_OBJS) $(BUILD)/libunwind.dylib $(LIBC_DYLIB)
 $(BUILD)/libc++.dylib: $(LIBCXX_OBJS) $(BUILD)/libc++abi.dylib $(BUILD)/libunwind.dylib $(LIBC_DYLIB)
 	$(CXX_LINK) $^
 
-cxx: $(CXX_DYLIBS)
+# The same three in one static archive, for static programs written in
+# C++ (Erlang's JIT, BeamAsm, links it into beam.smp).
+$(BUILD)/libc++.a: $(UNWIND_OBJS) $(CXXABI_OBJS) $(LIBCXX_OBJS)
+	rm -f $@
+	rust-ar rcs $@ $^
+
+cxx: $(CXX_DYLIBS) $(BUILD)/libc++.a
 
 syslibs: $(SYSLIBS)
 

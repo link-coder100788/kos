@@ -1,0 +1,40 @@
+#!/bin/sh
+# The C++ compiler OTP's cross-build uses for KOS: kos-clang's twin, for
+# the JIT (BeamAsm and asmjit are C++17). It compiles against libc++'s
+# headers (build/cxx/include, from `make cxx`), then KOS's libc's, and
+# links build/libc++.a (libc++, libc++abi and libunwind in one static
+# archive) before libc.a, into a static PIE like kos-clang's.
+#
+# ASMJIT_NO_DUAL_MAPPING: asmjit would otherwise map a /tmp file MAP_SHARED
+# twice (one writable view, one executable), but KOS's file mappings are
+# copy-on-write, so the two views wouldn't stay the same. With it, the JIT
+# uses one read-write-execute mapping, which KOS allows.
+KOS=$(cd "$(dirname "$0")/../.." && pwd)
+LIBC_A="$KOS/build/libc.a"
+CXX_A="$KOS/build/libc++.a"
+CXX_INC="$KOS/build/cxx/include"
+
+link=yes
+for a in "$@"; do
+    case "$a" in -c|-E|-S|-M|-MM) link=no ;; esac
+done
+
+set -- "$@" END
+for a in "$@"; do
+    shift
+    case "$a" in
+        END) break ;;
+        -lm|-lpthread|-ldl|-lrt|-lutil|-lc|-lstdc++|-lc++) ;;
+        -pthread) ;;
+        *) set -- "$@" "$a" ;;
+    esac
+done
+
+INC="-nostdinc++ -isystem $CXX_INC/c++/v1 -isystem $CXX_INC -isystem $KOS/userspace/libc"
+if [ $link = yes ]; then
+    exec clang++ -target aarch64-none-elf -fPIE -D__KOS__ -DKOS_STANDARD_HEADERS -DASMJIT_NO_DUAL_MAPPING -DASMJIT_NO_SHM_OPEN $INC \
+        -fuse-ld=lld -nostdlib -static -Wl,-pie -Wl,--image-base=0 -Wl,--gc-sections \
+        "$@" "$CXX_A" "$LIBC_A"
+else
+    exec clang++ -target aarch64-none-elf -fPIE -D__KOS__ -DKOS_STANDARD_HEADERS -DASMJIT_NO_DUAL_MAPPING -DASMJIT_NO_SHM_OPEN $INC "$@"
+fi

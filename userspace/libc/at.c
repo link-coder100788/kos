@@ -137,3 +137,16 @@ int openat64(int dirfd, const char* path, int flags, ...) {
     va_end(ap);
     return openat(dirfd, path, flags, mode);
 }
+
+// asmjit (Erlang's JIT) calls these by their large-file names.
+int open64(const char* path, int flags, ...) {
+    va_list ap;
+    va_start(ap, flags);
+    int mode = va_arg(ap, int);
+    va_end(ap);
+    return open(path, flags, mode);
+}
+
+int ftruncate64(int fd, off_t length) {
+    return ftruncate(fd, length);
+}
