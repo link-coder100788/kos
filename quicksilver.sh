@@ -1,12 +1,12 @@
 #!/bin/zsh
 set -e
 cd "${0:A:h}"
-version="0.1.0"
+version="0.1.1"
 echo "Quicksilver $version, KOS' interactive build and run manager"
 
 if [[ $# -eq 0 ]]; then
     echo "Started quicksilver with no arguments"
-    actions=("Run" "Build" "Clean" "Exit")
+    actions=("Run" "Build" "Clean" "Stats" "Exit")
     PS3="Select Action: "
     select action in "${actions[@]}"; do
         case "$action" in
@@ -101,6 +101,11 @@ if [[ $# -eq 0 ]]; then
                 read -q "?This deletes build/ (OTP, OPENJDK, QEMU). Continue? [y/N] " || { echo; break; }
                 echo
                 make clean
+                break
+                ;;
+            "Stats")
+                echo "Printing code stats (requires tokei, cargo install tokei)"
+                tokei . -e target -e tools -e ports -e build -e kernel/crates/lighthouse -e kernel/crates/embedded-tls -e kernel/crates/rust_h264
                 break
                 ;;
             "Exit")
