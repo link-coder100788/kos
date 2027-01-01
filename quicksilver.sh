@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -e
 cd "${0:A:h}"
-version="0.1.1"
+version="0.1.2"
 echo "Quicksilver $version, KOS' interactive build and run manager"
 
 if [[ $# -eq 0 ]]; then
@@ -105,7 +105,7 @@ if [[ $# -eq 0 ]]; then
                 ;;
             "Stats")
                 echo "Printing code stats (requires tokei, cargo install tokei)"
-                tokei . -e target -e tools -e ports -e build -e kernel/crates/lighthouse -e kernel/crates/embedded-tls -e kernel/crates/rust_h264
+                tokei . -e target -e ports -e build -e kernel/crates/lighthouse -e kernel/crates/embedded-tls -e kernel/crates/rust_h264 -e tools/qemu -e tools/tinycc -e tools/glslang -e tools/spirv-cross
                 break
                 ;;
             "Exit")
