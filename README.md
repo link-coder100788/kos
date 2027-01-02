@@ -75,6 +75,26 @@ Options are passed as make variables:
 | `AUDIO`    | `coreaudio` / `pa` | QEMU audio backend for the sound device: your speakers on macOS / Linux. `AUDIO=none` for silence, `AUDIO="wav,path=out.wav"` to record. `make test` always records to `build/test.wav`. |
 | `FWD`      | (empty)           | Ports on your computer passed through to KOS, as QEMU `hostfwd` rules separated by spaces: `FWD="tcp::8080-:80"` makes your computer's `localhost:8080` reach KOS's port 80. |
 
+### With Quicksilver
+
+`./quicksilver.sh` runs the common `make` commands from menus, so you don't have to remember them. Pick a number at each prompt:
+
+| Menu | Option | Runs |
+|---|---|---|
+| Run | Run / Run with GUI | `make run` / `make run-gui` |
+| | Run recommended / Run with GUI recommended | the same, with `ACCEL=hvf LOG="warn,console=warn" FWD="tcp::2222-:22"`: fast, quiet, and ssh on `localhost:2222` |
+| Build | Kernel | `make` |
+| | Pi | `make sdcard` |
+| | OTP / OpenJDK | `make otp` / `make openjdk` |
+| | Qemu | `make qemu` |
+| | Disk | `make disk` (a fresh disk.img: discards changes made inside KOS) |
+| | Update | `make update` (upgrades disk.img's packages, keeps everything else) |
+| | Web | `make web-serve` (needs `make qemu-web` once first) |
+| Clean | | `make clean`, after asking: it deletes `build/`, including OTP, OpenJDK and QEMU |
+| Stats | | lines of code in KOS's own sources, with [tokei](https://github.com/XAMPPRocky/tokei) (`cargo install tokei`) |
+
+Build OTP and OpenJDK before Disk or Update if you want Erlang and Java on the disk. Arguments are passed straight to make, so `./quicksilver.sh test` is `make test`. It works from any folder.
+
 ### In a web browser
 
 KOS also runs in a browser tab, on QEMU compiled to WebAssembly:

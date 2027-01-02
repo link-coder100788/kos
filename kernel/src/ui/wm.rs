@@ -65,8 +65,9 @@ const MENU_W: i32 = 170;
 const TITLE_FOCUSED: (u32, u32) = (rgb(0x4a, 0x84, 0xc4), rgb(0x2c, 0x5a, 0x92));
 const TITLE_UNFOCUSED: (u32, u32) = (rgb(0x7a, 0x7f, 0x8a), rgb(0x5c, 0x61, 0x6b));
 
-/// Entries in the KOS menu: the app each opens, or None to log out.
-const MENU: [(&str, Option<fn() -> Box<dyn App>>); 9] = [
+/// Entries in the KOS menu: the app each opens, or None to perform an action without a window (matches by name).
+const MENU: [(&str, Option<fn() -> Box<dyn App>>); 12] = [
+    ("Run", Some(|| Box::new(apps::run::Run::new()))),
     ("Terminal", Some(|| Box::new(apps::terminal::Terminal::new()))),
     ("Browser", Some(|| Box::new(apps::browser::Browser::new()))),
     ("Programs", Some(|| Box::new(apps::programs::Programs::new()))),
@@ -76,6 +77,8 @@ const MENU: [(&str, Option<fn() -> Box<dyn App>>); 9] = [
     ("Settings", Some(|| Box::new(apps::settings::Settings::new()))),
     ("About KOS", Some(|| Box::new(apps::about::About::new()))),
     ("Log out", None),
+    ("Reboot", None),
+    ("Power off", None),
 ];
 
 /// Opens the KOS menu's window called `name` (any case; spaces and dashes
@@ -843,9 +846,16 @@ impl Wm {
         if self.menu_open {
             let item = self.menu_item_at(x, y);
             self.set_menu(false);
-            match item.map(|i| MENU[i].1) {
-                Some(Some(app)) => self.open(crate::ui::window::next_id(), app()),
-                Some(None) => crate::users::log_out(),
+            match item.map(|i| MENU[i]) {
+                Some((_, Some(app))) => self.open(crate::ui::window::next_id(), app()),
+                Some((name, None)) => {
+                    match name {
+                        "Log out" => crate::users::log_out(),
+                        "Reboot" => { crate::process::shutdown_programs(); crate::arch::psci::reboot() },
+                        "Power off" => { crate::process::shutdown_programs(); crate::arch::psci::power_off() },
+                        _ => {}
+                    }
+                }
                 None => {}
             }
             if item.is_some() || start_button().contains(x, y) {
