@@ -23,7 +23,7 @@ if [[ $# -eq 0 ]]; then
                             ;;
                         "Run recommended")
                             echo "Running KOS w/ recommended options..."
-                            ACCEL=hvf LOG="warn,console=warn" FWD="tcp::2222-:22 tcp::2223-:80" make run
+                            ACCEL=hvf LOG="warn,console=warn" FWD="tcp::2222-:22" make run
                             break
                             ;;
                         "Run with GUI")
@@ -33,7 +33,7 @@ if [[ $# -eq 0 ]]; then
                             ;;
                         "Run with GUI recommended")
                             echo "Running KOS w/ GUI and recommended options..."
-                            ACCEL=hvf LOG="warn,console=warn" FWD="tcp::2222-:22 tcp::2223-:80" make run-gui
+                            ACCEL=hvf LOG="warn,console=warn" FWD="tcp::2222-:22" make run-gui
                             break
                             ;;
                         *)

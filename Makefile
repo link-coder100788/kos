@@ -1221,3 +1221,6 @@ $(BUILD) $(USER_OUT) $(USER_OUT)/disk/programs $(CMD_OUT) $(CMD_OUT)/disk/bin $(
 clean:
 	cargo clean
 	rm -rf $(BUILD)
+
+qemu-args:
+	@echo $(QEMU)
